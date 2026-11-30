@@ -14,5 +14,5 @@ ALLOW_LOCALHOST = "0"
 [[d1_databases]]
 binding = "DB"
 database_name = "tavern-quest"
-database_id = "00000000-0000-0000-0000-000000000000" # TODO: set after `wrangler d1 create tavern-quest` (never the party-sheets id)
+database_id = "e00b4375-ac45-4554-9d15-bea10f2dce03"
 migrations_dir = "migrations"
