@@ -1,0 +1,18 @@
+name = "tavern-quest-sync"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+workers_dev = true
+# Logs and errors in the Cloudflare dashboard. Request bodies are never logged.
+[observability]
+enabled = true
+
+[vars]
+# Only the app's own address may call the API from a browser.
+ALLOWED_ORIGINS = "https://tavern-quest.pages.dev"
+ALLOW_LOCALHOST = "0"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tavern-quest"
+database_id = "e00b4375-ac45-4554-9d15-bea10f2dce03"
+migrations_dir = "migrations"
