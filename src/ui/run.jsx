@@ -6,6 +6,7 @@ import { READY_HEROES } from '../challenges.js'
 import { newRun, choices, goTo, partyFell, rest, eventAt, chooseEvent, takeTreasure, startRunFight, afterFight, unitOf, fightXp, XP_AT, XP_MULT, STAGES, seeded, giveLoot, leaveLoot, skillBonus, checkChance } from '../run-core.js'
 import { load3d } from './dice.jsx'
 import { feel } from './fx.js'
+import { useBack } from './back.js'
 import { derive } from '../engine/engine.js'
 import { rollDice } from '../dice.js'
 import { getSetting, setSetting } from './store.js'
@@ -130,6 +131,8 @@ export function RunView({ chars, throwOn, onBack }) {
   const setRun = (r) => { setRunState(r); setSetting('run', r) }
   const heroes = (chars || []).filter((c) => !c.draft && c.classId)
   const fastMotion = getSetting('motion', 'full') === 'fast'
+  useBack(() => onBack?.(), !fight) // Back on the map: to the quests
+  useBack(() => setFight(null), !!fight) // Back in a fight: to the map (the fight waits)
   useMotionClass(fastMotion)
 
   if (fight) {

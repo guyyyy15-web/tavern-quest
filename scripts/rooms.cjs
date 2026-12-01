@@ -179,6 +179,21 @@ const until = async (fn, ms = 15000) => { const t = Date.now(); while (Date.now(
     ok(/to hit · \d+ slashing/.test(await T.p.textContent('.sb-result')), 'runner: the Scimitar rolls to hit and damage')
     await T.p.screenshot({ path: `${shots}/rooms-5b-stat-block.png` })
     await T.p.click('button[aria-label="Close"]')
+
+    // the DM lets the group fight on the board too; the Initiative screen offers it; the fight plays on a map with the DM tools
+    ok(!(await T.p.isVisible('button:has-text("Play this fight on the board")')), 'runner: initiative only by default (no board button)')
+    await D.click('button:text-is("Settings")')
+    await D.click('label:has-text("Initiative + the board") input')
+    await D.waitForTimeout(500)
+    await D.click('.sheet button[aria-label="Close"]')
+    ok(await until(() => T.p.isVisible('button:has-text("Play this fight on the board")'), 20000), 'runner: "Play this fight on the board" appears once the DM allows the board')
+    await T.p.click('button:has-text("Play this fight on the board")')
+    await T.p.click('.sheet button:has-text("Quest 1")')
+    ok(await until(() => T.p.isVisible('svg.board')), 'runner: the fight opens on the board (the party and the SRD creatures)')
+    ok(await T.p.locator('.token.hero').count() >= 2 && await T.p.locator('.token.enemy').count() >= 1, 'board: the heroes and the Goblin Warrior are on it')
+    await T.p.screenshot({ path: `${shots}/rooms-6-table-board.png` })
+    await T.p.click('button[aria-label="Leave the quest"]')
+    ok(await until(() => T.p.isVisible('.init-list')), 'runner: back to the initiative list')
     // the open books: search loads them; a creature copied, changed (Elite), saved as the table's own ally
     await T.p.click('button:has-text("+ Creatures")')
     await T.p.fill('input[aria-label="Find a creature"]', 'boreal dragon')
@@ -421,6 +436,7 @@ const until = async (fn, ms = 15000) => { const t = Date.now(); while (Date.now(
     await D.waitForTimeout(500)
     await D.click('.sheet button[aria-label="Close"]')
     ok(await until(() => B.p.evaluate(() => JSON.parse(localStorage.getItem('tq.rooms') || '[]')[0]?.settings?.expansions === true), 40000), 'phone B: knows the DM allowed expansions')
+
 
     // the owner's admin screen: set the password, then see every group and character
     const adm = await b.newContext({ viewport: { width: 1280, height: 900 } })

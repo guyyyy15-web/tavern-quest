@@ -14,6 +14,8 @@ import { LiveAvatar } from './live-avatar.jsx'
 import { fetchRoom, fetchEncounter, putEncounter, runnerPatch, sendInitiative, sendClaim, roomById as roomOf, fetchCreatures, putCreature, deleteCreature } from './sync.js'
 import { setLook, endFight, logHitPc, log as logFight, setMods, setSide } from '../encounter-core.js'
 import { monsterById } from '../content/monsters.js'
+import { Board } from './quest.jsx'
+import { buildFight, MAPS } from '../forge-core.js'
 import { creatureById, loadBooks } from './bestiary.js'
 import { withMods } from '../creature-core.js'
 import { AddCreatures, CreatureEditor, LookFields } from './creatures.jsx'
@@ -35,6 +37,9 @@ function pcView(c) {
 }
 
 export function InitiativeView({ room, onBack }) {
+  const [onBoard, setOnBoard] = useState(null) // a fight on the board: { state, key, mapId }
+  const [pickMap, setPickMap] = useState(false)
+  const [roomSettings, setRoomSettings] = useState(null) // fresh from the server (the DM may change them)
   const [enc, setEnc] = useState(null) // { rev, data }
   const [party, setParty] = useState(null)
   const [err, setErr] = useState(null)
@@ -54,7 +59,7 @@ export function InitiativeView({ room, onBack }) {
     if (busy.current) return
     try {
       const [e, r] = await Promise.all([fetchEncounter(room), fetchRoom(room, 'run')])
-      if (!busy.current) { setEnc({ rev: e.rev, data: e.data }); setParty(r.characters) }
+      if (!busy.current) { setEnc({ rev: e.rev, data: e.data }); setParty(r.characters); if (r.room?.settings) setRoomSettings(r.room.settings) }
       setErr(null)
     } catch (e) { setErr(e.status === 0 ? 'Offline. Showing the last known fight.' : e.status === 403 ? 'This link no longer runs the initiative. Ask the DM for the new one.' : e.message) }
   }, [room])
@@ -98,8 +103,23 @@ export function InitiativeView({ room, onBack }) {
   const start = () => change(() => newEncounter((party || []).map((c) => ({ charId: c.id, name: c.data.name, bonus: pcs.get(c.id).bonus }))))
   const current = data && list.find((c) => c.id === data.turn)
   const sel = open && data?.combatants.find((c) => c.id === open)
+  // the group runs fights on the board too (group settings): the party and the SRD creatures of this fight, on a map
+  const boardOk = !!(roomSettings?.board ?? roomOf(room.id)?.settings?.board ?? room.settings?.board)
+  const toBoard = (mapId) => {
+    const combat = data?.combatants || []
+    const heroes = combat.filter((c) => c.kind === 'pc').map((c) => (party || []).find((p) => p.id === c.charId)).filter(Boolean).map((p) => ({ ch: p.data }))
+    const counts = {}
+    for (const c of combat) if (c.kind === 'npc' && c.side !== 'ally' && !c.dead && c.monster && monsterById(c.monster)) counts[c.monster] = (counts[c.monster] || 0) + 1
+    const creatures = Object.entries(counts).map(([id, count]) => ({ id, count }))
+    try {
+      if (!heroes.length) throw new Error('No heroes in this fight yet')
+      if (!creatures.length) throw new Error("Add SRD creatures to the fight first (the table's own creatures can't go on the board yet)")
+      setOnBoard({ state: buildFight({ mapId, heroes, creatures }), key: Date.now(), mapId }); setPickMap(false); setErr(null)
+    } catch (e) { setErr(e.message); setPickMap(false) }
+  }
   const pcSel = (id) => { const c = (party || []).find((x) => x.id === id); return c && { c, ...pcs.get(id) } }
 
+  if (onBoard) return <Board key={onBoard.key} start={onBoard.state} dm c={{ id: 'table', n: 0, title: room.name || "The table's fight", blurb: '', teaches: [], heroes: [], tips: [], starRules: ['Win'], stars: (s) => (s.over === 'win' ? 1 : 0), noRecord: true }} onRetry={() => toBoard(onBoard.mapId)} onExit={() => setOnBoard(null)} />
   return (
     <main className="init-page">
       <header className="char-top">
@@ -127,6 +147,13 @@ export function InitiativeView({ room, onBack }) {
             <span className="grow"><b>Round {data.round}</b>{current ? <> · <span className="muted">turn:</span> <b>{current.name}</b></> : <span className="muted"> · not started</span>}</span>
             <button className="btn ghost small" onClick={() => setAdding(true)}>+ Creatures</button>
           </div>
+          {boardOk && <button className="btn wide board-go" onClick={() => setPickMap(true)}>▦ Play this fight on the board</button>}
+          {pickMap && (
+            <Sheet title="On which map?" onClose={() => setPickMap(false)}>
+              <p className="muted small">The party and this fight's SRD creatures go on the board, on this screen, with the DM tools (🛠). HP there doesn't change the sheets yet.</p>
+              {MAPS.map((m) => <button key={m.id} className="btn wide" onClick={() => toBoard(m.id)}>{m.name}</button>)}
+            </Sheet>
+          )}
           {(data.claims || []).length > 0 && (
             <div className="claims" role="region" aria-label="Damage to confirm">
               <h3 className="sec">Damage to confirm</h3>

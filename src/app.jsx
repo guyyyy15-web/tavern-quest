@@ -20,13 +20,16 @@ import { PrintView } from './ui/print.jsx'
 import { Wizard, Portrait } from './ui/wizard.jsx'
 import { CharacterSheet } from './ui/sheet.jsx'
 import { QuestView } from './ui/quest.jsx'
+import { useBack } from './ui/back.js'
 import { Sheet, themeOf, GameIcon } from './ui/common.jsx'
 
 
 function App() {
   const [chars, setChars] = useState(null)
-  const [view, setView] = useState(() => (location.hash === '#/admin' ? { name: 'admin' } : location.hash === '#/quest' ? { name: 'quest' } : !location.hash && !getSetting('seenLanding', false) && !signedIn() ? { name: 'landing' } : { name: 'home' }))
+  const [view, setView] = useState(() => (location.hash === '#/admin' ? { name: 'admin' } : location.hash === '#/quest' ? { name: 'quest' } : location.hash === '#/run' ? { name: 'quest', run: true } : !location.hash && !getSetting('seenLanding', false) && !signedIn() ? { name: 'landing' } : { name: 'home' }))
   const [tray, setTray] = useState(false)
+  // the phone's Back: from any screen back to the Tavern (screens inside the quests handle their own first)
+  useBack(() => setView({ name: 'home' }), !['home', 'landing'].includes(view.name))
   const [pool, setPool] = useState({ 20: 1 })
   const [poolMod, setPoolMod] = useState(0)
   const [log, setLog] = useState([])
@@ -52,7 +55,7 @@ function App() {
   useEffect(() => {
     const open = async () => {
       if (location.hash === '#/admin') { setView({ name: 'admin' }); return }
-      if (location.hash === '#/quest') { history.replaceState(null, '', location.pathname + location.search); setView({ name: 'quest' }); return }
+      if (location.hash === '#/quest' || location.hash === '#/run') { const run = location.hash === '#/run'; history.replaceState(null, '', location.pathname + location.search); setView({ name: 'quest', run }); return }
       const link = parseLink(location.hash)
       if (!link) return
       history.replaceState(null, '', location.pathname + location.search)
@@ -226,9 +229,9 @@ function App() {
     screen = <GlossaryView ch={current && !current.draft ? current : null} onBack={() => setView(view.back === 'sheet' && current ? { name: 'sheet', id: current.id } : { name: 'home' })} />
   } else if (landing) {
     const leave = () => { setSetting('seenLanding', true); setView({ name: 'home' }) }
-    screen = <Landing onStart={() => { setSetting('seenLanding', true); start() }} onSignIn={() => { leave(); prevOwnerRef.current = ownerKey(); setAcct(true) }} onClose={view.again ? leave : null} />
+    screen = <Landing onStart={() => { setSetting('seenLanding', true); start() }} onSignIn={() => { leave(); prevOwnerRef.current = ownerKey(); setAcct(true) }} onClose={view.again ? leave : null} onPlay={(run) => { setSetting('seenLanding', true); setView({ name: 'quest', run: !!run }) }} />
   } else if (view.name === 'quest') {
-    screen = <QuestView chars={chars} throwOn={throwOn} onBack={() => setView({ name: 'home' })} />
+    screen = <QuestView chars={chars} throwOn={throwOn} startRun={!!view.run} onBack={() => setView({ name: 'home' })} />
   } else if (view.name === 'admin') {
     screen = <AdminView onBack={() => { history.replaceState(null, '', location.pathname); setView({ name: 'home' }) }} />
   } else if (view.name === 'dm' && roomById(view.roomId)) {
@@ -236,7 +239,7 @@ function App() {
   } else if (view.name === 'init' && roomById(view.roomId)) {
     screen = <InitiativeView room={roomById(view.roomId)} onBack={() => setView(view.from === 'dm' ? { name: 'dm', roomId: view.roomId } : { name: 'home' })} />
   } else {
-    screen = <Home chars={chars} onQuest={() => setView({ name: 'quest' })} onOpen={(c) => setView({ name: c.draft ? 'wizard' : 'sheet', id: c.id })} onAccount={() => { prevOwnerRef.current = ownerKey(); setAcct(true) }} onGlossary={() => setView({ name: 'glossary' })} onAbout={() => setView({ name: 'landing', again: true })} onNew={start} onSaveAll={() => Promise.all((chars || []).map((c) => saveNow(c.id)))} onBring={bring} onDm={(r) => setView({ name: 'dm', roomId: r.id })} onInit={(r) => setView({ name: 'init', roomId: r.id })} onGone={groupGone} joined={joined} onExport={exportAll} onImport={importFile} settings={settings} setSettings={setSettings} />
+    screen = <Home chars={chars} onQuest={(run) => setView({ name: 'quest', run: !!run })} onOpen={(c) => setView({ name: c.draft ? 'wizard' : 'sheet', id: c.id })} onAccount={() => { prevOwnerRef.current = ownerKey(); setAcct(true) }} onGlossary={() => setView({ name: 'glossary' })} onAbout={() => setView({ name: 'landing', again: true })} onNew={start} onSaveAll={() => Promise.all((chars || []).map((c) => saveNow(c.id)))} onBring={bring} onDm={(r) => setView({ name: 'dm', roomId: r.id })} onInit={(r) => setView({ name: 'init', roomId: r.id })} onGone={groupGone} joined={joined} onExport={exportAll} onImport={importFile} settings={settings} setSettings={setSettings} />
   }
 
   return (
@@ -258,6 +261,24 @@ function App() {
       {acct && <AccountSheet onClose={() => setAcct(false)} hasCharacters={(chars || []).some((c) => !c.draft)} onSignedIn={(b) => onSignedIn(b, prevOwnerRef.current)} onSignOut={onSignOut} />}
       {toast && <div className="toast" role="status">{toast}</div>}
     </>
+  )
+}
+
+/** The quests from the Tavern: progress in stars, and a training run to continue when one is under way. */
+function QuestEntry({ onQuest }) {
+  const best = getSetting('quest', {}), run = getSetting('run', null)
+  const stars = Object.values(best).reduce((a, b) => a + b, 0)
+  return (
+    <div className="quest-entry">
+      <button className="btn wide big-btn quest-btn" onClick={() => onQuest(false)}>
+        <GameIcon id="board.quest" size={24} /> <span>Quests: fight on a board</span>{stars > 0 && <small className="quest-entry-stars">★ {stars}/21</small>}
+      </button>
+      {run && !run.over && (
+        <button className="btn wide run-continue" onClick={() => onQuest(true)}>
+          ▶ Continue your training run <small>stage {run.stage}/20{run.attempt > 1 ? ` · try ${run.attempt}` : ''} · {run.party.map((m) => m.ch.name).join(', ')}</small>
+        </button>
+      )}
+    </div>
   )
 }
 
@@ -295,7 +316,7 @@ function Home({ chars, onQuest, onOpen, onAccount, onGlossary, onAbout, onNew, o
       )}
       <UnsavedBanner chars={chars} onSaveAll={onSaveAll} />
       {real.some((c) => !c.draft) && <SaveAccountNudge onOpen={onAccount} />}
-      <button className="btn wide big-btn quest-btn" onClick={onQuest}><GameIcon id="board.quest" size={24} /> Quests: fight on a board</button>
+      <QuestEntry onQuest={onQuest} />
       <button className="btn primary wide big-btn" onClick={() => onNew()}>+ New hero</button>
       <RoomsSection chars={real} renderChar={card} onDm={onDm} onInit={onInit} onGone={onGone} onNewInRoom={(r) => onNew(r)} onBring={onBring} joined={joined} />
       <input ref={file} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onImport(f) }} aria-label="Backup file" />
