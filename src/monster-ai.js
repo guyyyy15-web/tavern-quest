@@ -1,39 +1,104 @@
-// Simple monster minds for solo and co-op (pure; tests in tests/rules.test.mjs). One intent at a time:
-// call nextIntent(state) and apply() it until it returns { t: 'end' }.
-// Go for the nearest hero (the hurt one on a tie), attack when in reach; a hurt animal (≤ 25% HP) runs for the edge.
+// Simple minds for everything the board plays by itself (pure; tests in tests/rules.test.mjs). One intent at a time:
+// call nextIntent(state) and apply() it until it returns { t: 'end' }. Tests also use it to play the heroes.
+// Brawlers: go for the nearest foe (the hurt one on a tie), attack when in reach. Archers: slip away when a foe is
+// next to them (Nimble Escape), find a square they can shoot from (normal range, behind cover if there is one), shoot.
+// A hurt animal (≤ 25% HP) runs for the edge. Heroes' bot: heal a friend who is down or low, Bless once, then attack.
 
-import { FT, key, parse, distance, adjacent, path, pathCost } from './board-core.js'
-import { current, foes, moves, canAttack, blockers } from './rules-core.js'
+import { FT, key, parse, distance, adjacent, path, pathCost, hasCover } from './board-core.js'
+import { current, foes, friends, moves, canAttack, blockers, spellTargets } from './rules-core.js'
+
+const best = (list, score) => list.reduce((b, x) => { const v = score(x); return v > b.v ? { x, v } : b }, { x: null, v: -Infinity }).x
+
+/** The best attack this unit can make right now: { t: 'attack', … } or null. */
+function attackNow(s, u) {
+  const opts = []
+  for (const h of foes(s, u)) for (const a of u.attacks) {
+    const c = canAttack(s, u, a, h)
+    if (!c.ok) continue
+    const avg = Number(String(a.damage).match(/[+-]\d+$/)?.[0] || 0) + 3.5
+    opts.push({ h, a, v: (c.mode === 'adv' ? 5 : c.mode === 'dis' ? -5 : 0) - c.cover * 2 + (a.toHit) + avg / 2 + (h.maxHp - h.hp) / 3 + (h.hp <= avg ? 6 : 0) })
+  }
+  const o = best(opts, (x) => x.v)
+  return o ? { t: 'attack', id: u.id, target: o.h.id, attack: o.a.id } : null
+}
+
+function heroSpells(s, u) {
+  if (u.side !== 'hero' || !u.spells?.length) return null
+  // Healing Word / Cure Wounds: a friend who is down, or under a third
+  for (const sp of u.spells.filter((x) => x.kind === 'heal')) {
+    if (u.slots < 1 || !(sp.time === 'bonus' ? u.bonus : u.action)) continue
+    const who = spellTargets(s, u, sp).map((id) => s.units[id]).filter((t) => t.hp === 0 || t.hp <= t.maxHp / 3)
+    if (who.length) return { t: 'cast', id: u.id, spell: sp.id, target: who.sort((a, b) => a.hp - b.hp)[0].id }
+  }
+  // Bless once, early, when friends are close
+  const bless = u.spells.find((x) => x.kind === 'bless')
+  if (bless && !u.conc && u.action && u.slots > 1 && s.round <= 2 && friends(s, u).some((f) => !f.ai && distance(s.board, f.pos, u.pos) * FT <= 30)) return { t: 'cast', id: u.id, spell: 'bless' }
+  // a damage cantrip or Guiding Bolt when no weapon reaches
+  if (u.action && !attackNow(s, u)) {
+    for (const sp of u.spells.filter((x) => x.aim === 'foe').sort((a, b) => a.level - b.level)) {
+      if (sp.level > 0 && u.slots < 2) continue
+      const t = spellTargets(s, u, sp)
+      if (t.length) return { t: 'cast', id: u.id, spell: sp.id, target: t.sort((a, b) => s.units[a].hp - s.units[b].hp)[0] }
+    }
+  }
+  return null
+}
 
 export function nextIntent(s) {
   const u = current(s)
   const end = { t: 'end', id: u.id }
-  const heroes = foes(s, u)
-  if (!heroes.length) return end
+  const them = foes(s, u)
+  if (!them.length) return end
+  const nimble = u.traits?.includes('nimble-escape') || u.cunning
+  const nextToFoe = them.some((h) => adjacent(s.board, h.pos, u.pos))
 
   if (u.fleeing) {
     if (u.ft <= 0) return end
-    // the reachable square farthest from every hero, closest to an edge on a tie
+    // the reachable square farthest from every foe, closest to an edge on a tie
     const edge = (c) => Math.min(c.x, c.y, s.board.w - 1 - c.x, s.board.h - 1 - c.y)
-    let best = null, score = -Infinity
-    for (const k of moves(s, u.id).keys()) {
-      const c = parse(k)
-      const sc = Math.min(...heroes.map((h) => distance(s.board, c, h.pos))) * 10 - edge(c)
-      if (sc > score) { score = sc; best = c }
-    }
-    return best && key(best) !== key(u.pos) ? { t: 'move', id: u.id, to: best } : end
+    const c = best([...moves(s, u.id).keys()].map(parse), (c) => Math.min(...them.map((h) => distance(s.board, c, h.pos))) * 10 - edge(c))
+    return c && key(c) !== key(u.pos) ? { t: 'move', id: u.id, to: c } : end
   }
 
-  // a hurt hero (the bot that plays heroes in tests) catches its breath first
+  // heroes' bot: Second Wind when hurt, spells
   const heal = (u.heals || []).find((h) => h.uses > 0 && (h.kind === 'bonus' ? u.bonus : u.action))
   if (heal && u.hp <= u.maxHp / 2) return { t: 'heal', id: u.id, heal: heal.id }
+  const spell = heroSpells(s, u)
+  if (spell) return spell
+
+  // archers: get out of reach first (Nimble Escape / Cunning Action: Disengage as a bonus action)
+  if (u.archer && nextToFoe && u.action && nimble && u.bonus && !u.disengaged) return { t: 'disengage', id: u.id, bonus: true }
+  if (u.archer && u.action && u.ft >= FT && (u.disengaged || !nextToFoe)) {
+    const here = attackNow(s, u)
+    const herePlan = here && canAttack(s, u, u.attacks.find((a) => a.id === here.attack), s.units[here.target])
+    if (!here || herePlan.mode === 'dis' || them.some((h) => distance(s.board, h.pos, u.pos) <= 2)) {
+      // a square to shoot from: someone in normal range and sight, far from foes, with cover
+      const reach = moves(s, u.id)
+      const bow = u.attacks.find((a) => a.range && !a.melee) || u.attacks.find((a) => a.range)
+      let pick = null, pv = -Infinity
+      for (const [k, cost] of reach) {
+        const c = parse(k)
+        const near = Math.min(...them.map((h) => distance(s.board, c, h.pos)))
+        if (near <= 1) continue
+        const shots = them.map((h) => canAttack(s, u, bow, h, c)).filter((x) => x.ok && x.mode !== 'dis')
+        if (!shots.length) continue
+        const covered = them.filter((h) => hasCover(s.board, h.pos, c)).length
+        const v = near * 2 + covered * 6 - cost / FT * 0.3
+        if (v > pv) { pv = v; pick = c }
+      }
+      if (pick && key(pick) !== key(u.pos)) return { t: 'move', id: u.id, to: pick }
+    }
+    if (here) return here
+  }
 
   if (u.action) {
-    const inReach = heroes
-      .map((h) => ({ h, a: u.attacks.find((a) => canAttack(s, u, a, h).ok) }))
-      .filter((x) => x.a)
-      .sort((x, y) => x.h.hp - y.h.hp)
-    if (inReach.length) return { t: 'attack', id: u.id, target: inReach[0].h.id, attack: inReach[0].a.id }
+    const a = attackNow(s, u)
+    // heroes walk closer first rather than throw at disadvantage (they attack anyway once their feet are spent)
+    const plan = a && canAttack(s, u, u.attacks.find((x) => x.id === a.attack), s.units[a.target])
+    const melee = u.attacks.find((x) => x.melee && !x.range)
+    const canClose = melee && !u.archer && [...moves(s, u.id).keys()].map(parse).some((c) => them.some((h) => adjacent(s.board, c, h.pos)))
+    const weak = a && u.side === 'hero' && !u.ai && u.ft >= FT && (plan.mode === 'dis' || (plan.ranged && canClose && !u.sneak))
+    if (a && !weak && (!u.archer || !nextToFoe || !nimble)) return a
   }
 
   if (u.ft >= FT && u.action) {
@@ -41,8 +106,7 @@ export function nextIntent(s) {
     const b = blockers(s, u)
     const reach = moves(s, u.id)
     let plan = null
-    for (const h of heroes) {
-      // squares next to that hero, best first: one I can reach now, the one where a packmate isn't already
+    for (const h of them) {
       const spots = [...reach.keys()].map(parse).filter((c) => adjacent(s.board, c, h.pos))
       if (spots.length) {
         spots.sort((p, q) => reach.get(key(p)) - reach.get(key(q)))
@@ -50,7 +114,7 @@ export function nextIntent(s) {
         if (!plan || cand.walk < plan.walk || (cand.walk === plan.walk && cand.hp < plan.hp)) plan = cand
         continue
       }
-      // too far this turn: walk along the path towards the hero as far as the feet allow
+      // too far this turn: walk along the path towards it as far as the feet allow
       const p = path(s.board, u.pos, h.pos, { blocked: new Set([...b.blocked].filter((k) => k !== key(h.pos))) })
       if (!p) continue
       const full = pathCost(s.board, p) + 1000 // later than any square in reach
@@ -58,12 +122,15 @@ export function nextIntent(s) {
       for (let i = p.length - 2; i >= 0; i--) if (reach.has(key(p[i]))) { to = p[i]; break }
       if (to && (!plan || full < plan.walk || (full === plan.walk && h.hp < plan.hp))) plan = { to, walk: full, hp: h.hp }
     }
-    if (plan && key(plan.to) !== key(u.pos)) return { t: 'move', id: u.id, to: plan.to }
+    // never walk away from a foe next to you (that invites an opportunity attack) unless disengaged
+    if (plan && key(plan.to) !== key(u.pos) && (!nextToFoe || u.disengaged || !them.some((h) => adjacent(s.board, h.pos, u.pos) && !adjacent(s.board, h.pos, plan.to)))) return { t: 'move', id: u.id, to: plan.to }
+    // can't get closer this turn: Dash towards them
+    if (!plan && !nextToFoe && !u.dashed && u.ft < 2 * u.speed) return { t: 'dash', id: u.id }
   }
   return end
 }
 
-/** Plays the current (monster) turn to its end: [{ state, events }] one per step. Stops after 12 steps. */
+/** Plays the current turn to its end with nextIntent: [{ state, events }] one per step. Stops after 12 steps. */
 export function playMonsterTurn(s, apply) {
   const steps = []
   for (let i = 0; i < 12 && !s.over; i++) {

@@ -1,5 +1,7 @@
 // The game board: pure functions (no DOM), tested in tests/board.test.mjs. Same code on the phone and the server.
-// A board is { kind: 'square' | 'hex', w, h, walls: ['x,y'], difficult: ['x,y'] }. A cell is { x, y }.
+// A board is { kind: 'square' | 'hex', w, h, walls, difficult, water, cover } (lists of 'x,y'). A cell is { x, y }.
+// walls (trees, rock): block moving and sight · water: blocks moving, not sight · cover (low walls, crates):
+// blocks moving, not sight, and gives +2 AC (half cover) to a target behind it · difficult: costs double.
 // Square: 5 ft cells, a diagonal step costs 5 ft like a straight one (the 5e default).
 // Hex: "odd-r" offset rows (odd rows shifted right), converted to axial / cube coordinates for the math
 // (Red Blob Games, https://www.redblobgames.com/grids/hexagons/).
@@ -9,18 +11,22 @@ export const key = (c) => `${c.x},${c.y}`
 export const parse = (k) => { const [x, y] = k.split(',').map(Number); return { x, y } }
 export const same = (a, b) => !!a && !!b && a.x === b.x && a.y === b.y
 
-export function makeBoard({ kind = 'square', w, h, walls = [], difficult = [] }) {
+export function makeBoard({ kind = 'square', w, h, walls = [], difficult = [], water = [], cover = [] }) {
   if (!(w > 0 && h > 0 && w <= 60 && h <= 60)) throw new Error('board size')
   const k = (c) => (typeof c === 'string' ? c : key(c))
-  return { kind, w, h, walls: walls.map(k), difficult: difficult.map(k) }
+  return { kind, w, h, walls: walls.map(k), difficult: difficult.map(k), water: water.map(k), cover: cover.map(k) }
 }
 
 const sets = new WeakMap()
-const setsOf = (b) => { let s = sets.get(b); if (!s) { s = { walls: new Set(b.walls), difficult: new Set(b.difficult) }; sets.set(b, s) } return s }
+const setsOf = (b) => { let s = sets.get(b); if (!s) { s = { walls: new Set(b.walls), difficult: new Set(b.difficult), water: new Set(b.water || []), cover: new Set(b.cover || []) }; sets.set(b, s) } return s }
 
 export const inBounds = (b, c) => c.x >= 0 && c.y >= 0 && c.x < b.w && c.y < b.h
 export const isWall = (b, c) => setsOf(b).walls.has(key(c))
 export const isDifficult = (b, c) => setsOf(b).difficult.has(key(c))
+export const isWater = (b, c) => setsOf(b).water.has(key(c))
+export const isCover = (b, c) => setsOf(b).cover.has(key(c))
+/** Nobody can stand here: walls, water, cover. */
+export const isBlocked = (b, c) => isWall(b, c) || isWater(b, c) || isCover(b, c)
 /** Feet it costs to step INTO this cell. */
 export const stepCost = (b, c) => (isDifficult(b, c) ? 2 * FT : FT)
 
@@ -62,7 +68,7 @@ export function reachable(b, from, budget, { blocked = new Set(), noStop = new S
     if (spent > best.get(key(c))) continue
     for (const n of neighbors(b, c)) {
       const k = key(n)
-      if (isWall(b, n) || blocked.has(k)) continue
+      if (isBlocked(b, n) || blocked.has(k)) continue
       const cost = spent + stepCost(b, n)
       if (cost > budget || (best.has(k) && best.get(k) <= cost)) continue
       best.set(k, cost)
@@ -75,7 +81,7 @@ export function reachable(b, from, budget, { blocked = new Set(), noStop = new S
 
 /** Cheapest path from → to (A*), as a list of cells without `from`, or null. Same `blocked` rule as reachable(). */
 export function path(b, from, to, { blocked = new Set(), maxCost = Infinity } = {}) {
-  if (!inBounds(b, to) || isWall(b, to) || blocked.has(key(to))) return null
+  if (!inBounds(b, to) || isBlocked(b, to) || blocked.has(key(to))) return null
   const g = new Map([[key(from), 0]]), prev = new Map()
   const open = [[distance(b, from, to) * FT, from]]
   while (open.length) {
@@ -88,7 +94,7 @@ export function path(b, from, to, { blocked = new Set(), maxCost = Infinity } = 
     }
     for (const n of neighbors(b, c)) {
       const k = key(n)
-      if (isWall(b, n) || blocked.has(k)) continue
+      if (isBlocked(b, n) || blocked.has(k)) continue
       const cost = g.get(key(c)) + stepCost(b, n)
       if (cost > maxCost || (g.has(k) && g.get(k) <= cost)) continue
       g.set(k, cost); prev.set(k, key(c))
@@ -135,6 +141,8 @@ function cubeRound(fq, fr) {
 
 /** True when nothing in between blocks sight (walls only; creatures don't block in phase 1). */
 export const lineOfSight = (b, p, q) => line(b, p, q).slice(1, -1).every((c) => !isWall(b, c))
+/** Half cover (+2 AC): a cover square on the line between, unless it is right next to the attacker (you lean over it). */
+export const hasCover = (b, from, to) => line(b, from, to).slice(1, -1).some((c) => isCover(b, c) && distance(b, c, from) > 1)
 
 /** Pixel centre of a cell for drawing, with cell size s (square: s wide; hex: pointy-top, s = radius). */
 export function center(b, c, s) {
