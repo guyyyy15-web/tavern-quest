@@ -204,10 +204,11 @@ export function RunView({ chars, throwOn, onBack }) {
         <Sheet title={sheet.ev.title} onClose={() => {}}>
           <p>{sheet.ev.text}</p>
           {sheet.ev.options.map((o) => (
-            <button key={o.id} className="btn wide" onClick={() => {
+            <button key={o.id} className="btn wide" aria-disabled={(o.needs === 'potion' || (sheet.ev.needs === 'potion' && o.id !== 'leave')) && !sheet.run.bag.length} onClick={() => {
+              if ((o.needs === 'potion' || (sheet.ev.needs === 'potion' && o.id !== 'leave')) && !sheet.run.bag.length) return
               const r = chooseEvent(sheet.run, o.id, maxHpOf)
               setRun(r.run)
-              if (r.fight) { setSheet(null); startFightAt(r.run, r.run.map.nodes[r.run.at], 'fight') } else setSheet({ kind: 'note', title: sheet.ev.title, text: r.text })
+              if (r.fight) { setSheet(null); startFightAt(r.run, r.run.map.nodes[r.run.at], 'fight') } else setSheet({ kind: 'note', title: sheet.ev.title, text: r.text + (r.run.leveled?.length ? ` ${r.run.leveled.map((l) => `${l.name} is now level ${l.level}!`).join(' ')}` : '') })
             }}>{o.label}</button>
           ))}
         </Sheet>

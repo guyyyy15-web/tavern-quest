@@ -1,7 +1,9 @@
 // Bots play whole Training Runs (both sides by monster-ai, always the first road, events skipped):
 // node scripts/run-balance.mjs [runs=20] [party=ready|bryn|wren|mira]. Prints where each run ended and the levels.
 // party=wizard: Bryn, a level-1 wizard with area spells, Mira.
-import { newRun, choices, goTo, rest, takeTreasure, chooseEvent, startRunFight, afterFight, unitOf, fightXp, giveLoot } from '../src/run-core.js'
+import { newRun, choices, goTo, rest, takeTreasure, chooseEvent, startRunFight, afterFight, unitOf, fightXp, giveLoot, eventAt } from '../src/run-core.js'
+import { derive } from '../src/engine/engine.js'
+const maxHp = (m) => derive(m.ch).hp.value
 import { READY_HEROES } from '../src/challenges.js'
 import { newCharacter } from '../src/engine/engine.js'
 import { apply } from '../src/rules-core.js'
@@ -20,7 +22,7 @@ for (let seed = 1; seed <= N; seed++) {
     const node = run.map.nodes[id]
     if (node.kind === 'rest') { run = rest(run); continue }
     if (node.kind === 'treasure') { run = takeTreasure(run).run; continue }
-    if (node.kind === 'event') { run = chooseEvent(run, 'leave', () => 10).run; continue }
+    if (node.kind === 'event') { const ev = eventAt(run, id); const o = ev.options.find((x) => !x.needs && !(ev.needs && x.id !== 'leave')) || ev.options[1]; const r = chooseEvent(run, o.id, maxHp); if (r.fight) { let { state: s } = startRunFight(r.run, node, { kind: 'fight' }); for (let t = 0; t < 400 && !s.over; t++) s = playMonsterTurn(s, apply).at(-1).state; if (s.over !== 'win') { fights.lost++; end = `fell at ${node.stage} (event)`; break } run = afterFight(r.run, s, { unitOf, xp: fightXp(s) }) } else run = r.run; continue }
     let { state: s } = startRunFight(run, node)
     for (let t = 0; t < 400 && !s.over; t++) s = playMonsterTurn(s, apply).at(-1).state
     if (s.over !== 'win') { fights.lost++; end = `fell at ${node.stage} (${node.kind}), level ${run.party.map((m) => m.ch.level).join('/')}`; break }

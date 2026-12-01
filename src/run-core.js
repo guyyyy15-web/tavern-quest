@@ -123,10 +123,27 @@ export const EVENTS = [
   { id: 'shrine', title: 'A mossy shrine', text: 'Candles still burn at a small shrine by the road.', options: [{ id: 'pray', label: 'Pray (heal everyone half their HP)' }, { id: 'leave', label: 'Walk on' }] },
   { id: 'camp', title: 'An empty camp', text: 'A cold fire and a torn pack. Someone left in a hurry.', options: [{ id: 'search', label: 'Search it (a find, or trouble)' }, { id: 'leave', label: 'Walk on' }] },
   { id: 'peddler', title: 'A peddler', text: 'A cheerful peddler offers a potion for a story.', options: [{ id: 'trade', label: 'Tell a story (get a potion)' }, { id: 'leave', label: 'Walk on' }] },
+  { id: 'ford', title: 'A cold ford', text: 'The road crosses a fast, icy stream.', options: [{ id: 'wade', label: 'Wade across (each: DEX save 12 or 1d6 cold)' }, { id: 'detour', label: 'Go round (a tiring walk: everyone loses 2 HP)' }] },
+  { id: 'traveler', title: 'A wounded traveler', text: 'A traveler sits against a tree, hurt and pale. "Please…"', options: [{ id: 'help', label: 'Give them a potion (they may repay you)' }, { id: 'leave', label: 'Walk on' }], needs: 'potion' },
+  { id: 'spar', title: 'An old training ground', text: 'Straw dummies and a rack of blunt weapons. A good place to practise.', options: [{ id: 'train', label: 'Train hard (XP for everyone; a quarter of your HP)' }, { id: 'leave', label: 'Rest your feet instead' }] },
+  { id: 'fountain', title: 'A strange fountain', text: 'Silver water bubbles in a cracked stone basin.', options: [{ id: 'drink', label: 'Drink (healing… or not)' }, { id: 'leave', label: 'Walk on' }] },
+  { id: 'toll', title: 'A goblin toll', text: 'Goblins block the path: "Pay the toll! A shiny potion will do."', options: [{ id: 'pay', label: 'Pay a potion', needs: 'potion' }, { id: 'fight', label: 'Refuse (a fight)' }] },
+  { id: 'grave', title: 'A fallen knight\'s grave', text: 'A rusted sword marks a grave. The earth looks loose.', options: [{ id: 'dig', label: 'Dig (treasure, or what guards it)' }, { id: 'honor', label: 'Pay your respects (heal a little)' }] },
+  { id: 'hunter', title: 'A hunter\'s lodge', text: 'An old hunter shares tracks and tricks over a meal.', options: [{ id: 'learn', label: 'Listen and learn (XP for everyone)' }, { id: 'eat', label: 'Eat well (heal a quarter of your HP)' }] },
 ]
 export const eventAt = (run, id) => EVENTS[Math.floor(seeded(run.seed + hashId(id))() * EVENTS.length)]
 const hashId = (id) => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7)
 export const POTION = { id: 'potion-healing', name: 'Potion of Healing', dice: '2d4+2' }
+
+/** Change a hero's HP between fights (never below `floor`, never above the maximum; full = null). */
+function hpBy(m, d, maxHpOf, floor = 1) { const max = maxHpOf(m); m.hp = Math.max(floor, Math.min(max, (m.hp ?? max) + d)); if (m.hp >= max) m.hp = null }
+const avgLevel = (run) => Math.round(run.party.reduce((s, m) => s + m.ch.level, 0) / run.party.length)
+/** XP for the party (shared, times XP_MULT), and level ups. */
+export function gainXp(n, xp) {
+  for (const m of n.party) m.xp += Math.floor((xp * XP_MULT) / n.party.length)
+  n.leveled = n.leveled || []
+  for (const m of n.party) while (m.ch.level < 20 && m.xp >= XP_AT[m.ch.level + 1]) { m.ch = levelUp(m.ch); m.hp = null; n.leveled.push({ name: m.ch.name, level: m.ch.level }) }
+}
 
 /** Choose in an event. Returns { run, text, fight } (fight: true when the camp's owners come back). */
 export function chooseEvent(run, option, maxHpOf) {
@@ -141,6 +158,38 @@ export function chooseEvent(run, option, maxHpOf) {
     if (r() < 0.5) { n.bag.push({ ...POTION }); text = 'Under the pack: a Potion of Healing.' } else { fight = true; text = 'The camp\'s owners are back, and angry!' }
   } else if (ev.id === 'peddler' && option === 'trade') {
     n.bag.push({ ...POTION }); text = 'The peddler laughs and hands you a Potion of Healing.'
+  } else if (ev.id === 'ford' && option === 'wade') {
+    const hurt = []
+    for (const m of n.party) { const save = Math.floor(r() * 20) + 1 + Math.floor(((derive(m.ch).scores?.DEX?.total ?? 10) - 10) / 2); if (save < 12) { const d = 1 + Math.floor(r() * 6); hpBy(m, -d, maxHpOf); hurt.push(`${m.ch.name} −${d}`) } }
+    text = hurt.length ? `Slippery stones: ${hurt.join(', ')}.` : 'Everyone crosses dry-footed.'
+  } else if (ev.id === 'ford' && option === 'detour') {
+    for (const m of n.party) hpBy(m, -2, maxHpOf)
+    text = 'A long walk round: everyone loses 2 HP.'
+  } else if (ev.id === 'traveler' && option === 'help') {
+    if (!n.bag.length) text = 'You have no potion to give.'
+    else { n.bag.shift(); n.loot = [...(n.loot || []), ...rollLoot(n, { ...n.map.nodes[n.at], kind: 'elite' }, r)]; text = 'The traveler smiles, and presses something into your hand: "For your kindness."' }
+  } else if (ev.id === 'spar' && option === 'train') {
+    for (const m of n.party) hpBy(m, -Math.ceil(maxHpOf(m) / 4), maxHpOf, 1)
+    gainXp(n, 60 * n.party.length * Math.max(1, avgLevel(n)))
+    text = 'Bruised but sharper: XP for everyone.'
+  } else if (ev.id === 'fountain' && option === 'drink') {
+    if (r() < 0.6) { for (const m of n.party) m.hp = null; text = 'Cool and bright: everyone is back to full HP!' }
+    else { for (const m of n.party) hpBy(m, -(1 + Math.floor(r() * 6)), maxHpOf, 1); text = 'Bitter! Everyone feels sick and loses a few HP.' }
+  } else if (ev.id === 'toll' && option === 'pay') {
+    if (n.bag.length) { n.bag.shift(); text = 'The goblins grab the potion and wave you through.' } else { fight = true; text = 'No potion? Then it\'s a fight!' }
+  } else if (ev.id === 'toll' && option === 'fight') {
+    fight = true; text = 'Steel, then!'
+  } else if (ev.id === 'grave' && option === 'dig') {
+    if (r() < 0.6) { n.loot = [...(n.loot || []), ...rollLoot(n, { ...n.map.nodes[n.at], kind: 'elite' }, r)]; text = 'Under the stone: something the knight carried.' } else { fight = true; text = 'Something stirs below. The grave has guardians!' }
+  } else if (ev.id === 'grave' && option === 'honor') {
+    for (const m of n.party) hpBy(m, Math.ceil(maxHpOf(m) / 5), maxHpOf)
+    text = 'A quiet moment. Everyone feels a little stronger.'
+  } else if (ev.id === 'hunter' && option === 'learn') {
+    gainXp(n, 40 * n.party.length * Math.max(1, avgLevel(n)))
+    text = 'Old tricks, new ideas: XP for everyone.'
+  } else if (ev.id === 'hunter' && option === 'eat') {
+    for (const m of n.party) hpBy(m, Math.ceil(maxHpOf(m) / 4), maxHpOf)
+    text = 'A warm meal: everyone heals.'
   }
   if (!fight) n.done.push(n.at)
   return { run: n, text, fight }
@@ -327,13 +376,11 @@ export function afterFight(run, final, { unitOf, xp }) {
     m.hp = Math.min(u.maxHp, Math.max(0, u.hp) + Math.ceil(u.maxHp / 2))
     if (m.hp >= u.maxHp) m.hp = null
     m.used = { slots: (u.maxSlots ?? u.slots) - u.slots, heals: Object.fromEntries((u.heals || []).map((h) => [h.id, (h.max ?? h.uses) - h.uses])) }
-    m.xp += Math.floor((xp * XP_MULT) / n.party.length)
   })
-  // level ups (SRD advancement): the hero comes back to full HP at the new level, choices filled by the app's advice
+  // XP and level ups (SRD advancement): a hero comes back to full HP at a new level, choices filled by the app's advice
   n.leveled = []
-  for (const m of n.party) {
-    while (m.ch.level < 20 && m.xp >= XP_AT[m.ch.level + 1]) { m.ch = levelUp(m.ch); m.hp = null; n.leveled.push({ name: m.ch.name, level: m.ch.level }) }
-  }
+  gainXp(n, xp)
+  if (Array.isArray(final.bag)) n.bag = clone(final.bag)
   n.done.push(n.at)
   const node = n.map.nodes[n.at]
   if (node.kind === 'boss') n.over = 'won'
@@ -373,7 +420,9 @@ export function startRunFight(run, node, { seed = run.seed + hashId(node.id) + 3
     const u = monsterUnit(mon, { id: `${mon.id}-${i + 1}`, name: `${name}${many ? ` ${count[name]}` : ''}`, pos: m.foeAt[i] })
     units.push({ ...u, look: { kind: mon.id }, xp: mon.xp })
   })
-  return { state: newFight({ board: makeBoard(m.board), units, seed }), encounter: enc, map: m }
+  const state = newFight({ board: makeBoard(m.board), units, seed })
+  state.bag = clone(run.bag || []) // potions: a bonus action to drink (or give to a friend next to you)
+  return { state, encounter: enc, map: m }
 }
 /** The run's heroes in a fight state, in party order. */
 export const unitOf = (state, i) => state.units[i ? `hero-${i + 1}` : 'hero']

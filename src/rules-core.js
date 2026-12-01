@@ -504,6 +504,20 @@ export function apply(prev, intent) {
     const freed = tg.restrained.hp <= 0
     if (freed) tg.restrained = null
     events.push({ t: 'break', id: u.id, target: tg.id, roll, total, hit, damage, freed })
+  } else if (intent.t === 'potion') {
+    // a potion from the party's bag: a bonus action (2024) to drink it, or to give it to a friend next to you
+    const i = intent.index ?? 0, p = (s.bag || [])[i]
+    if (!p) throw new Error('No potion')
+    if (!u.bonus) throw new Error('Bonus action already used')
+    const tg = s.units[intent.target || u.id]
+    if (!tg || tg.side !== u.side || tg.gone) throw new Error('Pick a friend')
+    if (tg.id !== u.id && gap(s, u, tg) > 1) throw new Error('Too far: next to them only')
+    u.bonus = false
+    s.bag.splice(i, 1)
+    const r = rollDice(p.dice, { rng: rnd, faces: take(q, p.dice) })
+    const before = tg.hp
+    tg.hp = Math.min(tg.maxHp, tg.hp + Math.max(0, r.total))
+    events.push({ t: 'heal', id: tg.id, by: u.id, name: p.name, roll: r.total, amount: tg.hp - before, up: before === 0 || undefined })
   } else if (intent.t === 'surge') {
     // Action Surge: one more action this turn
     if (!(u.surge > 0) || u.surged) throw new Error('No Action Surge left')

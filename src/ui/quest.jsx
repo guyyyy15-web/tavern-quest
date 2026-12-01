@@ -488,6 +488,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
     if (!myTurn) return []
     if (attack) return Object.values(s.units).filter((t) => canAttack(s, cur, attack, t).ok).map((t) => t.id)
     if (spell) return spellTargets(s, cur, spell)
+    if (mode === 'potion') return Object.values(s.units).filter((f) => f.side === cur.side && !f.gone && (f.id === cur.id || gap(s, cur, f) <= 1)).map((f) => f.id)
     return []
   }, [s, mode, myTurn])
   const previewPath = useMemo(() => (preview && myTurn ? path(s.board, cur.pos, preview, { blocked: blockers(s, cur).blocked, maxCost: cur.ft }) : null), [preview, s])
@@ -504,6 +505,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
   }
   const tapUnit = async (u) => {
     if (myTurn && spell?.kind === 'area') { tapCell(u.pos); return }
+    if (myTurn && mode === 'potion' && targets.includes(u.id)) { act({ t: 'potion', target: u.id }); setMode('move'); return }
     if (myTurn && (attack || spell) && targets.includes(u.id)) {
       if (attack) await doAttack(u)
       else { act({ t: 'cast', spell: spell.id, target: u.id }); setMode('move') }
@@ -629,7 +631,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
     const isTarget = targets.includes(u.id)
     const label = `${u.name}${!isAI(u) ? ' (hero)' : u.ai ? ' (helper)' : ''}, ${u.hp} of ${u.maxHp} HP, AC ${u.ac}${lvl(u.pos) ? `, on level ${lvl(u.pos)}` : ''}${u.prone ? ', prone' : ''}${u.paralyzed ? ', paralyzed' : ''}${u.restrained ? ', caught in a web' : ''}${u.blessed ? ', blessed' : ''}${u.marked ? ', lit by Guiding Bolt' : ''}${isTarget ? `, tap to target${(() => { const o = attack ? weaponOdds(s, cur, attack, s.units[u.id]) : spell ? spellOdds(s, cur, spell, s.units[u.id]) : null; return o ? `: ${o.lo} to ${o.hi}${o.word ? `, ${o.word.toLowerCase()} chance` : ''}` : '' })()}` : ''}`
     return (
-      <g key={u.id} className={`token ${u.side}${u.ai && u.side === 'hero' ? ' helper' : ''}${alive(u) ? '' : ' down'}${an.walk ? ' walking' : ''}${an.lunge ? ' lunging' : ''}${u.prone ? ' prone' : ''}${u.paralyzed ? ' paralyzed' : ''}${u.restrained ? ' webbed' : ''}${an.hurt ? ' hurt' : ''}${an.fade ? ' fading' : ''}${isTarget ? (spell && spell.aim !== 'foe' ? ' target friend' : ' target') : ''}${u.id === curV.id && !V.over ? ' active' : ''}`}
+      <g key={u.id} className={`token ${u.side}${u.ai && u.side === 'hero' ? ' helper' : ''}${alive(u) ? '' : ' down'}${an.walk ? ' walking' : ''}${an.lunge ? ' lunging' : ''}${u.prone ? ' prone' : ''}${u.paralyzed ? ' paralyzed' : ''}${u.restrained ? ' webbed' : ''}${an.hurt ? ' hurt' : ''}${an.fade ? ' fading' : ''}${isTarget ? ((spell && spell.aim !== 'foe') || mode === 'potion' ? ' target friend' : ' target') : ''}${u.id === curV.id && !V.over ? ' active' : ''}`}
         style={{ transform: `translate(${m.x.toFixed(1)}px, ${m.y.toFixed(1)}px)` }} onClick={() => tapUnit(s.units[u.id])} role="button" tabIndex={0} aria-label={label}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tapUnit(s.units[u.id]) } }} data-unit={u.id} data-x={u.pos.x} data-y={u.pos.y}>
         <g className="token-scale" style={{ transform: `scale(${sc.toFixed(3)})` }}>
@@ -705,6 +707,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
       {myTurn && cur.restrained && <p className="board-msg">{cur.name} is caught in a web: no moving; attacks on it have advantage. Tear the web (your action).</p>}
       {preview && previewPath && <p className="board-msg ok">Tap the square again to walk there ({pathCost(s.board, previewPath, cur.pos)} ft).</p>}
       {attack && myTurn && <p className="board-msg">{targets.length ? `${attack.name}: tap a red-ringed enemy.` : attack.ammo === 0 && !Object.values(s.units).some((t) => t.side !== cur.side && alive(t) && canAttack(s, cur, attack, t).ok) ? `No ${attack.name.toLowerCase()}s left to throw.` : Object.values(s.units).some((t) => t.side !== cur.side && alive(t) && canAttack(s, cur, attack, t).why === 'No line of sight') ? `${attack.name}: trees block your view. Step out, or wait for them to come.` : `${attack.name}: no enemy in reach. Move closer first.`}</p>}
+      {mode === 'potion' && myTurn && <p className="board-msg">{s.bag?.[0]?.name}: tap yourself, or a friend next to you (green ring).</p>}
       {spell?.kind === 'area' && myTurn && <p className="board-msg">{aimAt ? (() => { const who = caughtIn(s, cur, spell, areaCells(s, cur, spell, aimAt)); const mine = who.filter((x) => x.side === cur.side); return `${spellName(spell.id)} catches ${who.length ? who.map((x) => x.name).join(', ') : 'nobody'}${mine.length ? ' (friends too!)' : ''}. Tap the same square again to cast.` })() : `${spellName(spell.id)}: tap a square to aim (${spell.shape === 'sphere' ? `${spell.size}-ft radius, up to ${spell.range} ft away` : `${spell.size}-ft ${spell.shape} from you`}).`}</p>}
       {spell && spell.kind !== 'area' && myTurn && <p className="board-msg">{targets.length ? `${spellName(spell.id)}: tap a ${spell.aim === 'foe' ? 'red' : 'green'}-ringed ${spell.aim === 'foe' ? 'enemy' : 'friend'} (${spell.range} ft).` : `${spellName(spell.id)}: nobody in range (${spell.range} ft).`}</p>}
 
@@ -740,6 +743,12 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
             <GameIcon id="board.disengage" size={22} /><span>Free {f.name}</span><small>tear the web</small>
           </button>
         ))}
+        {s.bag?.length > 0 && (
+          <button className={`act${mode === 'potion' ? ' on' : ''}`} aria-pressed={mode === 'potion'} aria-disabled={!myTurn || !cur.bonus}
+            onClick={() => { if (!myTurn) return; if (!cur.bonus) { setMsg('Bonus action already used'); return } setMode(mode === 'potion' ? 'move' : 'potion'); setPreview(null) }}>
+            <GameIcon id="board.heal" size={22} /><span>Potion</span><small>{s.bag[0].dice} · bonus</small><i className="act-badge">×{s.bag.length}</i>
+          </button>
+        )}
         {(me.heals || []).map((h) => (
           <button key={h.id} className="act" aria-disabled={!myTurn || h.uses < 1 || !(h.kind === 'bonus' ? cur.bonus : cur.action)} onClick={() => myTurn && act({ t: 'heal', heal: h.id })}>
             <GameIcon id="board.heal" size={22} /><span>{h.name}</span><OddsLine heal o={(() => { const [lo, hi] = diceRange(h.expr); return { lo, hi } })()} /><i className="act-badge" aria-label={`${h.uses} left`}>×{h.uses}</i>

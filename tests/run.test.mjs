@@ -162,3 +162,28 @@ test('big creatures get room on the battle map', async () => {
     assert.equal(new Set(cells).size, 6, `seed ${seed}: the ogre's 4 squares and 2 more, no overlap`)
   }
 })
+
+test('potions in a fight (a bonus action, from the shared bag) and the ten events', async () => {
+  const { EVENTS, eventAt } = await import('../src/run-core.js')
+  let run = goTo(newRun({ seed: 31, heroes: party() }), newRun({ seed: 31, heroes: party() }).map.stages[1][0])
+  run.bag = [{ id: 'potion-healing', name: 'Potion of Healing', dice: '2d4+2' }]
+  let { state } = startRunFight(run, run.map.nodes[run.at])
+  assert.equal(state.bag.length, 1)
+  const me = Object.values(state.units).find((u) => u.id === state.order[state.turn])
+  if (me.side === 'hero') {
+    const s2 = JSON.parse(JSON.stringify(state)); s2.units[me.id].hp = 1
+    const r = apply(s2, { t: 'potion', id: me.id, faces: [4, 4] })
+    assert.equal(r.state.units[me.id].hp, 1 + 10); assert.equal(r.state.bag.length, 0); assert.equal(r.state.units[me.id].bonus, false)
+    const after = afterFight(run, { ...r.state, units: Object.fromEntries(Object.entries(r.state.units).map(([k, u]) => [k, u.side === 'enemy' ? { ...u, hp: 0 } : u])) }, { unitOf, xp: 0 })
+    assert.equal(after.bag.length, 0, 'what was drunk is gone from the bag')
+  }
+  assert.equal(EVENTS.length, 10)
+  // every event and every option resolves on a run
+  for (const ev of EVENTS) for (const o of ev.options) {
+    const r0 = newRun({ seed: 5, heroes: party() }); r0.at = '3-0'; r0.bag = [{ id: 'potion-healing', name: 'Potion of Healing', dice: '2d4+2' }]
+    const id = Object.keys(r0.map.nodes).find((k) => eventAt(r0, k).id === ev.id) || '3-0'
+    r0.at = id
+    const r = chooseEvent(r0, o.id, () => 12)
+    assert.ok(typeof r.text === 'string' && r.text.length, `${ev.id}/${o.id}`)
+  }
+})

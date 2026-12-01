@@ -105,6 +105,12 @@ export function nextIntent(s) {
   if (u.rage?.uses > 0 && !u.raging && u.bonus && them.some((h) => gap(s, u, h) <= 6)) return { t: 'rage', id: u.id }
   if (u.smite && !u.smiteArmed && u.bonus && u.slots > 1 && them.some((h) => gap(s, u, h) <= 1 + u.ft / FT)) return { t: 'smite', id: u.id }
   if (u.surge > 0 && !u.surged && !u.action && !(u.attacksLeft > 0) && them.some((h) => gap(s, u, h) <= 1)) return { t: 'surge', id: u.id }
+  // a potion from the bag when low (a bonus action), or for a fallen friend next to you
+  if (u.side === 'hero' && s.bag?.length && u.bonus) {
+    if (u.hp <= u.maxHp / 3) return { t: 'potion', id: u.id, target: u.id }
+    const down = friends(s, u).find((f) => !f.gone && f.hp === 0 && gap(s, u, f) <= 1)
+    if (down) return { t: 'potion', id: u.id, target: down.id }
+  }
   // heroes' bot: Second Wind when hurt, spells
   const heal = (u.heals || []).find((h) => h.uses > 0 && (h.kind === 'bonus' ? u.bonus : u.action))
   if (heal && u.hp <= u.maxHp / 2) return { t: 'heal', id: u.id, heal: heal.id }
