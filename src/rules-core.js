@@ -10,7 +10,7 @@
 // spells (Sacred Flame, Guiding Bolt, Healing Word, Bless with concentration), a hurt beast runs off at the edge.
 
 import { rollDice, diceNeeded } from './dice.js'
-import { FT, key, same, distance, adjacent, reachable, path, pathCost, lineOfSight, hasCover, inBounds } from './board-core.js'
+import { FT, key, same, distance, adjacent, reachable, path, pathCost, lineOfSight, hasCover, highGround, inBounds } from './board-core.js'
 
 // --- seeded random (mulberry32): the state keeps the number, so a fight can be replayed from its seed ---
 export function rngFrom(state) {
@@ -156,10 +156,13 @@ export function canAttack(s, u, a, t, from = u.pos) {
   if (u.traits?.includes('pack-tactics') && friends(s, u).some((f) => adjacent(s.board, f.pos, t.pos))) adv++
   // Guiding Bolt's glow: the next attack against it has advantage
   if (t.marked) adv++
+  // high ground (table rule, Guy 2026-12-01): a ranged attack against a lower target has advantage
+  const high = ranged && highGround(s.board, from, t.pos)
+  if (high) adv++
   // advantage and disadvantage cancel out (any number of each)
   mode = adv > 0 && dis ? 'normal' : adv > 0 ? 'adv' : dis ? 'dis' : 'normal'
   const cover = ranged && hasCover(s.board, from, t.pos) ? 2 : 0
-  return { ok: true, mode, ranged, ft, cover }
+  return { ok: true, mode, ranged, ft, cover, high }
 }
 
 /** Sneak Attack applies? (once a turn, finesse or ranged weapon, advantage or a friend next to the target, no disadvantage) */
@@ -187,13 +190,13 @@ export function d20Outcome(plan, faces, bless = 0) {
 export const damageSides = (plan, crit) => diceNeeded(plan.damage, { crit })
 
 /** One attack roll + damage (used by attacks, opportunity attacks and spell attacks). Mutates s. */
-function strike(s, u, t, a, { mode, cover = 0, face, rnd, q, sneak = false, events, opportunity = false }) {
+function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak = false, events, opportunity = false }) {
   const faces = mode === 'normal' ? [face(20)] : [face(20), face(20)]
   const bless = u.blessed ? face(4) : 0
   const ac = t.ac + cover
   const o = d20Outcome({ mode, toHit: a.toHit, ac }, faces, bless)
   if (t.marked && !opportunity) t.marked = false
-  const e = { t: 'attack', id: u.id, target: t.id, attack: a.name, mode, d20: faces, kept: o.kept, toHit: a.toHit, bless: bless || undefined, total: o.total, ac, cover: cover || undefined, hit: o.hit, crit: o.crit, fumble: o.kept === 1, opportunity: opportunity || undefined }
+  const e = { t: 'attack', id: u.id, target: t.id, attack: a.name, mode, d20: faces, kept: o.kept, toHit: a.toHit, bless: bless || undefined, total: o.total, ac, cover: cover || undefined, high: high || undefined, hit: o.hit, crit: o.crit, fumble: o.kept === 1, opportunity: opportunity || undefined }
   if (o.hit) {
     const expr = sneak ? `${a.damage}+${u.sneak}` : a.damage
     const r = rollDice(expr, { crit: o.crit, rng: rnd, faces: take(q, expr, o.crit) })
@@ -272,10 +275,10 @@ export function apply(prev, intent) {
     if (b.noStop.has(key(to))) throw new Error('Someone is there')
     const p = path(s.board, u.pos, to, { blocked: b.blocked, maxCost: u.ft })
     if (!p) throw new Error('Too far')
-    u.ft -= pathCost(s.board, p)
+    u.ft -= pathCost(s.board, p, u.pos)
     const start = u.pos
     const went = walk(s, u, p, ctx)
-    events.splice(0, 0, { t: 'move', id: u.id, from: start, path: went, ft: pathCost(s.board, went), stopped: went.length < p.length || undefined })
+    events.splice(0, 0, { t: 'move', id: u.id, from: start, path: went, ft: pathCost(s.board, went, start), stopped: went.length < p.length || undefined })
     // a fleeing animal that reaches the edge runs off the board
     if (alive(u) && u.fleeing && (u.pos.x === 0 || u.pos.y === 0 || u.pos.x === s.board.w - 1 || u.pos.y === s.board.h - 1)) {
       u.gone = true; events.push({ t: 'fled', id: u.id }); checkOver(s, events)
@@ -296,7 +299,7 @@ export function apply(prev, intent) {
     if (!c.ok) throw new Error(c.why)
     u.action = false
     if (c.ranged && a.ammo != null) a.ammo--
-    strike(s, u, t, a, { mode: c.mode, cover: c.cover, sneak: sneakApplies(s, u, a, t, c.mode), ...ctx })
+    strike(s, u, t, a, { mode: c.mode, cover: c.cover, high: c.high, sneak: sneakApplies(s, u, a, t, c.mode), ...ctx })
   } else if (intent.t === 'heal') {
     const h = (u.heals || []).find((x) => x.id === intent.heal)
     if (!h || h.uses < 1) throw new Error('None left')
@@ -332,7 +335,8 @@ export function apply(prev, intent) {
       events.push(e)
       if (!saved) hurt(s, t, e.damage, u, ctx)
     } else if (sp.kind === 'attack') {
-      const c = { mode: foes(s, u).some((o) => adjacent(s.board, o.pos, u.pos)) ? 'dis' : t.marked ? 'adv' : 'normal', cover: sp.ignoresCover ? 0 : (hasCover(s.board, u.pos, t.pos) ? 2 : 0) }
+      const dis = foes(s, u).some((o) => adjacent(s.board, o.pos, u.pos)), high = highGround(s.board, u.pos, t.pos), adv = t.marked || high
+      const c = { mode: adv && dis ? 'normal' : dis ? 'dis' : adv ? 'adv' : 'normal', high, cover: sp.ignoresCover ? 0 : (hasCover(s.board, u.pos, t.pos) ? 2 : 0) }
       strike(s, u, t, { name, toHit: u.spellAttack, damage: sp.dice, type: sp.type, marks: sp.marks }, { ...c, ...ctx })
     } else if (sp.kind === 'heal') {
       const r = rollDice(`${sp.dice}${sp.addMod && u.spellMod ? `+${u.spellMod}` : ''}`, { rng: rnd, faces: take(q, sp.dice) })

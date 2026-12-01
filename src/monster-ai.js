@@ -83,7 +83,7 @@ export function nextIntent(s) {
         const shots = them.map((h) => canAttack(s, u, bow, h, c)).filter((x) => x.ok && x.mode !== 'dis')
         if (!shots.length) continue
         const covered = them.filter((h) => hasCover(s.board, h.pos, c)).length
-        const v = near * 2 + covered * 6 - cost / FT * 0.3
+        const v = near * 2 + covered * 6 + (shots.some((x) => x.high) ? 5 : 0) - cost / FT * 0.3 // high ground: advantage
         if (v > pv) { pv = v; pick = c }
       }
       if (pick && key(pick) !== key(u.pos)) return { t: 'move', id: u.id, to: pick }
@@ -117,7 +117,7 @@ export function nextIntent(s) {
       // too far this turn: walk along the path towards it as far as the feet allow
       const p = path(s.board, u.pos, h.pos, { blocked: new Set([...b.blocked].filter((k) => k !== key(h.pos))) })
       if (!p) continue
-      const full = pathCost(s.board, p) + 1000 // later than any square in reach
+      const full = pathCost(s.board, p, u.pos) + 1000 // later than any square in reach
       let to = null
       for (let i = p.length - 2; i >= 0; i--) if (reach.has(key(p[i]))) { to = p[i]; break }
       if (to && (!plan || full < plan.walk || (full === plan.walk && h.hp < plan.hp))) plan = { to, walk: full, hp: h.hp }

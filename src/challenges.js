@@ -2,10 +2,12 @@
 // Map legend for parseMap rows (one string per row, one letter per square):
 //   .  grass   T tree (blocks moving and sight)   ~ water (blocks moving, not sight)
 //   #  cover: logs, crates, a low wall (blocks moving, not sight; +2 AC behind it)   , brambles (double cost)
-//   =  bridge planks (plain ground)
+//   =  bridge planks (plain ground)   S  stairs or a ramp (plain ground; climbing to or from it is free)
+// Levels (optional, parseMap's second argument): one digit per square, 0–3, each level 5 ft higher.
 import { newCharacter, derive } from './engine/engine.js'
 import { monsterById } from './content/monsters.js'
 import { makeBoard } from './board-core.js'
+import { avatarLook } from './engine/avatar.js'
 import { heroUnit, monsterUnit, newFight } from './rules-core.js'
 
 const base = (o) => Object.assign(newCharacter(), { speciesId: 'human', scoreMethod: 'standard' }, o)
@@ -34,8 +36,9 @@ export const READY_HEROES = {
 }
 
 /** rows → { w, h, walls, water, cover, difficult } */
-export function parseMap(rows) {
-  const out = { w: rows[0].length, h: rows.length, walls: [], water: [], cover: [], difficult: [], bridge: [] }
+export function parseMap(rows, levels = null) {
+  const out = { w: rows[0].length, h: rows.length, walls: [], water: [], cover: [], difficult: [], bridge: [], stairs: [], height: {} }
+  if (levels) levels.forEach((r, y) => [...r].forEach((d, x) => { if (Number(d) > 0) out.height[`${x},${y}`] = Number(d) }))
   rows.forEach((r, y) => [...r].forEach((ch, x) => {
     const k = `${x},${y}`
     if (ch === 'T') out.walls.push(k)
@@ -43,6 +46,7 @@ export function parseMap(rows) {
     else if (ch === '#') out.cover.push(k)
     else if (ch === ',') out.difficult.push(k)
     else if (ch === '=') out.bridge.push(k)
+    else if (ch === 'S') out.stairs.push(k)
   }))
   return out
 }
@@ -157,6 +161,109 @@ export const CHALLENGES = [
     ],
     starRules: ['Win', 'Nobody fell', '8 rounds or fewer'],
     stars: (s) => (s.over !== 'win' ? 0 : 1 + (players(s).every((u) => !u.fell) ? 1 : 0) + (s.round <= 8 ? 1 : 0)),
+  },  {
+    id: 'hills',
+    n: 4,
+    title: 'Goblin hills',
+    blurb: 'Wild ground on hexes, and goblins shooting down from a hill.',
+    teaches: ['Hexes', 'High ground', 'Climbing', 'Stairs and ramps'],
+    heroes: [{ ready: 'bryn2', at: { x: 3, y: 10 } }, { ready: 'wren', at: { x: 5, y: 11 } }],
+    heroesFirst: true,
+    board: {
+      kind: 'hex',
+      ...parseMap([
+        '..T......',
+        '.....T...',
+        '..,,.....',
+        '...,..S..',
+        '.T.....T.',
+        '.........',
+        '....T....',
+        '.,,......',
+        '.,....T..',
+        '.........',
+        '..T......',
+        '.........',
+      ], [
+        '000011100',
+        '000122210',
+        '000122221',
+        '000001110',
+        '000000000',
+        '000000000',
+        '000000000',
+        '000000000',
+        '000000000',
+        '000000000',
+        '000000000',
+        '000000000',
+      ]),
+    },
+    enemies: [
+      { monster: 'goblin-warrior', name: 'Goblin Archer', at: { x: 5, y: 2 } },
+      { monster: 'goblin-warrior', name: 'Goblin Archer', at: { x: 6, y: 1 } },
+      { monster: 'goblin-minion', at: { x: 3, y: 5 } },
+      { monster: 'goblin-minion', at: { x: 6, y: 5 } },
+    ],
+    tips: [
+      { when: 'start', text: 'Hexes: six neighbors, every step 5 ft, no diagonals. Wild ground is usually drawn this way.' },
+      { when: 'start', text: 'The hill: each level is 5 ft up. Climbing up costs 5 ft more a level, except on the ramp (the grey steps). Going down is free.' },
+      { when: 'enemy', text: 'Our table rule: shooting down at someone lower has advantage. Up there the archer also sees over the trees, and the hill\'s edge gives it half cover from below.' },
+      { when: 'attacked', text: 'Get up the hill and the archer loses its edge. Wren\'s Sneak Attack works when Bryn stands next to the same goblin.' },
+    ],
+    starRules: ['Win', 'Nobody fell', '6 rounds or fewer'],
+    stars: (s) => (s.over !== 'win' ? 0 : 1 + (players(s).every((u) => !u.fell) ? 1 : 0) + (s.round <= 6 ? 1 : 0)),
+  },
+  {
+    id: 'tower',
+    n: 5,
+    title: 'The bandit tower',
+    blurb: 'A house with a roof and a watchtower: fight up the stairs, level by level.',
+    teaches: ['Levels', 'Stairs', 'Shooting between floors', 'Cover on a roof'],
+    heroes: [{ ready: 'bryn2', at: { x: 1, y: 9 } }, { ready: 'mira', at: { x: 2, y: 10 } }],
+    heroesFirst: true,
+    board: {
+      kind: 'square',
+      built: true,
+      ...parseMap([
+        'T.....T.....',
+        '.....#......',
+        '.........S..',
+        '..T.........',
+        '...SS.......',
+        '.....#..#...',
+        '............',
+        '.T......,,..',
+        '........,,..',
+        '....T.......',
+        '............',
+      ], [
+        '000000000000',
+        '000002222233',
+        '000002222333',
+        '000002222200',
+        '000122222200',
+        '000002222200',
+        '000000000000',
+        '000000000000',
+        '000000000000',
+        '000000000000',
+        '000000000000',
+      ]),
+    },
+    enemies: [
+      { monster: 'bandit', name: 'Lookout', at: { x: 10, y: 1 } },
+      { monster: 'bandit', at: { x: 7, y: 4 } },
+      { monster: 'tough', name: 'Tough', at: { x: 3, y: 6 } },
+    ],
+    tips: [
+      { when: 'start', text: 'The house: its roof is level 2 (10 ft up), the watchtower level 3. The stairs (grey steps) climb for free; climbing a wall costs 5 ft more a level.' },
+      { when: 'start', text: 'Tap any square to see what it is and how high. You see every level at once: walls in front of someone turn see-through.' },
+      { when: 'enemy', text: 'The lookout shoots down with advantage (our table rule), and the crates on the roof give cover. Get under the roof\'s edge, or climb up to meet them.' },
+      { when: 'attacked', text: 'From the roof you shoot down with advantage too. Mira\'s Guiding Bolt flies over the crates to the tower.' },
+    ],
+    starRules: ['Win', 'Nobody fell', '8 rounds or fewer'],
+    stars: (s) => (s.over !== 'win' ? 0 : 1 + (players(s).every((u) => !u.fell) ? 1 : 0) + (s.round <= 8 ? 1 : 0)),
   },
 ]
 export const challengeById = (id) => CHALLENGES.find((c) => c.id === id) || null
@@ -167,15 +274,20 @@ export function startChallenge(c, { seed = (Date.now() >>> 0) || 1, ch = null } 
   c.heroes.forEach((h, i) => {
     const hero = i === 0 && ch ? ch : READY_HEROES[h.ready]()
     const d = derive(hero)
-    units.push(heroUnit({ id: i === 0 ? 'hero' : `hero-${i + 1}`, name: hero.name, d, pos: h.at, charId: hero.id, ch: hero, icon: `class.${hero.classId}` }))
+    const u = heroUnit({ id: i === 0 ? 'hero' : `hero-${i + 1}`, name: hero.name, d, pos: h.at, charId: hero.id, ch: hero, icon: `class.${hero.classId}` })
+    const l = avatarLook(hero) // the board's pixel hero wears the avatar's skin and hair
+    u.look = { cls: hero.classId, skin: `#${l.skin}`, hair: `#${l.hairColor}`, long: l.hair.startsWith('long') }
+    units.push(u)
   })
-  for (const h of c.helpers || []) units.push(monsterUnit(monsterById(h.monster), { id: `helper-${h.name.toLowerCase()}`, name: h.name, pos: h.at, side: 'hero' }))
+  for (const h of c.helpers || []) units.push({ ...monsterUnit(monsterById(h.monster), { id: `helper-${h.name.toLowerCase()}`, name: h.name, pos: h.at, side: 'hero' }), look: { kind: h.monster } })
   const count = {}
   c.enemies.forEach((e) => {
     const m = monsterById(e.monster)
+    const label = e.name || m.name
+    count[label] = (count[label] || 0) + 1
     count[m.id] = (count[m.id] || 0) + 1
-    const many = c.enemies.filter((x) => x.monster === e.monster).length > 1
-    units.push(monsterUnit(m, { id: `${m.id}-${count[m.id]}`, name: `${e.name || m.name}${many ? ` ${count[m.id]}` : ''}`, pos: e.at }))
+    const many = c.enemies.filter((x) => (x.name || monsterById(x.monster).name) === label).length > 1
+    units.push({ ...monsterUnit(m, { id: `${m.id}-${count[m.id]}`, name: `${label}${many ? ` ${count[label]}` : ''}`, pos: e.at }), look: { kind: m.id } })
   })
   return newFight({ board: makeBoard(c.board), units, seed, intro: c.id, heroesFirst: !!c.heroesFirst })
 }

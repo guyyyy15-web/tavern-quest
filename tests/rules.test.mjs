@@ -274,3 +274,20 @@ test('every quest plays to an end with bots on both sides, and the helper hound 
   const t = JSON.parse(JSON.stringify(s)); t.units.hero.hp = 0
   assert.ok(Object.values(t.units).some((u) => u.ai && u.side === 'hero'))
 })
+
+test('high ground (table rule): a ranged attack down at a lower target has advantage; climbing spends feet', () => {
+  const hb = makeBoard({ kind: 'square', w: 10, h: 10, height: { '1,1': 2, '2,1': 1 } })
+  let s
+  for (let seed = 1; ; seed++) { s = newFight({ board: hb, units: [hero({ pos: { x: 1, y: 1 } }), monsterUnit(wolf, { id: 'w', pos: { x: 5, y: 1 } })], seed }); if (current(s).id === 'hero') break }
+  const jav = s.units.hero.attacks.find((a) => a.id === 'javelin')
+  const c = canAttack(s, s.units.hero, jav, s.units.w)
+  assert.equal(c.ok, true); assert.equal(c.high, true); assert.equal(c.mode, 'adv')
+  const r = apply(s, { t: 'attack', id: 'hero', target: 'w', attack: 'javelin', faces: [15, 3, 4] })
+  assert.equal(r.events.find((e) => e.t === 'attack').high, true)
+  // the wolf shooting back up would have no advantage; walking up the ledge costs extra
+  const up = apply(r.state, { t: 'end', id: 'hero' }).state
+  const w = up.units.w
+  assert.equal(canAttack(up, w, w.attacks[0], up.units.hero, { x: 2, y: 1 }).ok, true, 'bite from the step below')
+  const m = moves(up, 'w')
+  assert.equal(m.get('2,1'), 15 + 5, 'three squares of ground and one 5 ft ledge')
+})
