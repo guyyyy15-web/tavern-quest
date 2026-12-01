@@ -140,3 +140,154 @@ test('quest 1: from the start Bryn can see a wolf (the javelin tip works), and t
   assert.ok(['wolf-1', 'wolf-2'].some((w) => lineOfSight(s.board, s.units.hero.pos, s.units[w].pos)))
   assert.equal(neighbors(s.board, { x: 0, y: 9 }).filter((c) => !isWall(s.board, c)).length, 1)
 })
+
+// ---- phase 2: opportunity attacks, cover, Sneak Attack, spells, helpers ----
+const goblin = monsterById('goblin-warrior'), bandit = monsterById('bandit')
+const atTurn = (s, id) => { for (let i = 0; i < 20 && current(s).id !== id; i++) s = apply(s, { t: 'end', id: current(s).id }).state; return s }
+
+test('opportunity attack: leaving a foe\'s reach gives it a swing; Disengage (Cunning Action) prevents it', async () => {
+  const { heroUnit } = await import('../src/rules-core.js')
+  const wren = heroUnit({ id: 'hero', name: 'Wren', d: derive(READY_HEROES.wren()), pos: { x: 4, y: 4 }, ch: READY_HEROES.wren() })
+  let s = atTurn(newFight({ board: board(), units: [wren, monsterUnit(wolf, { id: 'w', pos: { x: 5, y: 4 } })], seed: 2 }), 'hero')
+  const r = apply(s, { t: 'move', id: 'hero', to: { x: 1, y: 4 } })
+  assert.ok(r.events.some((e) => e.t === 'opportunity' && e.id === 'w') && r.events.some((e) => e.t === 'attack' && e.opportunity))
+  assert.equal(r.state.units.w.reaction, false, 'one reaction a round')
+  const d = apply(s, { t: 'disengage', id: 'hero', bonus: true })
+  assert.equal(d.state.units.hero.action, true, 'Cunning Action: the bonus action, not the action')
+  const r2 = apply(d.state, { t: 'move', id: 'hero', to: { x: 1, y: 4 } })
+  assert.ok(!r2.events.some((e) => e.t === 'opportunity'))
+  assert.throws(() => apply(atTurn(newFight({ board: board(), units: [hero(), monsterUnit(wolf, { id: 'w', pos: { x: 5, y: 4 } })], seed: 2 }), 'hero'), { t: 'disengage', id: 'hero', bonus: true }), /Cunning Action/)
+})
+
+test('cover: a log between gives +2 AC to ranged attacks; water stops feet, not arrows', async () => {
+  const { makeBoard: mb, hasCover, reachable: reach, lineOfSight: los } = await import('../src/board-core.js')
+  const b = mb({ w: 10, h: 10, cover: ['5,4'], water: ['3,0', '3,1', '3,2'] })
+  assert.equal(hasCover(b, { x: 1, y: 4 }, { x: 6, y: 4 }), true)
+  assert.equal(hasCover(b, { x: 4, y: 4 }, { x: 8, y: 4 }), false, 'leaning over your own log')
+  const s = newFight({ board: b, units: [hero({ pos: { x: 1, y: 4 } }), monsterUnit(wolf, { id: 'w', pos: { x: 6, y: 4 } })], seed: 1 })
+  assert.equal(canAttack(s, s.units.hero, s.units.hero.attacks[1], s.units.w).cover, 2)
+  assert.equal(attackPlan(atTurn(s, 'hero'), { id: 'hero', target: 'w', attack: 'javelin' }).ac, 14)
+  assert.ok(!reach(b, { x: 2, y: 1 }, 5).has('3,1') && los(b, { x: 2, y: 1 }, { x: 5, y: 1 }))
+})
+
+test('Sneak Attack: +1d6 once a turn when a friend is next to the target', async () => {
+  const { heroUnit, sneakApplies } = await import('../src/rules-core.js')
+  const wren = heroUnit({ id: 'hero', name: 'Wren', d: derive(READY_HEROES.wren()), pos: { x: 4, y: 4 }, ch: READY_HEROES.wren() })
+  assert.equal(wren.sneak, '1d6')
+  const dog = monsterUnit(monsterById('mastiff'), { id: 'dog', name: 'Biscuit', pos: { x: 6, y: 5 }, side: 'hero' })
+  assert.ok(dog.ai)
+  let s = atTurn(newFight({ board: board(), units: [wren, dog, monsterUnit(goblin, { id: 'g', pos: { x: 5, y: 5 } })], seed: 4 }), 'hero')
+  const sword = s.units.hero.attacks.find((a) => a.id === 'shortsword')
+  assert.ok(sneakApplies(s, s.units.hero, sword, s.units.g, 'normal'))
+  const r = apply(s, { t: 'attack', id: 'hero', target: 'g', attack: 'shortsword', faces: [15, 4, 6] })
+  const e = r.events.find((x) => x.t === 'attack')
+  assert.ok(e.hit && e.sneak); assert.equal(e.damage, 4 + 3 + 6)
+  assert.equal(r.state.units.hero.sneakUsed, true)
+  const alone = atTurn(newFight({ board: board(), units: [wren, monsterUnit(goblin, { id: 'g', pos: { x: 5, y: 5 } })], seed: 4 }), 'hero')
+  assert.equal(sneakApplies(alone, alone.units.hero, sword, alone.units.g, 'normal'), false)
+})
+
+test('goblins: Nimble Escape disengages as a bonus action, then steps back to shoot', () => {
+  let s = newFight({ board: board(), units: [hero({ pos: { x: 4, y: 4 } }), monsterUnit(goblin, { id: 'g', pos: { x: 5, y: 4 } })], seed: 6 })
+  s = atTurn(s, 'g')
+  assert.ok(s.units.g.archer && s.units.g.traits.includes('nimble-escape'))
+  const steps = playMonsterTurn(s, apply)
+  const all = steps.flatMap((x) => x.events)
+  assert.ok(all.some((e) => e.t === 'disengage' && e.bonus), 'disengaged')
+  assert.ok(!all.some((e) => e.t === 'opportunity'), 'no free swing for the hero')
+  assert.ok(all.some((e) => e.t === 'attack' && e.attack === 'Shortbow'), 'shot from range')
+})
+
+test('Mira: Bless adds 1d4 to her friends\' attacks, Healing Word brings a fallen friend up, slots counted', () => {
+  let s = startChallenge(CHALLENGES[2], { seed: 11 })
+  const mira = Object.values(s.units).find((u) => u.name === 'Mira')
+  assert.deepEqual(mira.spells.map((x) => x.id).sort(), ['bless', 'cure-wounds', 'guiding-bolt', 'healing-word', 'sacred-flame'])
+  assert.deepEqual([mira.slots, mira.spellDC, mira.spellAttack], [3, 13, 5])
+  s = atTurn(s, mira.id)
+  let r = apply(s, { t: 'cast', id: mira.id, spell: 'bless' })
+  assert.ok(r.state.units.hero.blessed === mira.id && r.state.units[mira.id].conc === 'bless')
+  assert.equal(r.state.units[mira.id].slots, 2)
+  // Bryn falls; Healing Word as a bonus action brings him back
+  const s2 = JSON.parse(JSON.stringify(r.state)); s2.units.hero.hp = 0
+  r = apply(s2, { t: 'cast', id: mira.id, spell: 'healing-word', target: 'hero', faces: [3, 2] })
+  assert.equal(r.state.units.hero.hp, 3 + 2 + 3, '2d4 + WIS')
+  assert.ok(r.events.some((e) => e.t === 'heal' && e.up))
+  assert.throws(() => apply(r.state, { t: 'cast', id: mira.id, spell: 'healing-word', target: 'hero' }), /Bonus action already used/)
+})
+
+test('Bless: the d4 rides on the attack; concentration breaks on a failed CON save', () => {
+  let s = startChallenge(CHALLENGES[2], { seed: 11 })
+  const mid = Object.values(s.units).find((u) => u.name === 'Mira').id
+  s = atTurn(s, mid)
+  s = apply(s, { t: 'cast', id: mid, spell: 'bless' }).state
+  s = JSON.parse(JSON.stringify(s)); s.units.hero.pos = { x: 8, y: 4 } // next to the Tough
+  s = apply(s, { t: 'end', id: mid }).state
+  s = atTurn(s, 'hero')
+  const r = apply(s, { t: 'attack', id: 'hero', target: 'tough-1', attack: 'longsword', faces: [5, 4, 6] })
+  const e = r.events.find((x) => x.t === 'attack')
+  assert.equal(e.bless, 4); assert.equal(e.total, 5 + 5 + 4)
+  // hurt Mira by 30: DC 15, a 1 fails, Bless ends for everyone
+  const t = JSON.parse(JSON.stringify(r.state)); t.units[mid].conc = 'bless'
+  const u = atTurn(t, 'tough-1')
+  const st = JSON.parse(JSON.stringify(u)); st.units[mid].pos = { x: 10, y: 4 }; st.units['tough-1'].pos = { x: 9, y: 4 }
+  const hit = apply(st, { t: 'attack', id: 'tough-1', target: mid, attack: 'a1', faces: [20, 6, 6, 1] })
+  assert.ok(hit.events.some((x) => x.t === 'conc' && !x.kept) && hit.events.some((x) => x.t === 'conc-end'))
+  assert.equal(hit.state.units.hero.blessed, null)
+})
+
+test('Guiding Bolt lights the target: the next attack against it has advantage; Sacred Flame is a DEX save', () => {
+  let s = startChallenge(CHALLENGES[2], { seed: 5 })
+  const mid = Object.values(s.units).find((u) => u.name === 'Mira').id
+  s = atTurn(s, mid)
+  let r = apply(s, { t: 'cast', id: mid, spell: 'guiding-bolt', target: 'bandit-1', faces: [18, 1, 1, 1, 1] })
+  assert.ok(r.events.some((e) => e.t === 'attack' && e.hit) && r.state.units['bandit-1'].marked)
+  const plan = canAttack(r.state, r.state.units.hero, r.state.units.hero.attacks[1], r.state.units['bandit-1'])
+  assert.equal(plan.mode, 'normal', 'advantage (lit up) and disadvantage (long range) cancel out')
+  const near = JSON.parse(JSON.stringify(r.state)); near.units.hero.pos = { x: 9, y: 2 }
+  assert.equal(canAttack(near, near.units.hero, near.units.hero.attacks[1], near.units['bandit-1']).mode, 'adv')
+  r = apply(s, { t: 'cast', id: mid, spell: 'sacred-flame', target: 'bandit-1', faces: [2, 7] })
+  const sv = r.events.find((e) => e.t === 'save')
+  assert.deepEqual([sv.total, sv.dc, sv.saved, sv.damage], [3, 13, false, 7])
+})
+
+test('javelins run out after five throws', () => {
+  let s = heroFirst([hero({ pos: { x: 0, y: 0 } }), monsterUnit(monsterById('tough'), { id: 't', pos: { x: 4, y: 0 }, hp: 999 })])
+  s.units.hero.attacks[1].ammo = 1
+  s = apply(s, { t: 'attack', id: 'hero', target: 't', attack: 'javelin' }).state
+  assert.equal(s.units.hero.attacks[1].ammo, 0)
+  assert.equal(canAttack(s, s.units.hero, s.units.hero.attacks[1], s.units.t).ok, false)
+})
+
+test('every quest plays to an end with bots on both sides, and the helper hound is not a player', () => {
+  for (const c of CHALLENGES) {
+    let wins = 0
+    for (let seed = 1; seed <= 25; seed++) {
+      let s = startChallenge(c, { seed })
+      for (let t = 0; t < 300 && !s.over; t++) s = playMonsterTurn(s, apply).at(-1).state
+      assert.ok(s.over, `${c.id} seed ${seed} ended`)
+      if (s.over === 'win') wins++
+      const st = c.stars(s); assert.ok(st >= 0 && st <= 3)
+    }
+    assert.ok(wins > 0 && wins < 25 || c.id === 'bridge', `${c.id}: winnable, not free (${wins}/25)`)
+  }
+  const s = startChallenge(CHALLENGES[1], { seed: 1 })
+  const t = JSON.parse(JSON.stringify(s)); t.units.hero.hp = 0
+  assert.ok(Object.values(t.units).some((u) => u.ai && u.side === 'hero'))
+})
+
+test('high ground (table rule): a ranged attack down at a lower target has advantage; climbing spends feet', () => {
+  const hb = makeBoard({ kind: 'square', w: 10, h: 10, height: { '1,1': 2, '2,1': 1 } })
+  let s
+  for (let seed = 1; ; seed++) { s = newFight({ board: hb, units: [hero({ pos: { x: 1, y: 1 } }), monsterUnit(wolf, { id: 'w', pos: { x: 5, y: 1 } })], seed }); if (current(s).id === 'hero') break }
+  const jav = s.units.hero.attacks.find((a) => a.id === 'javelin')
+  const c = canAttack(s, s.units.hero, jav, s.units.w)
+  assert.equal(c.ok, true); assert.equal(c.high, true); assert.equal(c.mode, 'adv')
+  const r = apply(s, { t: 'attack', id: 'hero', target: 'w', attack: 'javelin', faces: [15, 3, 4] })
+  assert.equal(r.events.find((e) => e.t === 'attack').high, true)
+  // the wolf shooting back up would have no advantage; walking up the ledge costs extra
+  const up = apply(r.state, { t: 'end', id: 'hero' }).state
+  const w = up.units.w
+  assert.equal(canAttack(up, w, w.attacks[0], up.units.hero, { x: 2, y: 1 }).ok, true, 'bite from the step below')
+  const m = moves(up, 'w')
+  assert.equal(m.get('2,1'), 15 + 5, 'three squares of ground and one 5 ft ledge')
+})

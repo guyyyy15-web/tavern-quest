@@ -1,5 +1,7 @@
 // The game board: pure functions (no DOM), tested in tests/board.test.mjs. Same code on the phone and the server.
-// A board is { kind: 'square' | 'hex', w, h, walls: ['x,y'], difficult: ['x,y'] }. A cell is { x, y }.
+// A board is { kind: 'square' | 'hex', w, h, walls, difficult, water, cover } (lists of 'x,y'). A cell is { x, y }.
+// walls (trees, rock): block moving and sight · water: blocks moving, not sight · cover (low walls, crates):
+// blocks moving, not sight, and gives +2 AC (half cover) to a target behind it · difficult: costs double.
 // Square: 5 ft cells, a diagonal step costs 5 ft like a straight one (the 5e default).
 // Hex: "odd-r" offset rows (odd rows shifted right), converted to axial / cube coordinates for the math
 // (Red Blob Games, https://www.redblobgames.com/grids/hexagons/).
@@ -9,20 +11,38 @@ export const key = (c) => `${c.x},${c.y}`
 export const parse = (k) => { const [x, y] = k.split(',').map(Number); return { x, y } }
 export const same = (a, b) => !!a && !!b && a.x === b.x && a.y === b.y
 
-export function makeBoard({ kind = 'square', w, h, walls = [], difficult = [] }) {
+export function makeBoard({ kind = 'square', w, h, walls = [], difficult = [], water = [], cover = [], bridge = [], height = {}, stairs = [], built = false }) {
   if (!(w > 0 && h > 0 && w <= 60 && h <= 60)) throw new Error('board size')
   const k = (c) => (typeof c === 'string' ? c : key(c))
-  return { kind, w, h, walls: walls.map(k), difficult: difficult.map(k) }
+  const hs = {}
+  for (const [c, n] of Object.entries(height)) if (n > 0) hs[c] = Math.min(3, Math.round(n))
+  // bridge: looks only. height: 'x,y' → level 1–3 (each level 5 ft up), stairs: squares that climb for free
+  return { kind, w, h, walls: walls.map(k), difficult: difficult.map(k), water: water.map(k), cover: cover.map(k), bridge: bridge.map(k), height: hs, stairs: stairs.map(k), built: !!built } // built: raised squares are a building (looks only)
 }
 
 const sets = new WeakMap()
-const setsOf = (b) => { let s = sets.get(b); if (!s) { s = { walls: new Set(b.walls), difficult: new Set(b.difficult) }; sets.set(b, s) } return s }
+const setsOf = (b) => { let s = sets.get(b); if (!s) { s = { walls: new Set(b.walls), difficult: new Set(b.difficult), water: new Set(b.water || []), cover: new Set(b.cover || []), stairs: new Set(b.stairs || []) }; sets.set(b, s) } return s }
 
 export const inBounds = (b, c) => c.x >= 0 && c.y >= 0 && c.x < b.w && c.y < b.h
 export const isWall = (b, c) => setsOf(b).walls.has(key(c))
 export const isDifficult = (b, c) => setsOf(b).difficult.has(key(c))
-/** Feet it costs to step INTO this cell. */
-export const stepCost = (b, c) => (isDifficult(b, c) ? 2 * FT : FT)
+export const isWater = (b, c) => setsOf(b).water.has(key(c))
+export const isCover = (b, c) => setsOf(b).cover.has(key(c))
+/** Nobody can stand here: walls, water, cover. */
+export const isBlocked = (b, c) => isWall(b, c) || isWater(b, c) || isCover(b, c)
+/** The ground's level of a cell (0 = the lowest; each level is 5 ft higher). */
+export const level = (b, c) => (b.height && b.height[key(c)]) || 0
+export const isStairs = (b, c) => setsOf(b).stairs.has(key(c))
+/**
+ * Feet it costs to step INTO cell c (from `from`, when known): difficult ground doubles; climbing up a ledge costs
+ * 1 extra foot per foot climbed (SRD climbing), 5 ft a level, unless either square is stairs or a ramp. Down is free.
+ */
+export const stepCost = (b, c, from) => {
+  const base = isDifficult(b, c) ? 2 * FT : FT
+  if (!from) return base
+  const up = level(b, c) - level(b, from)
+  return up > 0 && !isStairs(b, c) && !isStairs(b, from) ? base + up * FT : base
+}
 
 // --- hex coordinates (odd-r offset ↔ axial ↔ cube) ---
 export const toAxial = ({ x, y }) => ({ q: x - (y - (y & 1)) / 2, r: y })
@@ -62,8 +82,8 @@ export function reachable(b, from, budget, { blocked = new Set(), noStop = new S
     if (spent > best.get(key(c))) continue
     for (const n of neighbors(b, c)) {
       const k = key(n)
-      if (isWall(b, n) || blocked.has(k)) continue
-      const cost = spent + stepCost(b, n)
+      if (isBlocked(b, n) || blocked.has(k)) continue
+      const cost = spent + stepCost(b, n, c)
       if (cost > budget || (best.has(k) && best.get(k) <= cost)) continue
       best.set(k, cost)
       queue.push([cost, n])
@@ -75,7 +95,7 @@ export function reachable(b, from, budget, { blocked = new Set(), noStop = new S
 
 /** Cheapest path from → to (A*), as a list of cells without `from`, or null. Same `blocked` rule as reachable(). */
 export function path(b, from, to, { blocked = new Set(), maxCost = Infinity } = {}) {
-  if (!inBounds(b, to) || isWall(b, to) || blocked.has(key(to))) return null
+  if (!inBounds(b, to) || isBlocked(b, to) || blocked.has(key(to))) return null
   const g = new Map([[key(from), 0]]), prev = new Map()
   const open = [[distance(b, from, to) * FT, from]]
   while (open.length) {
@@ -88,8 +108,8 @@ export function path(b, from, to, { blocked = new Set(), maxCost = Infinity } = 
     }
     for (const n of neighbors(b, c)) {
       const k = key(n)
-      if (isWall(b, n) || blocked.has(k)) continue
-      const cost = g.get(key(c)) + stepCost(b, n)
+      if (isBlocked(b, n) || blocked.has(k)) continue
+      const cost = g.get(key(c)) + stepCost(b, n, c)
       if (cost > maxCost || (g.has(k) && g.get(k) <= cost)) continue
       g.set(k, cost); prev.set(k, key(c))
       open.push([cost + distance(b, n, to) * FT, n])
@@ -98,8 +118,8 @@ export function path(b, from, to, { blocked = new Set(), maxCost = Infinity } = 
   return null
 }
 
-/** Feet a path costs (the cells in it, as path() returns them). */
-export const pathCost = (b, cells) => cells.reduce((t, c) => t + stepCost(b, c), 0)
+/** Feet a path costs (the cells in it, as path() returns them; give `from` to count climbing). */
+export const pathCost = (b, cells, from) => cells.reduce((t, c, i) => t + stepCost(b, c, i ? cells[i - 1] : from), 0)
 
 /** The cells a straight line from p to q passes through (both ends included). */
 export function line(b, p, q) {
@@ -133,8 +153,24 @@ function cubeRound(fq, fr) {
   return { q, r }
 }
 
-/** True when nothing in between blocks sight (walls only; creatures don't block in phase 1). */
-export const lineOfSight = (b, p, q) => line(b, p, q).slice(1, -1).every((c) => !isWall(b, c))
+/**
+ * True when nothing in between blocks sight. Creatures don't block. A tree blocks unless one end stands higher than
+ * the tree's ground (you see over it from above); ground higher than both ends (a hill between) blocks too.
+ */
+export const lineOfSight = (b, p, q) => {
+  const hi = Math.max(level(b, p), level(b, q))
+  return line(b, p, q).slice(1, -1).every((c) => !(isWall(b, c) && level(b, c) >= hi) && level(b, c) <= hi)
+}
+/**
+ * Half cover (+2 AC): a cover square on the line between, unless it is right next to the attacker (you lean over it)
+ * or the attacker stands higher than it (shooting down over it); or a ledge: the target stands higher than the
+ * attacker, who isn't next to it (the edge hides its legs).
+ */
+export const hasCover = (b, from, to) =>
+  line(b, from, to).slice(1, -1).some((c) => isCover(b, c) && distance(b, c, from) > 1 && level(b, from) <= level(b, c))
+  || (level(b, to) > level(b, from) && distance(b, from, to) > 1)
+/** Shooting down: the attacker stands on higher ground than the target (Guy's table rule: advantage on ranged attacks). */
+export const highGround = (b, from, to) => level(b, from) > level(b, to)
 
 /** Pixel centre of a cell for drawing, with cell size s (square: s wide; hex: pointy-top, s = radius). */
 export function center(b, c, s) {
