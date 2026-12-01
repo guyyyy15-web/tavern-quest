@@ -15,7 +15,7 @@ import { weaponOdds, spellOdds, bestOdds, diceRange } from '../odds.js'
 const OddsLine = ({ o, heal }) => (o ? <small className="odds-line">{heal ? '+' : ''}{o.lo}–{o.hi}{o.word ? <> · <b className={`odds ${o.word.toLowerCase()}`}>{o.word}</b></> : null}</small> : null)
 import { getSetting, setSetting } from './store.js'
 import { load3d } from './dice.jsx'
-import { feel } from './fx.js'
+import { feel, soundsOn, setSounds } from './fx.js'
 import { GameIcon, Sheet } from './common.jsx'
 import { RunView } from './run.jsx'
 
@@ -191,6 +191,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
   const [rolling, setRolling] = useState(false)
   const [terrainAt, setTerrainAt] = useState(null) // a tapped cell: what it is shows under the board
   const [fast, setFast] = useState(() => reduced())
+  const [sound, setSound] = useState(() => soundsOn())
   const [aimAt, setAimAt] = useState(null) // an area spell's spot
   useMotionClass(fast)
   const seen = useRef(new Set())
@@ -285,6 +286,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
           const sx = midOf(sh.units[e.id], cell).x - midOf(sh.units[e.id], was).x // facing follows the screen, whichever way the board is turned
           if (Math.abs(sx) > 1) flag(e.id, { face: sx > 0 ? 1 : -1 })
           show(e.id, { pos: cell })
+          if (!fast) feel('step')
           await wait(fast ? 40 : STEP)
         }
         flag(e.id, { walk: false, walkY: undefined })
@@ -295,6 +297,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
         const kind = weaponFx(e.attack, ranged)
         if (Math.abs(dx) > 1) flag(e.id, { face: dx > 0 ? 1 : -1 })
         flag(e.id, { weapon: e.attack }) // the sprite holds what it attacks with
+        feel(ranged ? (kind === 'fire' ? 'fire' : 'arrow') : kind === 'bite' ? 'bite' : 'swing')
         if (!fast) {
           flag(e.id, { lunge: { x: (dx / len) * (ranged ? 3 : 10), y: (dy / len) * (ranged ? 2 : 7) } })
           await wait(ranged ? 110 : 140)
@@ -308,15 +311,17 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
           flag(e.id, { lunge: null })
         }
         if (e.hit) {
+          feel('hit')
           flag(e.target, { hurt: true }); setTimeout(() => mounted.current && flag(e.target, { hurt: false }), 380)
           if (!fast) spawn({ kind: 'impact', at: T.chest, k: T.k * (e.crit ? 1.7 : 1.1), color: e.crit ? '#ffd36a' : undefined, dur: 380 })
           if (!fast && e.smite) spawn({ kind: 'flame', at: T.foot, k: T.k, dur: 620 })
           show(e.target, { hp: Math.max(0, sh.units[e.target].hp - e.damage) })
-        } else if (!fast) spawn({ kind: 'whiff', at: { x: T.chest.x, y: T.chest.y - 10 }, k: T.k, dur: 420 })
+        } else { feel('miss'); if (!fast) spawn({ kind: 'whiff', at: { x: T.chest.x, y: T.chest.y - 10 }, k: T.k, dur: 420 }) }
         pop(e.target, e.hit ? (e.crit ? `Critical −${e.damage}` : `−${e.damage}${e.sneak ? ' sneak!' : e.smite ? ' smite!' : ''}`) : e.parried ? 'Parried!' : e.fumble ? 'Miss (1)' : 'Miss', e.hit ? 'hit' : 'miss')
         await wait(fast ? 200 : 460)
       } else if (e.t === 'cast') {
         const A = at(e.id)
+        feel('spell')
         if (!fast) spawn({ kind: 'glow', at: A.foot, k: A.k, color: /heal|cure/.test(e.spell) ? '#8fe38a' : e.spell === 'bless' ? '#f6d77a' : e.spell === 'fire-bolt' ? '#ff9a4a' : '#fff1a8', dur: 520 })
         pop(e.id, e.name, 'spell')
         await wait(fast ? 150 : 430)
@@ -362,6 +367,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
         await wait(fast ? 100 : 420)
       } else if (e.t === 'area' || e.t === 'aura') {
         const A = at(e.id)
+        feel(e.type === 'fire' ? 'fire' : e.type === 'thunder' ? 'thunder' : 'spell')
         if (!fast && e.t === 'area') { spawn({ kind: 'area', cells: e.cells.map((k2) => v.tile(parseKey(k2))), color: e.type === 'fire' ? '#ff7a2a' : '#9fd0ea', dur: 900 }); if (e.shape === 'sphere') await spawn({ kind: 'fire', from: A.chest, to: v.mid(e.at), dur: 380 }); else await wait(300) }
         if (!fast && e.t === 'aura') spawn({ kind: 'bless', at: A.foot, k: A.k * 1.6, dur: 900 })
         pop(e.id, e.name, 'spell')
@@ -371,6 +377,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
       } else if (e.t === 'breath') {
         // the cone lights its squares, then the spray
         const A = at(e.id), T = at(e.target)
+        feel(e.type === 'fire' ? 'fire' : 'gas')
         if (!fast) {
           spawn({ kind: 'area', cells: e.cells.map((k2) => v.tile(parseKey(k2))), color: e.type === 'fire' ? '#ff7a2a' : '#8fd06b', dur: 900 })
           spawn({ kind: e.type === 'fire' ? 'fire' : 'gas', from: A.chest, to: T.chest, dur: 420 })
@@ -379,6 +386,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
         pop(e.id, e.name, 'spell')
       } else if (e.t === 'web') {
         const A = at(e.id), T = at(e.target)
+        feel('web')
         if (!fast) await spawn({ kind: 'web', from: A.chest, to: T.chest, dur: 420 })
         if (!e.saved) show(e.target, { restrained: { hp: 5 } })
         pop(e.target, e.saved ? 'Dodged' : 'Webbed!', e.saved ? 'miss' : 'hit')
@@ -658,6 +666,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
       <header className="board-top">
         <button className="icon-btn" onClick={() => onExit(null)} aria-label={run ? 'Back to the map (this fight waits)' : 'Leave the quest'}>‹</button>
         <div className="board-title"><h1>{c.title}</h1><small className="muted">Round {V.round} · {s.over ? 'over' : !isAI(cur) ? (rolling ? 'rolling…' : players(s).length > 1 ? `${cur.name}'s turn` : 'your turn') : `${cur.name}'s turn`}</small></div>
+        <button className="icon-btn motion-btn" onClick={() => { const v2 = !sound; setSound(v2); setSounds(v2) }} aria-pressed={sound} aria-label={sound ? 'Sounds on. Tap to mute' : 'Sounds off. Tap to turn on'}>{sound ? '🔊' : '🔇'}</button>
         <button className="icon-btn motion-btn" onClick={() => { const v = !fast; setFast(v); setSetting('motion', v ? 'fast' : 'full') }} aria-pressed={fast} aria-label={fast ? 'Animations: fast. Tap for full' : 'Animations: full. Tap for fast'}>{fast ? '⏩' : '▶'}</button>
         <button className="icon-btn" onClick={() => setTips(c.tips.map((t) => t.text))} aria-label="How to play">?</button>
       </header>

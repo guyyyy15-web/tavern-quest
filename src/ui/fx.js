@@ -1,7 +1,7 @@
 // Sounds and haptics for what happens in the game (on by default, Guy 2026-11-25; Tavern settings turns them off).
 // Sounds are synthesized with Web Audio (no files, works offline); haptics use navigator.vibrate where it exists
 // (Android; iPhones have no web vibration). Every effect also has a visible sign, so nothing depends on sound.
-import { getSetting } from './store.js'
+import { getSetting, setSetting } from './store.js'
 
 let ctx = null
 const audio = () => {
@@ -19,6 +19,15 @@ const tone = (c, { f = 440, f2 = null, t = 0, d = 0.15, type = 'sine', v = 0.18 
   g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(v, at + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, at + d)
   o.connect(g).connect(c.destination); o.start(at); o.stop(at + d + 0.02)
 }
+// a burst of filtered noise: swishes, thuds, fire, thunder (no files: a buffer of random samples)
+let noiseBuf = null
+const noise = (c, { t = 0, d = 0.15, f = 1200, f2 = null, q = 1, filter = 'bandpass', v = 0.12 }) => {
+  if (!noiseBuf) { noiseBuf = c.createBuffer(1, c.sampleRate, c.sampleRate); const a = noiseBuf.getChannelData(0); for (let i = 0; i < a.length; i++) a[i] = Math.random() * 2 - 1 }
+  const src = c.createBufferSource(), fl = c.createBiquadFilter(), g = c.createGain(), at = c.currentTime + t
+  src.buffer = noiseBuf; fl.type = filter; fl.Q.value = q; fl.frequency.setValueAtTime(f, at); if (f2) fl.frequency.exponentialRampToValueAtTime(f2, at + d)
+  g.gain.setValueAtTime(0.0001, at); g.gain.exponentialRampToValueAtTime(v, at + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, at + d)
+  src.connect(fl).connect(g).connect(c.destination); src.start(at); src.stop(at + d + 0.02)
+}
 // each sound short (≤ 0.6 s) and quiet: a table full of phones
 const SOUNDS = {
   hurt: [{ f: 220, f2: 110, d: 0.18, type: 'square', v: 0.08 }],
@@ -30,13 +39,29 @@ const SOUNDS = {
   fumble: [{ f: 330, f2: 165, d: 0.4, type: 'triangle', v: 0.1 }],
   'conc-broke': [{ f: 1200, f2: 300, d: 0.3, type: 'triangle', v: 0.08 }],
   level: [{ f: 523, d: 0.14 }, { f: 659, t: 0.14, d: 0.14 }, { f: 784, t: 0.28, d: 0.14 }, { f: 1047, t: 0.42, d: 0.4 }],
+  // the board (src/ui/quest.jsx plays them with the animations)
+  step: [{ noise: 1, f: 700, d: 0.05, q: 0.7, v: 0.03 }],
+  swing: [{ noise: 1, f: 2400, f2: 700, d: 0.16, q: 1.2, v: 0.08 }],
+  arrow: [{ noise: 1, f: 3500, f2: 1500, d: 0.22, q: 2, v: 0.06 }, { f: 880, f2: 660, d: 0.06, type: 'triangle', v: 0.04 }],
+  hit: [{ f: 140, f2: 60, d: 0.14, v: 0.16 }, { noise: 1, f: 900, d: 0.08, q: 0.8, v: 0.1 }],
+  miss: [{ noise: 1, f: 1600, f2: 3000, d: 0.18, q: 1, v: 0.05 }],
+  bite: [{ noise: 1, f: 2000, d: 0.03, q: 3, v: 0.12 }, { noise: 1, f: 1500, t: 0.07, d: 0.04, q: 3, v: 0.12 }],
+  spell: [{ f: 880, d: 0.12, type: 'triangle', v: 0.06 }, { f: 1320, t: 0.06, d: 0.14, type: 'triangle', v: 0.05 }, { f: 1760, t: 0.12, d: 0.2, type: 'sine', v: 0.04 }],
+  fire: [{ noise: 1, f: 500, f2: 200, d: 0.5, filter: 'lowpass', v: 0.16 }, { noise: 1, f: 2500, d: 0.25, q: 0.6, v: 0.04 }],
+  thunder: [{ f: 80, f2: 40, d: 0.5, type: 'sawtooth', v: 0.08 }, { noise: 1, f: 300, f2: 90, d: 0.55, filter: 'lowpass', v: 0.2 }],
+  gas: [{ noise: 1, f: 600, d: 0.5, q: 0.5, v: 0.08 }],
+  web: [{ noise: 1, f: 4000, f2: 2500, d: 0.2, q: 4, v: 0.05 }],
+  potion: [{ f: 600, f2: 900, d: 0.06, v: 0.06 }, { f: 700, f2: 1000, t: 0.08, d: 0.06, v: 0.06 }, { f: 800, f2: 1200, t: 0.16, d: 0.08, v: 0.06 }],
 }
 const BUZZ = { hurt: [40], down: [80, 60, 80], turn: [30, 40, 30], crit: [20, 30, 20, 30, 60], 'conc-broke': [50], level: [30, 30, 30] }
 
 /** Play what happened: a sound (if on) and a short buzz (where phones can). */
 export function feel(kind) {
-  if (soundsOn()) { const c = audio(); if (c) for (const n of SOUNDS[kind] || []) tone(c, n) }
+  if (soundsOn()) { const c = audio(); if (c) for (const n of SOUNDS[kind] || []) (n.noise ? noise : tone)(c, n) }
   if (BUZZ[kind] && navigator.vibrate && soundsOn()) try { navigator.vibrate(BUZZ[kind]) } catch {}
 }
 /** Effects that start outside the sheet (a critical hit from roll()) reach the avatar through this event. */
 export const announce = (kind, text = '') => { window.dispatchEvent(new CustomEvent('tq-fx', { detail: { kind, text } })); feel(kind) }
+
+/** Turn sounds (and buzzes) on or off for this phone (the Tavern setting). */
+export const setSounds = (on) => { setSetting('table', { ...getSetting('table', {}), sounds: !!on }) }
