@@ -11,13 +11,13 @@ export const key = (c) => `${c.x},${c.y}`
 export const parse = (k) => { const [x, y] = k.split(',').map(Number); return { x, y } }
 export const same = (a, b) => !!a && !!b && a.x === b.x && a.y === b.y
 
-export function makeBoard({ kind = 'square', w, h, walls = [], difficult = [], water = [], cover = [], bridge = [], height = {}, stairs = [], built = false }) {
+export function makeBoard({ kind = 'square', w, h, walls = [], difficult = [], water = [], cover = [], bridge = [], height = {}, stairs = [], built = false, theme = null }) {
   if (!(w > 0 && h > 0 && w <= 60 && h <= 60)) throw new Error('board size')
   const k = (c) => (typeof c === 'string' ? c : key(c))
   const hs = {}
   for (const [c, n] of Object.entries(height)) if (n > 0) hs[c] = Math.min(3, Math.round(n))
   // bridge: looks only. height: 'x,y' → level 1–3 (each level 5 ft up), stairs: squares that climb for free
-  return { kind, w, h, walls: walls.map(k), difficult: difficult.map(k), water: water.map(k), cover: cover.map(k), bridge: bridge.map(k), height: hs, stairs: stairs.map(k), built: !!built } // built: raised squares are a building (looks only)
+  return { kind, w, h, walls: walls.map(k), difficult: difficult.map(k), water: water.map(k), cover: cover.map(k), bridge: bridge.map(k), height: hs, stairs: stairs.map(k), built: !!built, theme: theme || undefined } // built: raised squares are a building (looks only)
 }
 
 const sets = new WeakMap()

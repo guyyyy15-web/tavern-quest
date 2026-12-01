@@ -440,3 +440,16 @@ test('area spells (SRD 5.2): shapes, everyone in the area saves, half on a succe
   const gEnd = apply(g, { t: 'end', id: current(g).id, faces: [2, 3, 3, 3] })
   assert.ok(gEnd.events.some((e) => e.t === 'save' && e.spell === 'Spirit Guardians' && !e.saved && e.damage === 9))
 })
+
+test('every quest: each creature starts on open squares that fit its whole body, none overlapping', async () => {
+  const { inBounds, isBlocked, key } = await import('../src/board-core.js')
+  const { cellsOf } = await import('../src/rules-core.js')
+  for (const c of CHALLENGES) {
+    const s = startChallenge(c, { seed: 1 })
+    const taken = new Set()
+    for (const u of Object.values(s.units)) for (const x of cellsOf(s, u)) {
+      assert.ok(inBounds(s.board, x) && !isBlocked(s.board, x), `${c.id}: ${u.name} on a blocked square ${key(x)}`)
+      assert.ok(!taken.has(key(x)), `${c.id}: ${u.name} overlaps at ${key(x)}`); taken.add(key(x))
+    }
+  }
+})

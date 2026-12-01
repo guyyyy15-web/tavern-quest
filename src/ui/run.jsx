@@ -3,7 +3,9 @@
 // The rules of the run are in src/run-core.js. The run is kept on this phone (setting 'run').
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { READY_HEROES } from '../challenges.js'
-import { newRun, choices, goTo, partyFell, rest, eventAt, chooseEvent, takeTreasure, startRunFight, afterFight, unitOf, fightXp, XP_AT, XP_MULT, STAGES, seeded, giveLoot, leaveLoot } from '../run-core.js'
+import { newRun, choices, goTo, partyFell, rest, eventAt, chooseEvent, takeTreasure, startRunFight, afterFight, unitOf, fightXp, XP_AT, XP_MULT, STAGES, seeded, giveLoot, leaveLoot, skillBonus, checkChance } from '../run-core.js'
+import { load3d } from './dice.jsx'
+import { feel } from './fx.js'
 import { derive } from '../engine/engine.js'
 import { rollDice } from '../dice.js'
 import { getSetting, setSetting } from './store.js'
@@ -13,6 +15,7 @@ import { Board, useMotionClass } from './quest.jsx'
 import { avatarLook } from '../engine/avatar.js'
 
 const INK = '#2b1d12'
+const SKILL_NAME = (id) => id.replace(/(^|-)(w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())
 const KIND = {
   fight: { name: 'Fight', what: 'Monsters on the road. Win for XP.' },
   elite: { name: 'Tough fight', what: 'A strong foe leads them. More XP.' },
@@ -162,14 +165,31 @@ export function RunView({ chars, throwOn, onBack }) {
     })
   }
   const pick = (node) => setSheet({ kind: 'stop', node })
+  useEffect(() => { if (run?.loot?.length) feel('coins') }, [run?.loot?.length])
+  /** Resolve an event option (with a check's hero and d20 when it has one). */
+  const settle = (sh, option, check) => {
+    const r = chooseEvent(sh.run, option, maxHpOf, check)
+    setRun(r.run)
+    if (r.check) feel(r.check.ok ? 'heal' : 'hurt')
+    const lv = r.run.leveled?.length ? ` ${r.run.leveled.map((l) => `${l.name} is now level ${l.level}!`).join(' ')}` : ''
+    if (r.fight) { setSheet({ kind: 'note', title: sh.ev.title, text: r.text, check: r.check, then: () => startFightAt(r.run, r.run.map.nodes[r.run.at], 'fight') }) }
+    else setSheet({ kind: 'note', title: sh.ev.title, text: r.text + lv, check: r.check })
+  }
+  /** The chosen hero rolls a d20 (thrown on screen when 3D dice are on). */
+  const rollCheck = async (sh, i) => {
+    let d20 = null
+    if (throwOn) { try { const D = await load3d(); [d20] = await D.throwDice([20], { reducedMotion: getSetting('motion', 'full') === 'fast' }) } catch { d20 = null } }
+    if (d20 == null) d20 = Math.floor(Math.random() * 20) + 1
+    settle(sh, sh.opt.id, { hero: i, d20 })
+  }
   const go = (node) => {
     const r = goTo(run, node.id)
     setRun(r)
     setSheet(null)
     if (['fight', 'elite', 'boss'].includes(node.kind)) startFightAt(r, node)
     else if (node.kind === 'rest') { setRun(rest(r)); setSheet({ kind: 'note', title: 'Camp', text: 'A fire, a meal, a night\'s sleep: everyone is back to full HP, spell slots and uses.' }) }
-    else if (node.kind === 'treasure') { setRun(takeTreasure(r).run); setSheet(null) } // the loot sheet opens by itself
-    else if (node.kind === 'event') setSheet({ kind: 'event', ev: eventAt(r, node.id), run: r })
+    else if (node.kind === 'treasure') { feel('latch'); setRun(takeTreasure(r).run); setSheet(null) } // the loot sheet opens by itself
+    else if (node.kind === 'event') { feel('page'); setSheet({ kind: 'event', ev: eventAt(r, node.id), run: r }) }
   }
   const drink = (i) => {
     const r = JSON.parse(JSON.stringify(run))
@@ -204,16 +224,31 @@ export function RunView({ chars, throwOn, onBack }) {
         <Sheet title={sheet.ev.title} onClose={() => {}}>
           <p>{sheet.ev.text}</p>
           {sheet.ev.options.map((o) => (
-            <button key={o.id} className="btn wide" aria-disabled={(o.needs === 'potion' || (sheet.ev.needs === 'potion' && o.id !== 'leave')) && !sheet.run.bag.length} onClick={() => {
-              if ((o.needs === 'potion' || (sheet.ev.needs === 'potion' && o.id !== 'leave')) && !sheet.run.bag.length) return
-              const r = chooseEvent(sheet.run, o.id, maxHpOf)
-              setRun(r.run)
-              if (r.fight) { setSheet(null); startFightAt(r.run, r.run.map.nodes[r.run.at], 'fight') } else setSheet({ kind: 'note', title: sheet.ev.title, text: r.text + (r.run.leveled?.length ? ` ${r.run.leveled.map((l) => `${l.name} is now level ${l.level}!`).join(' ')}` : '') })
-            }}>{o.label}</button>
+            <button key={o.id} className="btn wide event-opt" aria-disabled={o.needs === 'potion' && !sheet.run.bag.length} onClick={() => {
+              if (o.needs === 'potion' && !sheet.run.bag.length) return
+              if (o.check) { setSheet({ ...sheet, kind: 'check', opt: o }); return }
+              settle(sheet, o.id)
+            }}>
+              <span>{o.label}</span>
+              {o.check && <small>{SKILL_NAME(o.check.skill)} check, DC {o.check.dc} · win: {o.win} · fail: {o.lose}</small>}
+            </button>
           ))}
         </Sheet>
       )}
-      {sheet?.kind === 'note' && <Sheet title={sheet.title} onClose={() => setSheet(null)}><p>{sheet.text}</p><button className="btn primary wide" onClick={() => setSheet(null)}>On the road</button></Sheet>}
+      {sheet?.kind === 'check' && (
+        <Sheet title={`Who makes the ${SKILL_NAME(sheet.opt.check.skill)} check?`} onClose={() => setSheet({ ...sheet, kind: 'event' })}>
+          <p className="muted small">d20 + the hero's {SKILL_NAME(sheet.opt.check.skill)} bonus, DC {sheet.opt.check.dc}. Win: {sheet.opt.win}. Fail: {sheet.opt.lose}.</p>
+          {sheet.run.party.map((m, i) => {
+            const b = skillBonus(m.ch, sheet.opt.check.skill), p = checkChance(b, sheet.opt.check.dc)
+            return (
+              <button key={i} className="btn wide check-hero" onClick={() => rollCheck(sheet, i)}>
+                <span>{m.ch.name}</span><small>{b >= 0 ? '+' : ''}{b} · <b className={`odds ${p >= 0.65 ? 'high' : p >= 0.4 ? 'medium' : 'low'}`}>{Math.round(p * 100)}%</b></small>
+              </button>
+            )
+          })}
+        </Sheet>
+      )}
+      {sheet?.kind === 'note' && <Sheet title={sheet.title} onClose={() => setSheet(null)}>{sheet.check && <p className={`check-line ${sheet.check.ok ? 'ok' : 'bad'}`}>{sheet.check.who}: {SKILL_NAME(sheet.check.skill)} {sheet.check.roll} {sheet.check.bonus >= 0 ? '+' : '−'} {Math.abs(sheet.check.bonus)} = {sheet.check.total} vs DC {sheet.check.dc}: {sheet.check.ok ? 'success!' : 'failed.'}</p>}<p>{sheet.text}</p><button className="btn primary wide" onClick={() => { const go = sheet.then; setSheet(null); if (go) go() }}>{sheet.then ? 'To arms!' : 'On the road'}</button></Sheet>}
       {sheet?.kind === 'result' && (
         <Sheet title="Victory!" onClose={() => setSheet(null)}>
           <p>+{sheet.xp * XP_MULT} XP for the party (training runs give ×{XP_MULT} XP).</p>

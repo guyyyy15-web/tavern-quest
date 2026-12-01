@@ -8,6 +8,7 @@ import { newCharacter, derive } from './engine/engine.js'
 import { monsterById } from './content/monsters.js'
 import { makeBoard } from './board-core.js'
 import { avatarLook } from './engine/avatar.js'
+import { levelUp } from './run-core.js'
 import { heroUnit, monsterUnit, newFight } from './rules-core.js'
 
 const base = (o) => Object.assign(newCharacter(), { speciesId: 'human', scoreMethod: 'standard' }, o)
@@ -33,7 +34,15 @@ export const READY_HEROES = {
     equipment: { armor: 'chain-mail', shield: true, weapons: ['mace'] },
     spells: { cantrips: ['sacred-flame', 'guidance', 'thaumaturgy'], prepared: ['bless', 'healing-word', 'guiding-bolt', 'cure-wounds'] },
   }),
+  ilsa: () => base({
+    id: 'ready-ilsa', name: 'Ilsa', classId: 'wizard', level: 1, backgroundId: 'sage',
+    scores: { STR: 8, DEX: 14, CON: 14, INT: 16, WIS: 12, CHA: 10 },
+    equipment: { weapons: ['dagger'] },
+    spells: { cantrips: ['fire-bolt', 'ray-of-frost', 'mage-hand'], prepared: ['burning-hands', 'thunderwave', 'magic-missile', 'shatter'] },
+  }),
 }
+/** A ready hero at a level (the run's level-up: choices from the app's advice). */
+function readyAt(id, level) { let ch = READY_HEROES[id](); while (ch.level < level) ch = levelUp(ch); return ch }
 
 /** rows → { w, h, walls, water, cover, difficult } */
 export function parseMap(rows, levels = null) {
@@ -131,7 +140,7 @@ export const CHALLENGES = [
     title: 'The bandits\' bridge',
     blurb: 'Two heroes, a cleric\'s spells and a river to cross.',
     teaches: ['Two heroes', 'Bless', 'Healing Word', 'Concentration', 'Guiding Bolt'],
-    heroes: [{ ready: 'bryn2', at: { x: 1, y: 4 } }, { ready: 'mira', at: { x: 1, y: 6 } }],
+    heroes: [{ ready: 'bryn2', at: { x: 1, y: 4 } }, { ready: 'mira', at: { x: 1, y: 7 } }],
     heroesFirst: true,
     board: {
       kind: 'square',
@@ -265,6 +274,105 @@ export const CHALLENGES = [
     starRules: ['Win', 'Nobody fell', '8 rounds or fewer'],
     stars: (s) => (s.over !== 'win' ? 0 : 1 + (players(s).every((u) => !u.fell) ? 1 : 0) + (s.round <= 8 ? 1 : 0)),
   },
+  {
+    id: 'cave',
+    n: 6,
+    title: 'The spider cave',
+    blurb: 'Webs on the floor, spiders on the walls, and spells that fill an area.',
+    teaches: ['Area spells', 'Friendly fire', 'Webs (Restrained)', 'Large creatures'],
+    heroes: [{ ready: 'bryn', level: 3, at: { x: 3, y: 10 } }, { ready: 'ilsa', level: 3, at: { x: 5, y: 11 } }, { ready: 'mira', level: 3, at: { x: 2, y: 11 } }],
+    heroesFirst: true,
+    board: {
+      kind: 'hex',
+      theme: 'cave',
+      ...parseMap([
+        'TT..T..TT',
+        'T.,,..,.T',
+        '..,.T.,,.',
+        '.....,...',
+        'T..,....T',
+        '..T...,..',
+        '.,,......',
+        '....T.,..',
+        'T........',
+        '..,...T..',
+        '.........',
+        'T.......T',
+      ]),
+    },
+    enemies: [
+      { monster: 'giant-spider', name: 'Giant Spider', at: { x: 5, y: 2 } },
+      { monster: 'giant-wolf-spider', at: { x: 1, y: 3 } },
+      { monster: 'giant-wolf-spider', at: { x: 6, y: 3 } },
+      { monster: 'giant-wolf-spider', at: { x: 4, y: 4 } },
+      { monster: 'giant-spider', name: 'Giant Spider', at: { x: 5, y: 0 } },
+      { monster: 'giant-wolf-spider', at: { x: 8, y: 5 } },
+      { monster: 'giant-wolf-spider', at: { x: 0, y: 5 } },
+      { monster: 'giant-wolf-spider', at: { x: 7, y: 7 } },
+    ],
+    tips: [
+      { when: 'start', text: 'Ilsa is a wizard: Burning Hands (a cone), Thunderwave (a cube that pushes), Shatter (a sphere far away). Tap the spell, tap a square to aim, tap it again to cast. Friends in the area get hit too!' },
+      { when: 'start', text: 'Webs on the floor are difficult ground (10 ft a square). The giant spider shoots webs: a caught hero can\'t move until the web is torn (your action, or a friend\'s next to you).' },
+      { when: 'enemy', text: 'Spiders bite with poison. The giant one is Large: it takes 3 hexes and needs room to move.' },
+    ],
+    starRules: ['Win', 'Nobody fell', '6 rounds or fewer'],
+    stars: (s) => (s.over !== 'win' ? 0 : 1 + (players(s).every((u) => !u.fell) ? 1 : 0) + (s.round <= 6 ? 1 : 0)),
+  },
+  {
+    id: 'ogre',
+    n: 7,
+    title: 'The ogre king',
+    blurb: 'A boss on a throne, his goblins and his wolf. Four heroes, one plan.',
+    teaches: ['A boss', 'Focus your attacks', 'Multiattack', 'Higher ground'],
+    heroes: [{ ready: 'bryn', level: 4, at: { x: 2, y: 9 } }, { ready: 'wren', level: 4, at: { x: 5, y: 10 } }, { ready: 'mira', level: 4, at: { x: 3, y: 10 } }, { ready: 'ilsa', level: 4, at: { x: 6, y: 9 } }],
+    heroesFirst: true,
+    board: {
+      kind: 'square',
+      built: true,
+      ...parseMap([
+        '#..........#',
+        '............',
+        '..#......#..',
+        '.....SS.....',
+        '............',
+        '.T........T.',
+        '....,,......',
+        '............',
+        '..#......#..',
+        '............',
+        '............',
+      ], [
+        '000122221000',
+        '000122221000',
+        '000122221000',
+        '000001100000',
+        '000000000000',
+        '000000000000',
+        '000000000000',
+        '000000000000',
+        '000000000000',
+        '000000000000',
+        '000000000000',
+      ]),
+    },
+    enemies: [
+      { monster: 'ogre', name: 'Ogre King', at: { x: 5, y: 0 } },
+      { monster: 'goblin-boss', at: { x: 3, y: 2 } },
+      { monster: 'goblin-warrior', at: { x: 8, y: 1 } },
+      { monster: 'goblin-warrior', at: { x: 2, y: 4 } },
+      { monster: 'worg', at: { x: 8, y: 4 } },
+      { monster: 'worg', at: { x: 0, y: 2 } },
+      { monster: 'hobgoblin-warrior', at: { x: 4, y: 1 } },
+      { monster: 'hobgoblin-warrior', at: { x: 7, y: 2 } },
+    ],
+    tips: [
+      { when: 'start', text: 'The Ogre King sits on a raised throne (level 2), with stairs in front. He is Large and hits hard; his goblins shoot from the dais with advantage.' },
+      { when: 'start', text: 'Four heroes: deal with the goblins and the worg first, or rush the king together. Damage on one target ends a fight sooner than damage spread around.' },
+      { when: 'enemy', text: 'The goblin boss attacks twice (Multiattack). The worg\'s bite leaves you exposed: the next attack on you has advantage.' },
+    ],
+    starRules: ['Win', 'Nobody fell', '8 rounds or fewer'],
+    stars: (s) => (s.over !== 'win' ? 0 : 1 + (players(s).every((u) => !u.fell) ? 1 : 0) + (s.round <= 8 ? 1 : 0)),
+  },
 ]
 export const challengeById = (id) => CHALLENGES.find((c) => c.id === id) || null
 
@@ -272,7 +380,7 @@ export const challengeById = (id) => CHALLENGES.find((c) => c.id === id) || null
 export function startChallenge(c, { seed = (Date.now() >>> 0) || 1, ch = null } = {}) {
   const units = []
   c.heroes.forEach((h, i) => {
-    const hero = i === 0 && ch ? ch : READY_HEROES[h.ready]()
+    const hero = i === 0 && ch ? ch : h.level ? readyAt(h.ready, h.level) : READY_HEROES[h.ready]()
     const d = derive(hero)
     const u = heroUnit({ id: i === 0 ? 'hero' : `hero-${i + 1}`, name: hero.name, d, pos: h.at, charId: hero.id, ch: hero, icon: `class.${hero.classId}` })
     const l = avatarLook(hero) // the board's pixel hero wears the avatar's skin and hair

@@ -106,12 +106,16 @@ export const TERRAIN = {
   log: { name: 'Log', what: 'half cover: +2 AC against attacks that cross it' },
   bridge: { name: 'Bridge', what: 'the way over the river' },
   stairs: { name: 'Stairs', what: 'climb up or down a level for free' },
+  rock: { name: 'Rock', what: 'blocks walking and sight' },
+  webs: { name: 'Webs', what: 'sticky, difficult ground: 10 ft a hex' },
+  stone: { name: 'Cave floor', what: 'open ground, 5 ft a step' },
   roof: { name: 'Roof', what: 'part of the building; shoot down from here with advantage' },
   crate: { name: 'Crates', what: 'half cover: +2 AC against attacks that cross them' },
 }
 
 /** The color of a square's ground. */
-export function groundFill(kind, c) {
+export function groundFill(kind, c, theme) {
+  if (theme === 'cave') { const r = hash(c.x, c.y, 1); return kind === 'brambles' ? (r > 0.5 ? '#4f4a52' : '#4a454d') : r > 0.66 ? '#5e5a60' : r > 0.33 ? '#57535a' : '#625e64' }
   if (kind === 'water') return hash(c.x, c.y, 3) > 0.5 ? '#2e6c8c' : '#2a6584'
   if (kind === 'brambles') return hash(c.x, c.y, 4) > 0.5 ? '#6e5b37' : '#665433'
   if (kind === 'bridge') return '#8d5f35'
@@ -143,6 +147,12 @@ export function GroundMarks({ v, c, kind, north, across }) {
   if (kind === 'bridge') {
     // planks lie across the way over: a bridge going east-west (water north and south) has north-south planks
     return [0.25, 0.5, 0.75].map((t) => { const a = across ? lerp(T[0], T[1], t) : lerp(T[0], T[3], t), b = across ? lerp(T[3], T[2], t) : lerp(T[1], T[2], t); return <line key={t} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#4a3018" strokeWidth={1.2 * k} /> })
+  }
+  if (kind === 'stone') {
+    const r = hash(c.x, c.y, 2)
+    if (r > 0.6) return null
+    const p = lerp(lerp(T[0], T[3], 0.4 + r * 0.3), lerp(T[1], T[2], 0.4 + r * 0.3), 0.3 + hash(c.x, c.y, 7) * 0.4)
+    return <path d={`M${p.x - 4 * k} ${p.y} l${3 * k} ${-1.5 * k} l${4 * k} ${1 * k}`} fill="none" stroke="#3f3b42" strokeWidth={1.2 * k} strokeLinecap="round" />
   }
   if (kind === 'grass' || kind === 'tree') {
     const out = []
@@ -201,6 +211,26 @@ export function Prop({ kind, c, rails }) {
         <ellipse cx="12" cy="-5" rx="4.5" ry="6" fill="#d1a56c" stroke={INK} strokeWidth="2" />
         <ellipse cx="12" cy="-5" rx="2" ry="3" fill="none" stroke="#9a6d3e" strokeWidth="1" />
         <path d="M-2 -11 q2 -5 6 -4" fill="none" stroke="#5a8a3a" strokeWidth="2" strokeLinecap="round" />
+      </g>
+    )
+  }
+  if (kind === 'rock') {
+    const s = 0.9 + r * 0.3
+    return (
+      <g transform={`scale(${s})`} stroke={INK} strokeWidth="2" strokeLinejoin="round">
+        <ellipse cx="2" cy="1" rx="16" ry="5.5" fill="rgba(0,0,0,.35)" stroke="none" />
+        <path d="M-14 0 L-12 -20 L-4 -34 L6 -30 L13 -14 L14 0 Q0 4 -14 0Z" fill="#6f6a72" />
+        <path d="M-4 -34 L-2 -16 L13 -14 M-12 -20 L-2 -16 L0 1" fill="none" stroke="#4a454d" strokeWidth="1.3" />
+        <path d="M-9 -22 L-5 -30" stroke="#9a959e" strokeWidth="1.6" strokeLinecap="round" />
+      </g>
+    )
+  }
+  if (kind === 'webfloor') {
+    return (
+      <g fill="none" stroke="#e8e4ea" strokeWidth="1" opacity=".75">
+        <ellipse cx="0" cy="-2" rx="15" ry="6" />
+        <ellipse cx="0" cy="-2" rx="8" ry="3.2" />
+        <path d="M-15 -2 H15 M0 -8 V4 M-11 -6 L11 2 M11 -6 L-11 2" />
       </g>
     )
   }

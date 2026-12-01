@@ -38,8 +38,7 @@ const players = (s) => Object.values(s.units).filter((u) => u.side === 'hero' &&
 
 // Quests still to come (shown locked on the map, from the plan)
 const LATER = [
-  { n: 6, title: 'The spider cave', blurb: 'Difficult ground, spells that fill an area.', icon: 'board.spider' },
-  { n: 7, title: 'The ogre king', blurb: 'A boss, its minions, and a plan for every turn.', icon: 'board.ogre' },
+
 ]
 
 /** The journey map, then the board. */
@@ -110,6 +109,26 @@ export function QuestView({ chars, throwOn, onBack }) {
         </Sheet>
       )}
     </main>
+  )
+}
+
+/** Living effects for a creature's conditions (pure SVG + CSS animations; the words stay in its label and card). */
+function Conditions({ u, markedBy }) {
+  const motes = (cls, n = 3) => [...Array(n)].map((_, i) => <circle key={i} className={`mote ${cls}`} cx={(i - 1) * 9} cy={-6} r="1.8" style={{ animationDelay: `${i * 0.45}s` }} />)
+  const reticle = (cls) => <g className={`reticle ${cls}`} transform="translate(0 -22)"><circle r="11" /><path d="M0 -15 V-8 M0 8 V15 M-15 0 H-8 M8 0 H15" /></g>
+  return (
+    <g className="conds" aria-hidden="true">
+      {u.aura && <g className="aura-ring"><ellipse rx="130" ry="70" /><ellipse rx="118" ry="62" className="inner" /></g>}
+      {u.raging && <ellipse className="rage-glow" cx="0" cy="-20" rx="17" ry="24" />}
+      {u.blessed && motes('gold')}
+      {u.slowed > 0 && <g className="frost"><ellipse cx="0" cy="-20" rx="15" ry="22" /><path d="M-12 -40 l3 3 m-3 0 l3 -3 M10 -30 l3 3 m-3 0 l3 -3" /></g>}
+      {u.marked && reticle('gold')}
+      {markedBy && reticle(markedBy === 'hex' ? 'purple' : 'green')}
+      {u.conc && <g className="conc-orbit"><circle cx="16" cy="-44" r="2.6" /></g>}
+      {u.mocked && <g className="mock-cloud" transform="translate(0 -52)"><path d="M-9 0 q2 -6 8 -4 q5 -4 9 1 q5 1 2 6 h-17 q-4 -1 -2 -3z" /></g>}
+      {u.smiteArmed && <circle className="smite-glow" cx="13" cy="-18" r="6" />}
+      {u.prone && <g className="dizzy" transform="translate(-4 -20)">{[0, 1, 2].map((i) => <path key={i} d="M0 -3 L.9 -.9 L3 0 L.9 .9 L0 3 L-.9 .9 L-3 0 L-.9 -.9Z" transform={`rotate(${i * 120}) translate(9 0)`} />)}</g>}
+    </g>
   )
 }
 
@@ -286,7 +305,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
           const sx = midOf(sh.units[e.id], cell).x - midOf(sh.units[e.id], was).x // facing follows the screen, whichever way the board is turned
           if (Math.abs(sx) > 1) flag(e.id, { face: sx > 0 ? 1 : -1 })
           show(e.id, { pos: cell })
-          if (!fast) feel('step')
+          if (!fast) feel(s.board.built || s.board.theme === 'cave' ? 'step-stone' : 'step')
           await wait(fast ? 40 : STEP)
         }
         flag(e.id, { walk: false, walkY: undefined })
@@ -311,7 +330,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
           flag(e.id, { lunge: null })
         }
         if (e.hit) {
-          feel('hit')
+          feel((sh.units[e.target]?.ac || 0) >= 15 ? 'hit-armor' : 'hit')
           flag(e.target, { hurt: true }); setTimeout(() => mounted.current && flag(e.target, { hurt: false }), 380)
           if (!fast) spawn({ kind: 'impact', at: T.chest, k: T.k * (e.crit ? 1.7 : 1.1), color: e.crit ? '#ffd36a' : undefined, dur: 380 })
           if (!fast && e.smite) spawn({ kind: 'flame', at: T.foot, k: T.k, dur: 620 })
@@ -332,12 +351,14 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
         pop(e.id, e.saved ? (e.damage ? `Half −${e.damage}` : 'Saved') : `−${e.damage}`, e.saved && !e.damage ? 'miss' : 'hit')
         await wait(fast ? 150 : e.area ? 260 : 480)
       } else if (e.t === 'heal') {
+        if (/potion/i.test(e.name)) feel('potion')
         const T = at(e.id), u = sh.units[e.id]
         if (!fast) spawn({ kind: 'sparkle', at: T.foot, k: T.k, dur: 800 })
         show(e.id, { hp: Math.min(u.maxHp, u.hp + e.amount) })
         pop(e.id, e.up ? `Back up! +${e.amount}` : `+${e.amount}`, 'heal')
         await wait(fast ? 200 : 520)
       } else if (e.t === 'blessed') {
+        feel('chime')
         for (const id of e.who) { const T = at(id); if (!fast) spawn({ kind: 'bless', at: T.foot, k: T.k, dur: 900 }); show(id, { blessed: e.id }); pop(id, '+1d4', 'spell') }
         await wait(fast ? 200 : 600)
       } else if (e.t === 'down') {
@@ -405,10 +426,12 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
         if (e.t === 'drained') show(e.id, { maxHp: Math.max(1, sh.units[e.id].maxHp - e.amount) })
         pop(e.id, e.t === 'cond' ? (e.saved ? 'Resisted' : `${e.cond[0].toUpperCase()}${e.cond.slice(1)}!`) : words[e.t], ['prone', 'paralyzed', 'drained', 'rampage'].includes(e.t) || (e.t === 'cond' && !e.saved) ? 'hit' : 'spell')
         if (e.t === 'prone' && !fast) { const T = at(e.id); spawn({ kind: 'dust', at: T.foot, k: T.k, dur: 420 }) }
+        feel(e.t === 'prone' ? 'thud' : e.t === 'cond' && !e.saved ? 'zap' : e.t === 'fortitude' || e.t === 'rampage' ? 'roar' : e.t === 'recharge' ? 'spell' : null)
         await wait(fast ? 100 : 320)
       } else if (e.t === 'surge' || e.t === 'rage' || e.t === 'smite-ready') {
         const A = at(e.id)
         if (!fast) spawn({ kind: 'glow', at: A.foot, k: A.k, color: e.t === 'rage' ? '#e0533f' : e.t === 'surge' ? '#f2c94c' : '#fff1a8', dur: 520 })
+        feel(e.t === 'rage' ? 'roar' : 'chime')
         pop(e.id, e.t === 'surge' ? 'Action Surge!' : e.t === 'rage' ? 'RAGE!' : e.on ? 'Smite ready' : 'Smite off', e.t === 'rage' ? 'hit' : 'spell')
         await wait(fast ? 100 : 380)
       } else if (e.t === 'auto') {
@@ -578,9 +601,9 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
     const body = (
       <>
         {v.faces(cell).map((f, i) => <polygon key={i} className={`cliff${f.front ? ' front' : ''}${f.edge && z <= 0 ? ' slab' : ''}${s.board.built && z > 0 ? ' wall' : ''}`} points={pts(f.p)} />)}
-        <polygon className="ground-cell" points={pts(T)} fill={roof ? (z >= 3 ? '#8a6a48' : '#9a7650') : groundFill(kind, cell)} />
+        <polygon className="ground-cell" points={pts(T)} fill={roof ? (z >= 3 ? '#8a6a48' : '#9a7650') : groundFill(kind, cell, s.board.theme)} />
         {z > 0 && <polygon className="raised" points={pts(T)} style={{ opacity: Math.min(0.24, z * 0.08) }} />}
-        <g className="marks"><GroundMarks v={v} c={cell} kind={roof ? 'bridge' : kind} north={north} across={kind === 'bridge' && (isWater(s.board, up) || isWater(s.board, down))} /></g>
+        <g className="marks"><GroundMarks v={v} c={cell} kind={roof ? 'bridge' : cave && (kind === 'grass' || kind === 'tree') ? 'stone' : kind} north={north} across={kind === 'bridge' && (isWater(s.board, up) || isWater(s.board, down))} /></g>
       </>
     )
     if (xray) return <g key={`x${k}`}>{body}</g>
@@ -595,13 +618,14 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
     )
   }
   // the things standing on a cell: a tree, a log, brambles, bridge rails
+  const cave = s.board.theme === 'cave'
   const drawProps = (cell, pre = '') => {
     const k = key(cell), kind = kindOf(s.board, cell, bridge), m = v.mid(cell), sc = v.scale(cell)
     const out = []
     const at = (node, n) => out.push(<g key={`${pre}${k}:${n}`} className="prop" transform={`translate(${m.x.toFixed(1)} ${m.y.toFixed(1)}) scale(${sc.toFixed(3)})`}>{node}</g>)
     if (isCover(s.board, cell)) at(<Prop kind={s.board.built ? 'crate' : 'log'} c={cell} />, 'log')
-    if (kind === 'tree') at(<Prop kind="tree" c={cell} />, 'tree')
-    if (kind === 'brambles') at(<Prop kind="brambles" c={cell} />, 'bramble')
+    if (kind === 'tree') at(<Prop kind={cave ? 'rock' : 'tree'} c={cell} />, 'tree')
+    if (kind === 'brambles') at(<Prop kind={cave ? 'webfloor' : 'brambles'} c={cell} />, 'bramble')
     if (kind === 'bridge' && !v.hex) {
       const T = v.tile(cell), rails = []
       const w = (dx, dy) => isWater(s.board, v.nb(cell, dx, dy))
@@ -647,6 +671,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
           <ellipse className="token-hit" rx="17" ry="8" />
           <g className="token-lunge" style={{ transform: an.lunge ? `translate(${an.lunge.x}px, ${an.lunge.y}px)` : 'translate(0px, 0px)' }}>
             <Sprite u={u} facing={an.face || 1} active={u.id === curV.id && !V.over && alive(u)} down={!alive(u)} weapon={an.weapon} />
+            {alive(u) && <Conditions u={u} markedBy={Object.values(V.units).find((o) => o.markTarget === u.id && o.conc)?.conc} />}
             {u.restrained && alive(u) && <path className="web-over" d="M-14 -34 L14 -6 M14 -34 L-14 -6 M0 -40 V-2 M-16 -20 H16 M-9 -30 Q0 -24 9 -30 M-11 -12 Q0 -18 11 -12" />}
             {u.paralyzed && alive(u) && <path className="para-over" d="M-12 -44 l4 4 l-3 2 l5 5 M10 -42 l-3 4 l3 2 l-4 5" />}
           </g>
@@ -656,7 +681,8 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
   })
   const probe = terrainAt && (() => {
     const z = lvl(terrainAt)
-    const kind = isCover(s.board, terrainAt) ? (s.board.built ? 'crate' : 'log') : s.board.built && z > 0 && !isStairs(s.board, terrainAt) ? 'roof' : kindOf(s.board, terrainAt, bridge)
+    const k0 = isCover(s.board, terrainAt) ? (s.board.built ? 'crate' : 'log') : s.board.built && z > 0 && !isStairs(s.board, terrainAt) ? 'roof' : kindOf(s.board, terrainAt, bridge)
+    const kind = cave ? ({ tree: 'rock', brambles: 'webs', grass: 'stone' }[k0] || k0) : k0
     const who = unitsShown.find((u) => same(u.pos, terrainAt))
     return `${where(terrainAt)} · ${TERRAIN[kind].name}: ${TERRAIN[kind].what}${z ? ` · level ${z} (${z * 5} ft up${isStairs(s.board, terrainAt) ? '' : '; climbing up costs 5 ft more a level'})` : ''}${who ? ` · ${who.name}` : ''}`
   })()

@@ -120,16 +120,16 @@ export function rest(run) {
 
 // ---- events (a stop marked ?) ----
 export const EVENTS = [
-  { id: 'shrine', title: 'A mossy shrine', text: 'Candles still burn at a small shrine by the road.', options: [{ id: 'pray', label: 'Pray (heal everyone half their HP)' }, { id: 'leave', label: 'Walk on' }] },
-  { id: 'camp', title: 'An empty camp', text: 'A cold fire and a torn pack. Someone left in a hurry.', options: [{ id: 'search', label: 'Search it (a find, or trouble)' }, { id: 'leave', label: 'Walk on' }] },
-  { id: 'peddler', title: 'A peddler', text: 'A cheerful peddler offers a potion for a story.', options: [{ id: 'trade', label: 'Tell a story (get a potion)' }, { id: 'leave', label: 'Walk on' }] },
-  { id: 'ford', title: 'A cold ford', text: 'The road crosses a fast, icy stream.', options: [{ id: 'wade', label: 'Wade across (each: DEX save 12 or 1d6 cold)' }, { id: 'detour', label: 'Go round (a tiring walk: everyone loses 2 HP)' }] },
-  { id: 'traveler', title: 'A wounded traveler', text: 'A traveler sits against a tree, hurt and pale. "Please…"', options: [{ id: 'help', label: 'Give them a potion (they may repay you)' }, { id: 'leave', label: 'Walk on' }], needs: 'potion' },
-  { id: 'spar', title: 'An old training ground', text: 'Straw dummies and a rack of blunt weapons. A good place to practise.', options: [{ id: 'train', label: 'Train hard (XP for everyone; a quarter of your HP)' }, { id: 'leave', label: 'Rest your feet instead' }] },
-  { id: 'fountain', title: 'A strange fountain', text: 'Silver water bubbles in a cracked stone basin.', options: [{ id: 'drink', label: 'Drink (healing… or not)' }, { id: 'leave', label: 'Walk on' }] },
-  { id: 'toll', title: 'A goblin toll', text: 'Goblins block the path: "Pay the toll! A shiny potion will do."', options: [{ id: 'pay', label: 'Pay a potion', needs: 'potion' }, { id: 'fight', label: 'Refuse (a fight)' }] },
-  { id: 'grave', title: 'A fallen knight\'s grave', text: 'A rusted sword marks a grave. The earth looks loose.', options: [{ id: 'dig', label: 'Dig (treasure, or what guards it)' }, { id: 'honor', label: 'Pay your respects (heal a little)' }] },
-  { id: 'hunter', title: 'A hunter\'s lodge', text: 'An old hunter shares tracks and tricks over a meal.', options: [{ id: 'learn', label: 'Listen and learn (XP for everyone)' }, { id: 'eat', label: 'Eat well (heal a quarter of your HP)' }] },
+  { id: 'shrine', title: 'A mossy shrine', text: 'Candles still burn at a small shrine by the road. Its prayers are old and half-forgotten.', options: [{ id: 'pray', label: 'Say the old prayer', check: { skill: 'religion', dc: 12 }, win: 'heal everyone half their HP', lose: 'nothing happens' }, { id: 'leave', label: 'Walk on' }] },
+  { id: 'camp', title: 'An empty camp', text: 'A cold fire and a torn pack. Someone left in a hurry, and may come back.', options: [{ id: 'search', label: 'Search it quickly', check: { skill: 'investigation', dc: 13 }, win: 'a potion', lose: 'its owners come back: a fight' }, { id: 'leave', label: 'Walk on' }] },
+  { id: 'peddler', title: 'A peddler', text: 'A cheerful peddler with a cart of bottles. "Nothing is free, friend… unless you charm me."', options: [{ id: 'trade', label: 'Haggle for a potion', check: { skill: 'persuasion', dc: 12 }, win: 'a potion for a song', lose: 'the peddler just laughs' }, { id: 'leave', label: 'Walk on' }] },
+  { id: 'ford', title: 'A cold ford', text: 'The road crosses a fast, icy stream.', options: [{ id: 'wade', label: 'Find a safe way across', check: { skill: 'survival', dc: 12 }, win: 'everyone crosses dry', lose: 'everyone slips: 1d6 cold each' }, { id: 'detour', label: 'Go round (everyone loses 2 HP)' }] },
+  { id: 'traveler', title: 'A wounded traveler', text: 'A traveler sits against a tree, hurt and pale. "Please…"', options: [{ id: 'tend', label: 'Tend their wounds', check: { skill: 'medicine', dc: 13 }, win: 'they repay you with a gift', lose: 'you can\'t help them' }, { id: 'help', label: 'Give them a potion (they will repay you)', needs: 'potion' }, { id: 'leave', label: 'Walk on' }] },
+  { id: 'spar', title: 'An old training ground', text: 'Straw dummies and a rack of blunt weapons. A good place to practise.', options: [{ id: 'train', label: 'Run the obstacle course', check: { skill: 'athletics', dc: 13 }, win: 'XP for everyone', lose: 'half the XP, and bruises (a quarter of your HP)' }, { id: 'leave', label: 'Rest your feet instead' }] },
+  { id: 'fountain', title: 'A strange fountain', text: 'Silver water bubbles in a cracked stone basin, humming with old magic.', options: [{ id: 'study', label: 'Study the runes first', check: { skill: 'arcana', dc: 13 }, win: 'you drink safely: full HP for everyone', lose: 'you can\'t tell; you drink anyway (a gamble)' }, { id: 'leave', label: 'Walk on' }] },
+  { id: 'toll', title: 'A goblin toll', text: 'Goblins block the path: "Pay the toll! A shiny potion will do."', options: [{ id: 'scare', label: 'Scare them off', check: { skill: 'intimidation', dc: 14 }, win: 'they run', lose: 'they laugh, and attack' }, { id: 'pay', label: 'Pay a potion', needs: 'potion' }, { id: 'fight', label: 'Fight your way through' }] },
+  { id: 'grave', title: 'A fallen knight\'s grave', text: 'A rusted sword marks a grave. The earth looks loose, and something feels wrong.', options: [{ id: 'dig', label: 'Dig carefully', check: { skill: 'perception', dc: 13 }, win: 'you find what the knight carried', lose: 'you wake its guardians: a fight' }, { id: 'honor', label: 'Pay your respects (heal a little)' }] },
+  { id: 'hunter', title: 'A hunter\'s lodge', text: 'An old hunter shares tracks and tricks over a meal.', options: [{ id: 'learn', label: 'Follow the hunter\'s tracking lesson', check: { skill: 'survival', dc: 11 }, win: 'XP for everyone', lose: 'half the XP' }, { id: 'eat', label: 'Eat well (heal a quarter of your HP)' }] },
 ]
 export const eventAt = (run, id) => EVENTS[Math.floor(seeded(run.seed + hashId(id))() * EVENTS.length)]
 const hashId = (id) => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7)
@@ -145,54 +145,66 @@ export function gainXp(n, xp) {
   for (const m of n.party) while (m.ch.level < 20 && m.xp >= XP_AT[m.ch.level + 1]) { m.ch = levelUp(m.ch); m.hp = null; n.leveled.push({ name: m.ch.name, level: m.ch.level }) }
 }
 
+/** A hero's bonus in a skill (derive: proficiency, expertise and ability). */
+export const skillBonus = (ch, skill) => (derive(ch).skills || []).find((s) => s.id === skill)?.value ?? 0
+/** The chance to make a check: d20 + bonus ≥ DC (no automatic success or failure on ability checks). */
+export const checkChance = (bonus, dc) => Math.max(0, Math.min(20, 21 - (dc - bonus))) / 20
+
 /** Choose in an event. Returns { run, text, fight } (fight: true when the camp's owners come back). */
-export function chooseEvent(run, option, maxHpOf) {
+export function chooseEvent(run, option, maxHpOf, { hero = 0, d20 = null } = {}) {
   const n = clone(run)
   const ev = eventAt(run, run.at)
   const r = seeded(run.seed + hashId(run.at) + 1)
   let text = 'You walk on.', fight = false
+  const opt = ev.options.find((o) => o.id === option)
+  let check = null, ok = true
+  if (opt?.check) {
+    const m = n.party[hero] || n.party[0]
+    const bonus = skillBonus(m.ch, opt.check.skill), roll = d20 ?? Math.floor(r() * 20) + 1
+    ok = roll + bonus >= opt.check.dc
+    check = { who: m.ch.name, skill: opt.check.skill, roll, bonus, total: roll + bonus, dc: opt.check.dc, ok }
+  }
   if (ev.id === 'shrine' && option === 'pray') {
-    for (const m of n.party) { const max = maxHpOf(m); m.hp = Math.min(max, (m.hp ?? max) + Math.ceil(max / 2)); if (m.hp >= max) m.hp = null }
-    text = 'A warm light: everyone heals.'
+    if (ok) { for (const m of n.party) hpBy(m, Math.ceil(maxHpOf(m) / 2), maxHpOf); text = 'The words come back to you. A warm light: everyone heals.' } else text = 'The words are wrong, or nobody is listening. Nothing happens.'
   } else if (ev.id === 'camp' && option === 'search') {
-    if (r() < 0.5) { n.bag.push({ ...POTION }); text = 'Under the pack: a Potion of Healing.' } else { fight = true; text = 'The camp\'s owners are back, and angry!' }
+    if (ok) { n.bag.push({ ...POTION }); text = 'Quick hands: under the pack, a Potion of Healing.' } else { fight = true; text = 'Too slow! The camp\'s owners are back, and angry!' }
   } else if (ev.id === 'peddler' && option === 'trade') {
-    n.bag.push({ ...POTION }); text = 'The peddler laughs and hands you a Potion of Healing.'
+    if (ok) { n.bag.push({ ...POTION }); text = 'The peddler laughs and hands you a Potion of Healing.' } else text = '"Nice try, friend." The peddler laughs and rolls on.'
   } else if (ev.id === 'ford' && option === 'wade') {
-    const hurt = []
-    for (const m of n.party) { const save = Math.floor(r() * 20) + 1 + Math.floor(((derive(m.ch).scores?.DEX?.total ?? 10) - 10) / 2); if (save < 12) { const d = 1 + Math.floor(r() * 6); hpBy(m, -d, maxHpOf); hurt.push(`${m.ch.name} −${d}`) } }
-    text = hurt.length ? `Slippery stones: ${hurt.join(', ')}.` : 'Everyone crosses dry-footed.'
+    if (ok) text = 'You find the stepping stones: everyone crosses dry.'
+    else { const hurt = []; for (const m of n.party) { const d = 1 + Math.floor(r() * 6); hpBy(m, -d, maxHpOf); hurt.push(`${m.ch.name} −${d}`) } text = `Slippery stones and icy water: ${hurt.join(', ')}.` }
   } else if (ev.id === 'ford' && option === 'detour') {
     for (const m of n.party) hpBy(m, -2, maxHpOf)
     text = 'A long walk round: everyone loses 2 HP.'
+  } else if (ev.id === 'traveler' && option === 'tend') {
+    if (ok) { n.loot = [...(n.loot || []), ...rollLoot(n, { ...n.map.nodes[n.at], kind: 'elite' }, r)]; text = 'Clean bandages and a steady hand. The traveler presses something into your hand: "For your kindness."' } else text = 'You do what you can, but it isn\'t enough. The traveler waves you on.'
   } else if (ev.id === 'traveler' && option === 'help') {
     if (!n.bag.length) text = 'You have no potion to give.'
     else { n.bag.shift(); n.loot = [...(n.loot || []), ...rollLoot(n, { ...n.map.nodes[n.at], kind: 'elite' }, r)]; text = 'The traveler smiles, and presses something into your hand: "For your kindness."' }
   } else if (ev.id === 'spar' && option === 'train') {
-    for (const m of n.party) hpBy(m, -Math.ceil(maxHpOf(m) / 4), maxHpOf, 1)
-    gainXp(n, 60 * n.party.length * Math.max(1, avgLevel(n)))
-    text = 'Bruised but sharper: XP for everyone.'
-  } else if (ev.id === 'fountain' && option === 'drink') {
-    if (r() < 0.6) { for (const m of n.party) m.hp = null; text = 'Cool and bright: everyone is back to full HP!' }
-    else { for (const m of n.party) hpBy(m, -(1 + Math.floor(r() * 6)), maxHpOf, 1); text = 'Bitter! Everyone feels sick and loses a few HP.' }
+    if (ok) { gainXp(n, 60 * n.party.length * Math.max(1, avgLevel(n))); text = 'A clean run through the course: XP for everyone.' } else { for (const m of n.party) hpBy(m, -Math.ceil(maxHpOf(m) / 4), maxHpOf, 1); gainXp(n, 30 * n.party.length * Math.max(1, avgLevel(n))); text = 'Bruised and battered, but you learned something: half the XP.' }
+  } else if (ev.id === 'fountain' && option === 'study') {
+    if (ok || r() < 0.5) { for (const m of n.party) m.hp = null; text = 'Cool and bright: everyone is back to full HP!' }
+    else { for (const m of n.party) hpBy(m, -(1 + Math.floor(r() * 6)), maxHpOf, 1); text = 'You couldn\'t read the runes. Bitter! Everyone feels sick and loses a few HP.' }
+  } else if (ev.id === 'toll' && option === 'scare') {
+    if (ok) text = 'A roar, a glare: the goblins scatter into the bushes.'; else { fight = true; text = 'The goblins laugh, and draw their blades!' }
   } else if (ev.id === 'toll' && option === 'pay') {
     if (n.bag.length) { n.bag.shift(); text = 'The goblins grab the potion and wave you through.' } else { fight = true; text = 'No potion? Then it\'s a fight!' }
   } else if (ev.id === 'toll' && option === 'fight') {
     fight = true; text = 'Steel, then!'
   } else if (ev.id === 'grave' && option === 'dig') {
-    if (r() < 0.6) { n.loot = [...(n.loot || []), ...rollLoot(n, { ...n.map.nodes[n.at], kind: 'elite' }, r)]; text = 'Under the stone: something the knight carried.' } else { fight = true; text = 'Something stirs below. The grave has guardians!' }
+    if (ok) { n.loot = [...(n.loot || []), ...rollLoot(n, { ...n.map.nodes[n.at], kind: 'elite' }, r)]; text = 'You spot the warding marks in time and dig around them: something the knight carried.' } else { fight = true; text = 'You miss the warding marks. Something stirs below: the grave has guardians!' }
   } else if (ev.id === 'grave' && option === 'honor') {
     for (const m of n.party) hpBy(m, Math.ceil(maxHpOf(m) / 5), maxHpOf)
     text = 'A quiet moment. Everyone feels a little stronger.'
   } else if (ev.id === 'hunter' && option === 'learn') {
-    gainXp(n, 40 * n.party.length * Math.max(1, avgLevel(n)))
-    text = 'Old tricks, new ideas: XP for everyone.'
+    if (ok) { gainXp(n, 40 * n.party.length * Math.max(1, avgLevel(n))); text = 'You read the tracks like the hunter does: XP for everyone.' } else { gainXp(n, 20 * n.party.length * Math.max(1, avgLevel(n))); text = 'The tracks fool you more than once: half the XP.' }
   } else if (ev.id === 'hunter' && option === 'eat') {
     for (const m of n.party) hpBy(m, Math.ceil(maxHpOf(m) / 4), maxHpOf)
     text = 'A warm meal: everyone heals.'
   }
   if (!fight) n.done.push(n.at)
-  return { run: n, text, fight }
+  return { run: n, text, fight, check }
 }
 
 /** A treasure stop: a potion (more loot comes with the loot step). */

@@ -940,6 +940,35 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .fx-area { animation: fx-area ease-out forwards; }
 @keyframes fx-area { 0% { opacity: 0; } 25% { opacity: .55; } 70% { opacity: .45; } 100% { opacity: 0; } }
 .aim-cell { fill: rgba(255, 140, 60, .35); stroke: #ffb070; stroke-width: 1.4; stroke-dasharray: 3 2; pointer-events: none; }
+/* conditions on the board (Conditions in quest.jsx) */
+.conds { pointer-events: none; }
+.mote { animation: mote-rise 1.4s ease-out infinite; opacity: 0; }
+.mote.gold { fill: #f6d77a; }
+@keyframes mote-rise { 0% { transform: translateY(0); opacity: 0; } 20% { opacity: 1; } 100% { transform: translateY(-34px); opacity: 0; } }
+.reticle circle, .reticle path { fill: none; stroke-width: 1.6; stroke-linecap: round; }
+.reticle { animation: reticle-spin 3s linear infinite; }
+.reticle.gold circle, .reticle.gold path { stroke: #f6d77a; }
+.reticle.green circle, .reticle.green path { stroke: #8fe07f; }
+.reticle.purple circle, .reticle.purple path { stroke: #c3a6f7; }
+@keyframes reticle-spin { to { transform: translate(0, -22px) rotate(360deg); } }
+.rage-glow { fill: rgba(224, 83, 63, .28); stroke: #e0533f; stroke-width: 1.2; animation: rage-pulse .9s ease-in-out infinite alternate; }
+@keyframes rage-pulse { to { transform: scale(1.12); opacity: .6; } }
+.frost ellipse { fill: rgba(159, 208, 234, .22); stroke: #bfe8ff; stroke-width: 1; }
+.frost path { stroke: #e6f7ff; stroke-width: 1.3; stroke-linecap: round; animation: target-pulse 1.4s ease-in-out infinite; }
+.conc-orbit { animation: orbit 2.4s linear infinite; }
+.conc-orbit circle { fill: #c3a6f7; stroke: #1b1410; stroke-width: .8; }
+@keyframes orbit { from { transform: translate(0, -30px) rotate(0deg) translate(0, 30px); } to { transform: translate(0, -30px) rotate(360deg) translate(0, 30px); } }
+.aura-ring ellipse { fill: rgba(255, 241, 168, .06); stroke: #fff1a8; stroke-width: 2; stroke-dasharray: 6 10; animation: aura-turn 6s linear infinite; }
+.aura-ring ellipse.inner { stroke: #f6d77a; stroke-dasharray: 2 12; animation-direction: reverse; }
+@keyframes aura-turn { to { stroke-dashoffset: -160; } }
+.mock-cloud path { fill: #e9d8ff; stroke: #6a2a8a; stroke-width: 1; animation: rage-pulse .8s ease-in-out infinite alternate; }
+.smite-glow { fill: rgba(255, 241, 168, .55); stroke: #fff1a8; stroke-width: 1.2; animation: rage-pulse .5s ease-in-out infinite alternate; }
+.dizzy { animation: dizzy-spin 1.6s linear infinite; }
+.dizzy path { fill: #f6d77a; stroke: #1b1410; stroke-width: .6; }
+@keyframes dizzy-spin { from { transform: translate(-4px, -20px) rotate(0deg); } to { transform: translate(-4px, -20px) rotate(360deg); } }
+.web-over { animation: web-sway 1.8s ease-in-out infinite alternate; }
+@keyframes web-sway { from { transform: rotate(-2deg); } to { transform: rotate(2deg); } }
+.board-screen.fast .conds *, .board-screen.fast .web-over { animation: none !important; }
 .web-over { fill: none; stroke: #f4f1e8; stroke-width: 1.3; opacity: .85; pointer-events: none; }
 .para-over { fill: none; stroke: #f2d04a; stroke-width: 1.8; stroke-linecap: round; pointer-events: none; animation: target-pulse 1s ease-in-out infinite; }
 .token.prone .mini-body { transform: rotate(-60deg) translate(-3px, 4px); }
@@ -1054,6 +1083,11 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 @keyframes ring-turn { to { transform: rotate(360deg); } }
 .run-pawn { animation: arrow-bob .7s ease-in-out infinite alternate; }
 .run-levels { margin: 0; padding-left: 18px; }
+.event-opt, .check-hero { display: grid; gap: 2px; text-align: left; justify-items: start; }
+.event-opt small, .check-hero small { color: var(--muted); font-weight: 400; font-size: .74rem; line-height: 1.3; }
+.check-line { font-family: var(--mono); font-size: .85rem; padding: 6px 8px; border-radius: 8px; }
+.check-line.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); }
+.check-line.bad { background: color-mix(in srgb, var(--bad) 18%, transparent); }
 .run-quit { margin-top: 4px; }
 .run-screen.fast :is(.run-ring, .run-pawn) { animation: none; }
 .motion-btn { font-size: .8rem; min-width: 44px; }
