@@ -25,8 +25,16 @@ Local-first: the copy in `Desktop/Claude-Workspace/projects/tavern-quest` is the
 - Monsters in solo and co-op: simple AI (go to the nearest hero, attack, flee at 25% if an animal).
 
 ## Phases
-0. Copy and rename (done locally 2026-11-30). Left: tag party-sheets `v1`, GitHub repo, D1 + Worker deploy, Pages project.
+0. Copy and rename (done 2026-12-01: tag v1, repo, D1 + Worker live). Left: Cloudflare Pages project (Guy, dashboard).
 1. First solo challenge: a level 1 fighter against 2 wolves on a 10×10 square board. board-core and rules-core with tests; wolf AI (Pack Tactics from the SRD); board screen on the phone (select, path, action bar, the existing 3D dice, damage numbers); a short tutorial; win, lose, retry; a browser test that plays it to the end on a phone and a desktop.
+
+## Quests (phase 1, built 2026-12-01)
+- `src/board-core.js` (pure, tests/board.test.mjs): square + hex (odd-r rows ↔ axial), distance (square: diagonal = 5 ft), `reachable` (Dijkstra; foes block, friends can be crossed), `path` (A*), `line`/`lineOfSight` (walls only), `center` for drawing.
+- `src/rules-core.js` (pure, tests/rules.test.mjs): `newFight` (seeded initiative, `heroesFirst` for lessons), `apply(state, intent)` → { state, events }; intents move / dash / attack / heal / end. Seeded mulberry32 in `state.rng`; `faces` in an intent = dice thrown on screen (solo). Melee reach, ranged normal/long (long or a foe next to you = disadvantage), line of sight, Pack Tactics (TRAITS map), crit doubles dice, nat 1 misses, a hurt beast (≤ 25%) flees and leaves at the edge. `heroUnit` takes the numbers from `derive()` (AC, HP, speed, attacks, self-heals like Second Wind); `monsterUnit` from monsters.js.
+- `src/monster-ai.js`: `nextIntent` (flee / heal when ≤ half / attack the most hurt in reach / walk to the nearest square next to a hero), `playMonsterTurn`. Tests also use it to play the hero.
+- `src/challenges.js`: quest data (board, tips, stars) + `startChallenge`. Quest 1 "Two wolves in the woods": Bryn (fighter 1, Defense, chain mail + shield, longsword, javelins), a one-wolf nook at A10. Balance (500 seeds, bot hero): 72% wins, 81% using the nook.
+- UI `src/ui/quest.jsx` (`#/quest`, Home "Quests" button): SVG board, tap twice to walk (path preview), attack → red-ringed targets, 3D dice (`attackPlan` → d20s, `d20Outcome`, `damageSides`), floating numbers, log in words, tips queue, Victory/Defeated + stars (`tq.quest`), bring your own hero.
+- Tests: `npm run quest` (plays quest 1 to the end on iPhone 13 Pro and desktop, + one 3D throw); a11y scans the list and the board.
 
 ## How Guy works
 - Hebrew answers, short progress notes on long work.
@@ -35,7 +43,7 @@ Local-first: the copy in `Desktop/Claude-Workspace/projects/tavern-quest` is the
 
 ## Running the tests on the Windows laptop
 - Playwright isn't a devDependency: `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm i --no-save playwright`, then run browser scripts with `PW_CHANNEL=msedge` (uses installed Edge, no browser download).
-- Known on Windows: smoke "landing: Share gives the link" fails (Edge has a native share sheet); smoke:rooms can time out on this laptop.
+- Known on Windows: smoke "landing: Share gives the link" fails and smoke:rooms stops at the recap image download (Edge has a native share sheet, so it shares instead of downloading).
 
 ---
 

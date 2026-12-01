@@ -26,6 +26,10 @@ test('the ready fighter has the sheet\'s numbers (derive)', () => {
   assert.equal(s.units['wolf-1'].speed, 40); assert.equal(s.units['wolf-1'].ac, 12); assert.deepEqual(s.units['wolf-1'].traits, ['pack-tactics'])
 })
 
+test('quest 1: the hero always moves first', () => {
+  for (let seed = 1; seed < 30; seed++) assert.equal(current(startChallenge(CHALLENGES[0], { seed })).id, 'hero')
+})
+
 test('same seed, same fight (replay)', () => {
   const a = startChallenge(CHALLENGES[0], { seed: 42 }), b = startChallenge(CHALLENGES[0], { seed: 42 })
   assert.deepEqual(a.order, b.order)
@@ -128,4 +132,11 @@ test('Second Wind: a bonus action from the sheet, 1d10 + level, uses counted, ca
   assert.throws(() => apply(r.state, { t: 'heal', id: 'hero', heal: 'second-wind' }), /Bonus action already used/)
   assert.equal(r.state.units.hero.action, true, 'the action is still there')
   assert.ok(d.hp.value === 12)
+})
+
+test('quest 1: from the start Bryn can see a wolf (the javelin tip works), and the nook fits one wolf', async () => {
+  const { lineOfSight, neighbors, isWall } = await import('../src/board-core.js')
+  const s = startChallenge(CHALLENGES[0], { seed: 1 })
+  assert.ok(['wolf-1', 'wolf-2'].some((w) => lineOfSight(s.board, s.units.hero.pos, s.units[w].pos)))
+  assert.equal(neighbors(s.board, { x: 0, y: 9 }).filter((c) => !isWall(s.board, c)).length, 1)
 })

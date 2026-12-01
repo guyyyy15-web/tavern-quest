@@ -9,7 +9,8 @@
     "a11y": "node scripts/a11y.cjs",
     "smoke:rooms": "node scripts/rooms.cjs",
     "test:server": "cd server && npm test",
-    "campaign": "node scripts/campaign.cjs"
+    "campaign": "node scripts/campaign.cjs",
+    "quest": "node scripts/quest.cjs"
   },
   "devDependencies": {
     "@dicebear/core": "^10.7.0",

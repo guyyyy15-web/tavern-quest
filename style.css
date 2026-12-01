@@ -827,3 +827,73 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .recap-ally { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: #2f6b4f; color: #f1e6d2; flex: none; }
 .credits a { color: var(--accent); }
 .stat-block.ally .gi, .init-row.ally .e-pic { color: #7cc896; }
+
+/* ---- Quests: the board (src/ui/quest.jsx) ---- */
+.quest-btn { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 10px; border-color: var(--accent); color: var(--accent); }
+.quest-list { display: grid; gap: 14px; padding-bottom: 40px; }
+.quest-top { display: flex; align-items: center; gap: 10px; }
+.quest-top h1 { font-family: var(--display); margin: 0; font-size: 1.4rem; }
+.quest-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; display: grid; gap: 10px; }
+.quest-card.locked { opacity: .6; }
+.quest-card h2 { margin: 0; font-family: var(--display); font-size: 1.1rem; }
+.quest-card p { margin: 2px 0 0; }
+.quest-card-head { display: flex; align-items: center; gap: 12px; }
+.quest-n { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--panel-2); border: 1px solid var(--accent); color: var(--accent); font-family: var(--display); font-weight: 700; }
+.quest-stars { margin-left: auto; color: var(--line); letter-spacing: 2px; white-space: nowrap; }
+.quest-stars .on { color: var(--accent); }
+.quest-stars.big { font-size: 2.2rem; margin: 4px 0; }
+.quest-bring { display: grid; gap: 4px; }
+
+.board-screen { display: flex; flex-direction: column; gap: 8px; padding-bottom: 24px; }
+.board-top { display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 5; background: var(--ink); padding: 6px 0; }
+.board-title { display: grid; line-height: 1.2; flex: 1; min-width: 0; }
+.board-title h1 { margin: 0; font-size: 1rem; font-family: var(--display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.board-wrap { width: 100%; max-width: min(100%, 560px, 62dvh); margin: 0 auto; }
+.board { display: block; width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); background: #1b2417; touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.cell rect { stroke: rgba(0, 0, 0, .35); stroke-width: 1; }
+.cell .grass { fill: #26331f; }
+.cell .mud { fill: #3a3424; }
+.cell .tree { fill: #1a2615; }
+.cell.lit rect { fill: color-mix(in srgb, var(--accent) 22%, #26331f); cursor: pointer; }
+.cell.lit .mud { fill: color-mix(in srgb, var(--accent) 22%, #3a3424); }
+.cell.on-path rect { fill: color-mix(in srgb, var(--accent) 45%, #26331f); }
+.cell.chosen rect { stroke: var(--accent); stroke-width: 3; }
+.cell:focus-visible rect { stroke: #fff; stroke-width: 3; outline: none; }
+.token { transition: transform .35s ease; cursor: pointer; }
+.token:focus-visible { outline: none; }
+.token:focus-visible .token-glow { stroke: #fff; }
+.token-body { fill: #2b2420; }
+.token.hero .token-body { fill: #24402a; }
+.token.enemy .token-body { fill: #4a221d; }
+.token-ring { fill: none; stroke-width: 4; stroke-linecap: round; transition: stroke-dasharray .4s ease; }
+.token-glow { fill: none; stroke: transparent; stroke-width: 3; }
+.token.active .token-glow { stroke: var(--accent); }
+.token.target .token-glow { stroke: var(--bad); animation: target-pulse 1s ease-in-out infinite; }
+.token.down { opacity: .35; pointer-events: none; }
+@keyframes target-pulse { 50% { stroke-width: 6; } }
+.pop { font: 700 15px var(--mono); paint-order: stroke; stroke: #000; stroke-width: 3px; pointer-events: none; animation: pop-up 1.3s ease-out forwards; }
+.pop.hit { fill: #ff8c7a; } .pop.miss { fill: #e8dcc6; } .pop.heal { fill: #9be08f; }
+@keyframes pop-up { from { transform: translateY(6px); opacity: 0; } 15% { opacity: 1; } to { transform: translateY(-18px); opacity: 0; } }
+.board-hud { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; font-size: .9rem; }
+.hud-turn { display: flex; gap: 6px; flex-wrap: wrap; }
+.turn-pip { white-space: nowrap; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); font-size: .8rem; text-decoration: line-through; }
+.turn-pip.on { color: var(--text); border-color: var(--accent); text-decoration: none; }
+.board-msg { margin: 0; font-size: .9rem; color: var(--accent); }
+.board-msg.ok { color: var(--ok); }
+.action-bar { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0 6px; scrollbar-width: none; }
+.action-bar .act { flex: none; display: grid; justify-items: center; gap: 2px; min-width: 84px; min-height: 64px; padding: 6px 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); font-weight: 600; font-size: .85rem; }
+.action-bar .act small { color: var(--muted); font-weight: 400; font-size: .72rem; font-family: var(--mono); }
+.action-bar .act.on { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 25%, var(--panel-2)); }
+.action-bar .act.end { margin-left: auto; align-content: center; border-color: var(--accent); color: var(--accent); }
+.action-bar .act[aria-disabled="true"] { opacity: .45; }
+.board-log { list-style: none; margin: 0; padding: 0; font-size: .82rem; display: grid; gap: 3px; }
+.tip-bubble { position: fixed; left: 12px; right: 12px; top: calc(64px + env(safe-area-inset-top)); z-index: 20; max-width: 520px; margin: 0 auto; background: var(--panel); border: 1px solid var(--accent); border-radius: var(--r); padding: 12px 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, .5); display: grid; gap: 8px; }
+.tip-bubble p, .tip-bubble h3, .tip-bubble ul { margin: 0; }
+.tip-bubble .btn { justify-self: end; min-height: 40px; }
+.board-over { position: fixed; inset: 0; z-index: 30; background: rgba(10, 7, 5, .82); display: grid; place-content: center; justify-items: center; gap: 10px; padding: 24px; text-align: center; }
+.board-over h2 { font-family: var(--display); font-size: 2rem; margin: 0; color: var(--accent); }
+.board-over .btn { min-width: 240px; }
+.tip-bubble.tip-inline { position: static; box-shadow: none; max-width: none; margin: 0; padding: 10px 12px; }
+.tip-bubble.tip-inline .btn { min-height: 36px; }
+@media (min-width: 900px) { .tip-bubble.tip-inline { position: fixed; top: 90px; right: 24px; left: auto; width: 300px; z-index: 20; } }
+.action-bar .act.on small { color: var(--text); }

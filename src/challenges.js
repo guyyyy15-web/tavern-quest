@@ -21,10 +21,11 @@ export const CHALLENGES = [
     title: 'Two wolves in the woods',
     blurb: 'Learn to move, attack and take a hit.',
     hero: 'bryn',
+    heroesFirst: true, // a lesson: you always get to move before the wolves
     board: {
       kind: 'square', w: 10, h: 10,
       // trees block, brambles cost double
-      walls: ['3,2', '6,6', '1,4', '7,8', '4,5', '0,8', '1,8'],
+      walls: ['3,2', '6,6', '1,4', '7,8', '6,4', '0,8', '1,8'],
       difficult: ['5,3', '5,4', '2,6', '3,6'],
     },
     heroAt: { x: 2, y: 7 },
@@ -55,5 +56,5 @@ export function startChallenge(c, { seed = (Date.now() >>> 0) || 1, ch = null } 
     count[m.id] = (count[m.id] || 0) + 1
     units.push(monsterUnit(m, { id: `${m.id}-${count[m.id]}`, name: `${m.name} ${count[m.id]}`, pos: e.at }))
   })
-  return newFight({ board: makeBoard(c.board), units, seed, intro: c.id })
+  return newFight({ board: makeBoard(c.board), units, seed, intro: c.id, heroesFirst: !!c.heroesFirst })
 }

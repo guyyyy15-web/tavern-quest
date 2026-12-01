@@ -59,12 +59,12 @@ export function monsterUnit(m, { id, name = m.name, pos, hp = m.hp }) {
 }
 
 /** A new fight: initiative rolled (d20 + bonus, ties: heroes first), the first turn begins. */
-export function newFight({ board, units, seed = 1, intro = null }) {
+export function newFight({ board, units, seed = 1, intro = null, heroesFirst = false }) {
   const s = { v: 1, seed, rng: seed >>> 0, board, round: 1, turn: 0, order: [], units: {}, log: [], over: null, seq: 0, intro }
   const rnd = rngFrom(s)
   for (const u of units) s.units[u.id] = { ...clone(u), roll: Math.floor(rnd() * 20) + 1, ft: 0, action: false, fleeing: false }
   s.order = Object.values(s.units)
-    .sort((a, b) => (b.roll + b.init) - (a.roll + a.init) || (a.side === 'hero' ? -1 : 1) - (b.side === 'hero' ? -1 : 1) || a.id.localeCompare(b.id))
+    .sort((a, b) => (heroesFirst ? (a.side === 'hero' ? 0 : 1) - (b.side === 'hero' ? 0 : 1) : 0) || (b.roll + b.init) - (a.roll + a.init) || (a.side === 'hero' ? -1 : 1) - (b.side === 'hero' ? -1 : 1) || a.id.localeCompare(b.id))
     .map((u) => u.id)
   const events = [{ t: 'initiative', order: s.order.map((id) => ({ id, total: s.units[id].roll + s.units[id].init })) }]
   startTurn(s, events)
