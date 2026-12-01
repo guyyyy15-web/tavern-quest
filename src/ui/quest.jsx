@@ -21,7 +21,17 @@ import { RunView } from './run.jsx'
 
 const S = 40 // one square, in board units
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
-const reduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+// Animations on the board: 'full' (walking, dice rolling, effects) by default, even when the phone asks to reduce motion
+// (Guy, 2026-12-01: the game's movement is the point); 'fast' skips them. Set from the board's ⏩ button.
+const reduced = () => getSetting('motion', 'full') === 'fast'
+/** While a board or the run map is open with full animations, the app-wide Reduce motion rule stands aside. */
+export function useMotionClass(fast) {
+  useEffect(() => {
+    const html = document.documentElement
+    html.classList.toggle('motion-full', !fast)
+    return () => html.classList.remove('motion-full')
+  }, [fast])
+}
 const where = (c) => `${String.fromCharCode(65 + c.x)}${c.y + 1}`
 const spellName = (id) => id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())
 const players = (s) => Object.values(s.units).filter((u) => u.side === 'hero' && !u.ai)
@@ -157,6 +167,8 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
   const [info, setInfo] = useState(null)
   const [rolling, setRolling] = useState(false)
   const [terrainAt, setTerrainAt] = useState(null) // a tapped cell: what it is shows under the board
+  const [fast, setFast] = useState(() => reduced())
+  useMotionClass(fast)
   const seen = useRef(new Set())
   const viewRef = useRef(s), queue = useRef([]), playing = useRef(false), mounted = useRef(true), popsRef = useRef([])
   useEffect(() => () => { mounted.current = false }, [])
@@ -545,10 +557,11 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
   })()
 
   return (
-    <main className={`board-screen${busy ? ' busy' : ''}`}>
+    <main className={`board-screen${busy ? ' busy' : ''}${fast ? ' fast' : ''}`}>
       <header className="board-top">
         <button className="icon-btn" onClick={() => onExit(null)} aria-label={run ? 'Back to the map (this fight waits)' : 'Leave the quest'}>‹</button>
         <div className="board-title"><h1>{c.title}</h1><small className="muted">Round {V.round} · {s.over ? 'over' : !isAI(cur) ? (rolling ? 'rolling…' : players(s).length > 1 ? `${cur.name}'s turn` : 'your turn') : `${cur.name}'s turn`}</small></div>
+        <button className="icon-btn motion-btn" onClick={() => { const v = !fast; setFast(v); setSetting('motion', v ? 'fast' : 'full') }} aria-pressed={fast} aria-label={fast ? 'Animations: fast. Tap for full' : 'Animations: full. Tap for fast'}>{fast ? '⏩' : '▶'}</button>
         <button className="icon-btn" onClick={() => setTips(c.tips.map((t) => t.text))} aria-label="How to play">?</button>
       </header>
 

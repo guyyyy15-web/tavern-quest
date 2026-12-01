@@ -190,7 +190,8 @@ textarea.input { min-height: 120px; resize: vertical; }
 
 /* accessibility: a clear focus ring everywhere, and no motion for people who asked for less */
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
+/* Reduce motion stops the app's movement, except on the game board and the run map while their own setting asks for full animations (html.motion-full) */
+@media (prefers-reduced-motion: reduce) { html:not(.motion-full) * { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
 .tabs { scrollbar-width: none; } .tabs::-webkit-scrollbar { display: none; }
 
 /* contrast (axe): text on selected cards, used chips, green buttons */
@@ -876,7 +877,7 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 }
 .token.active .mini-ring { animation: ring-pulse 1.9s ease-in-out infinite; }
 @keyframes ring-pulse { 50% { stroke-width: 3.2; opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .token.active .mini-body, .token.active .mini-ring { animation: none; } }
+.board-screen.fast .token.active .mini-body, .board-screen.fast .token.active .mini-ring { animation: none; }
 .cell:focus { outline: none; }
 .lit-fill { fill: rgba(246, 214, 110, .26); stroke: rgba(255, 236, 170, .8); stroke-width: 1; stroke-dasharray: 3 2; pointer-events: none; }
 .cell.on-path .lit-fill { fill: rgba(246, 214, 110, .5); stroke-dasharray: none; }
@@ -941,7 +942,8 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .pop { font: 700 14px var(--mono); paint-order: stroke; stroke: #000; stroke-width: 3px; stroke-linejoin: round; animation: pop-up 1.3s ease-out forwards; }
 .pop.hit { fill: #ff8c7a; } .pop.miss { fill: #e8dcc6; } .pop.heal { fill: #9be08f; } .pop.spell { fill: #f0d27a; }
 @keyframes pop-up { from { transform: translateY(6px); opacity: 0; } 15% { opacity: 1; } 75% { opacity: 1; } to { transform: translateY(-16px); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .ripple, .mini-arrow, .goal-flag, .token.walking .mini-body { animation: none; } .token, .token-scale, .token-lunge, .mini-body { transition: none; } }
+.board-screen.fast :is(.ripple, .mini-arrow, .goal-flag), .board-screen.fast .token.walking .mini-body { animation: none; }
+.board-screen.fast :is(.token, .token-scale, .token-lunge, .mini-body) { transition: none; }
 .board-hud { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; font-size: .9rem; }
 .hud-turn { display: flex; gap: 6px; flex-wrap: wrap; }
 .turn-pip { white-space: nowrap; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); font-size: .8rem; text-decoration: line-through; }
@@ -958,7 +960,7 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .action-bar .act.end.ready { background: var(--accent); color: var(--ink); border-color: var(--accent); box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent); animation: end-ready 1.4s ease-out infinite; }
 .action-bar .act.end.ready > span { font-size: 1rem; }
 @keyframes end-ready { 70% { box-shadow: 0 0 0 10px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
-@media (prefers-reduced-motion: reduce) { .action-bar .act.end.ready { animation: none; } }
+.board-screen.fast .action-bar .act.end.ready { animation: none; }
 .action-bar .act[aria-disabled="true"] { opacity: .45; }
 .board-log { list-style: none; margin: 0; padding: 0; font-size: .82rem; display: grid; gap: 3px; }
 .tip-bubble { position: fixed; left: 12px; right: 12px; top: calc(64px + env(safe-area-inset-top)); z-index: 20; max-width: 520px; margin: 0 auto; background: var(--panel); border: 1px solid var(--accent); border-radius: var(--r); padding: 12px 14px; box-shadow: 0 10px 30px rgba(0, 0, 0, .5); display: grid; gap: 8px; }
@@ -1045,7 +1047,8 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .run-pawn { animation: arrow-bob .7s ease-in-out infinite alternate; }
 .run-levels { margin: 0; padding-left: 18px; }
 .run-quit { margin-top: 4px; }
-@media (prefers-reduced-motion: reduce) { .run-ring, .run-pawn { animation: none; } }
+.run-screen.fast :is(.run-ring, .run-pawn) { animation: none; }
+.motion-btn { font-size: .8rem; min-width: 44px; }
 
 /* phones: the board takes the whole width and as much height as the controls leave */
 @media (max-width: 599px) {

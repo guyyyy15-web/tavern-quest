@@ -3,13 +3,13 @@
 // The rules of the run are in src/run-core.js. The run is kept on this phone (setting 'run').
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { READY_HEROES } from '../challenges.js'
-import { newRun, choices, goTo, partyFell, rest, eventAt, chooseEvent, takeTreasure, startRunFight, afterFight, unitOf, fightXp, XP_AT, XP_MULT, STAGES, seeded } from '../run-core.js'
+import { newRun, choices, goTo, partyFell, rest, eventAt, chooseEvent, takeTreasure, startRunFight, afterFight, unitOf, fightXp, XP_AT, XP_MULT, STAGES, seeded, giveLoot, leaveLoot } from '../run-core.js'
 import { derive } from '../engine/engine.js'
 import { rollDice } from '../dice.js'
 import { getSetting, setSetting } from './store.js'
 import { Sheet } from './common.jsx'
 import { Sprite } from './sprites.jsx'
-import { Board } from './quest.jsx'
+import { Board, useMotionClass } from './quest.jsx'
 import { avatarLook } from '../engine/avatar.js'
 
 const INK = '#2b1d12'
@@ -108,7 +108,7 @@ function PartyBar({ run, onPotion }) {
           <div key={i} className="run-hero" aria-label={`${m.ch.name}, level ${m.ch.level}, ${hp} of ${max} HP, ${m.xp} XP`}>
             <svg viewBox="-20 -48 40 52" width="34" height="44" aria-hidden="true"><Sprite u={{ side: 'hero', hp, maxHp: max, look: lookOf(m.ch), attacks: [] }} /></svg>
             <div className="run-hero-text">
-              <strong>{m.ch.name}</strong> <small className="muted">Lv {m.ch.level}</small>
+              <strong>{m.ch.name}</strong> <small className="muted">Lv {m.ch.level}{(m.ch.items || []).some((it) => it.desc === 'Found on a training run') ? ' ✦' : ''}</small>
               <span className="run-bar hp"><i style={{ width: `${(100 * hp) / max}%` }} /></span>
               <span className="run-bar xp"><i style={{ width: `${next ? Math.min(100, (100 * (m.xp - prev)) / (next - prev)) : 100}%` }} /></span>
             </div>
@@ -126,6 +126,8 @@ export function RunView({ chars, throwOn, onBack }) {
   const [sheet, setSheet] = useState(null) // { kind, ... }
   const setRun = (r) => { setRunState(r); setSetting('run', r) }
   const heroes = (chars || []).filter((c) => !c.draft && c.classId)
+  const fastMotion = getSetting('motion', 'full') === 'fast'
+  useMotionClass(fastMotion)
 
   if (fight) {
     return <Board key={fight.key} c={fight.c} start={fight.start} throwOn={throwOn} run
@@ -166,7 +168,7 @@ export function RunView({ chars, throwOn, onBack }) {
     setSheet(null)
     if (['fight', 'elite', 'boss'].includes(node.kind)) startFightAt(r, node)
     else if (node.kind === 'rest') { setRun(rest(r)); setSheet({ kind: 'note', title: 'Camp', text: 'A fire, a meal, a night\'s sleep: everyone is back to full HP, spell slots and uses.' }) }
-    else if (node.kind === 'treasure') { const t = takeTreasure(r); setRun(t.run); setSheet({ kind: 'note', title: 'Treasure', text: t.text }) }
+    else if (node.kind === 'treasure') { setRun(takeTreasure(r).run); setSheet(null) } // the loot sheet opens by itself
     else if (node.kind === 'event') setSheet({ kind: 'event', ev: eventAt(r, node.id), run: r })
   }
   const drink = (i) => {
@@ -182,7 +184,7 @@ export function RunView({ chars, throwOn, onBack }) {
   if (!run) return <RunStart heroes={heroes} onBack={onBack} onStart={(list, from) => setRun(newRun({ heroes: list, from }))} />
 
   return (
-    <main className="run-screen">
+    <main className={`run-screen${fastMotion ? ' fast' : ''}`}>
       <header className="char-top quest-top">
         {onBack && <button className="icon-btn" onClick={onBack} aria-label="Back to the quests">‹</button>}
         <h1>Training run</h1>
@@ -215,7 +217,7 @@ export function RunView({ chars, throwOn, onBack }) {
         <Sheet title="Victory!" onClose={() => setSheet(null)}>
           <p>+{sheet.xp * XP_MULT} XP for the party (training runs give ×{XP_MULT} XP).</p>
           {sheet.leveled.length > 0 && <ul className="run-levels">{sheet.leveled.map((l, i) => <li key={i}>⬆ {l.name} is now level {l.level}! (back to full HP)</li>)}</ul>}
-          <p className="muted small">A short rest: everyone gets back half their HP.</p>
+          <p className="muted small">A short rest: everyone gets back half their HP.{run.loot?.length ? ' And there is loot!' : ''}</p>
           <button className="btn primary wide" onClick={() => setSheet(null)}>On the road</button>
         </Sheet>
       )}
@@ -233,6 +235,24 @@ export function RunView({ chars, throwOn, onBack }) {
           <button className="btn primary wide" onClick={() => { setRun(null); setSheet(null) }}>A new run</button>
         </Sheet>
       )}
+      {!sheet && run.loot?.length > 0 && (() => { const l = run.loot[0]; return (
+        <Sheet title={l.kind === 'potion' ? 'Found: a potion' : `Found: ${l.item.name}`} onClose={() => setRun(leaveLoot(run, 0))}>
+          {l.kind === 'potion' ? (
+            <>
+              <p>{l.potion.name}: drink it on the map to heal {l.potion.dice} HP.</p>
+              <button className="btn primary wide" onClick={() => setRun(giveLoot(run, 0))}>Into the bag</button>
+            </>
+          ) : (
+            <>
+              <p>{l.line}</p>
+              <p className="muted small">Who takes it? It is worn{l.item.attune ? ' and attuned' : ''} at once, for this run only.</p>
+              {run.party.map((m, i) => <button key={i} className="btn wide" onClick={() => setRun(giveLoot(run, 0, i))}>{m.ch.name} · {derive(m.ch).cls?.name || m.ch.classId}</button>)}
+              <button className="btn ghost wide" onClick={() => setRun(leaveLoot(run, 0))}>Leave it</button>
+            </>
+          )}
+          {run.loot.length > 1 && <p className="muted small">{run.loot.length - 1} more after this.</p>}
+        </Sheet>
+      ) })()}
       {sheet?.kind === 'potion' && (
         <Sheet title="Potion of Healing (2d4+2)" onClose={() => setSheet(null)}>
           <p>Who drinks it?</p>

@@ -81,7 +81,7 @@ test('events and treasure', () => {
   const r = chooseEvent(run, opt, () => 20)
   assert.ok(typeof r.text === 'string')
   const t = takeTreasure(run)
-  assert.equal(t.run.bag.length, 1)
+  assert.equal(t.run.loot.length, 1, 'a chest always has something')
 })
 
 test('bots play whole runs to an end (won, or the party fell) without getting stuck', () => {
@@ -122,4 +122,31 @@ test('XP and levels: the SRD thresholds; a level up fills its choices and grows 
   run = afterFight(run, state, { unitOf, xp: (3 * 300) / 3 })
   assert.deepEqual(run.party.map((m) => m.ch.level), [2, 2, 2])
   assert.equal(run.leveled.length, 3)
+})
+
+test('loot: tough fights and treasure always drop, rarer later; items go through derive (+1 weapon, Ring of Protection)', async () => {
+  const { rollLoot, giveLoot, leaveLoot } = await import('../src/run-core.js')
+  const { derive } = await import('../src/engine/engine.js')
+  const run = newRun({ seed: 12, heroes: party() })
+  for (let i = 0; i < 20; i++) {
+    const early = rollLoot(run, { id: `t${i}`, stage: 2, kind: 'treasure' })
+    assert.equal(early.length, 1); assert.equal(early[0].kind, 'potion', 'only common potions at the start')
+    const elite = rollLoot(run, { id: `e${i}`, stage: 6, kind: 'elite' })
+    assert.equal(elite.length, 1)
+    assert.ok(elite[0].kind === 'item' || elite[0].potion.id !== 'potion-healing', 'a tough fight drops something better')
+  }
+  const before = derive(run.party[0].ch)
+  const sword = before.attacks.find((a) => /longsword/i.test(a.name))
+  let r = { ...run, loot: [{ kind: 'item', item: { kind: 'weapon', base: 'longsword', bonus: 1, name: '+1 Longsword' } }, { kind: 'item', item: { kind: 'wondrous', ac: 1, save: 1, attune: true, name: 'Ring of Protection' } }, { kind: 'potion', potion: { id: 'potion-healing', name: 'Potion of Healing', dice: '2d4+2' } }] }
+  r = giveLoot(r, 0, 0)
+  const d1 = derive(r.party[0].ch)
+  const plus = d1.attacks.filter((a) => /longsword/i.test(a.name))
+  assert.equal(plus.length, 1, 'the +1 sword replaces the plain one')
+  assert.equal((plus[0].toHit?.value ?? plus[0].toHit), (sword.toHit?.value ?? sword.toHit) + 1)
+  r = giveLoot(r, 0, 0)
+  assert.equal(derive(r.party[0].ch).ac.value, before.ac.value + 1, 'the ring: +1 AC')
+  r = giveLoot(r, 0)
+  assert.equal(r.bag.length, 1); assert.equal(r.loot.length, 0)
+  assert.equal(leaveLoot({ ...r, loot: [{ kind: 'potion' }] }, 0).loot.length, 0)
+  assert.equal(run.party[0].ch.items?.length || 0, 0, 'the run before is untouched')
 })

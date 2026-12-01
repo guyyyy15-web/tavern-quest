@@ -10,6 +10,8 @@ import { derive } from './engine/engine.js'
 import { heroUnit, monsterUnit, newFight } from './rules-core.js'
 import { avatarLook } from './engine/avatar.js'
 import { recommend, recommendAsi } from './engine/advice.js'
+import { weaponById, armorById } from './content/basics.js'
+import { cleanItem, itemLine } from './content/items.js'
 
 export const STAGES = 20
 export const LANES = 4
@@ -83,6 +85,7 @@ export function newRun({ seed = (Date.now() >>> 0) || 1, heroes, from = 'ready',
     stage: 0,
     party: heroes.map((ch) => ({ ch: clone(ch), startLevel: ch.level, hp: null, used: {}, xp: XP_AT[ch.level] || 0 })),
     bag: [], // consumables found: { id: 'potion-healing', name, dice }
+    loot: [], // found and not yet taken: [{ kind: 'potion', potion } | { kind: 'item', item, line }]
     done: [], // stops cleared, in order
     over: null, // 'won' when the boss falls
   }
@@ -146,10 +149,65 @@ export function chooseEvent(run, option, maxHpOf) {
 /** A treasure stop: a potion (more loot comes with the loot step). */
 export function takeTreasure(run) {
   const n = clone(run)
-  n.bag.push({ ...POTION })
+  const node = n.map.nodes[n.at]
+  n.loot = rollLoot(n, node)
   n.done.push(n.at)
-  return { run: n, text: 'A small chest: a Potion of Healing.' }
+  return { run: n, text: 'A small chest!' }
 }
+
+// ---- loot (SRD 5.2 magic items, in our words; the numbers go through the items system and derive()) ----
+const POTIONS_BY = [
+  { id: 'potion-healing', name: 'Potion of Healing', dice: '2d4+2', rarity: 0 },
+  { id: 'potion-greater', name: 'Potion of Greater Healing', dice: '4d4+4', rarity: 1 },
+  { id: 'potion-superior', name: 'Potion of Superior Healing', dice: '8d4+8', rarity: 2 },
+]
+/** What can drop: potions, a +1 weapon one of the heroes carries, +1 armor one of them wears, a +1 shield, a Cloak or Ring of Protection. */
+function lootTable(run) {
+  const weapons = [...new Set(run.party.flatMap((m) => m.ch.equipment?.weapons || []))].filter(weaponById)
+  const armors = [...new Set(run.party.map((m) => m.ch.equipment?.armor).filter(Boolean))].filter(armorById)
+  return [
+    ...POTIONS_BY.map((p) => ({ rarity: p.rarity, weight: p.rarity ? 2 : 4, make: () => ({ kind: 'potion', potion: { id: p.id, name: p.name, dice: p.dice } }) })),
+    ...weapons.map((w) => ({ rarity: 1, weight: 3 / weapons.length, make: () => ({ kind: 'item', item: { kind: 'weapon', base: w, bonus: 1, name: `+1 ${weaponById(w).name}` } }) })),
+    { rarity: 1, weight: 1, make: () => ({ kind: 'item', item: { kind: 'shield', bonus: 1, name: '+1 Shield' } }) },
+    { rarity: 1, weight: 1.5, make: () => ({ kind: 'item', item: { kind: 'wondrous', ac: 1, save: 1, attune: true, name: 'Cloak of Protection' } }) },
+    ...armors.map((a) => ({ rarity: 2, weight: 1.5 / armors.length, make: () => ({ kind: 'item', item: { kind: 'armor', base: a, bonus: 1, name: `+1 ${armorById(a).name}` } }) })),
+    { rarity: 2, weight: 1.2, make: () => ({ kind: 'item', item: { kind: 'wondrous', ac: 1, save: 1, attune: true, name: 'Ring of Protection' } }) },
+  ]
+}
+/** The loot of a stop: [{ kind: 'potion', potion } | { kind: 'item', item, line }]. Fights drop sometimes, tough fights and treasure always; rarer things later. */
+export function rollLoot(run, node, r = seeded(run.seed + hashId(node.id) + 9)) {
+  const chance = node.kind === 'fight' ? 0.45 : 1
+  if (r() >= chance) return []
+  const maxR = Math.min(2, (node.stage < 4 ? 0 : node.stage < 12 ? 1 : 2) + (node.kind === 'elite' ? 1 : 0))
+  const minR = node.kind === 'elite' ? Math.min(1, maxR) : 0
+  const table = lootTable(run).filter((e) => e.rarity <= maxR && e.rarity >= minR)
+  const total = table.reduce((s, e) => s + e.weight, 0)
+  let x = r() * total, pick = table[0]
+  for (const e of table) { if ((x -= e.weight) <= 0) { pick = e; break } }
+  const l = pick.make()
+  return [l.kind === 'item' ? { ...l, line: itemLine(cleanItem(l.item)) } : l]
+}
+/** Take one piece of loot: a potion goes to the bag; an item to the chosen hero (worn and attuned at once). */
+export function giveLoot(run, index, heroIndex) {
+  const n = clone(run)
+  const [l] = n.loot.splice(index, 1)
+  if (!l) return n
+  if (l.kind === 'potion') { n.bag.push(l.potion); return n }
+  const m = n.party[heroIndex]
+  if (!m) return n
+  const ch = m.ch
+  ch.items = ch.items || []
+  const it = cleanItem({ ...l.item, equipped: true, attuned: !!l.item.attune, from: 'custom', desc: 'Found on a training run' })
+  // the magic one replaces the plain one: a +1 weapon its base, +1 armor or a shield the old one
+  if (it.kind === 'weapon') ch.equipment = { ...ch.equipment, weapons: (ch.equipment?.weapons || []).filter((w) => w !== it.base) }
+  if (it.kind === 'weapon' || it.kind === 'armor' || it.kind === 'shield') for (const o of ch.items) if (o.kind === it.kind && (it.kind !== 'weapon' || o.base === it.base)) o.equipped = false
+  if (it.kind === 'shield') ch.equipment = { ...ch.equipment, shield: false }
+  if (it.attune && ch.items.filter((o) => o.attuned).length >= 3) it.attuned = false
+  ch.items.push(it)
+  return n
+}
+/** Leave a piece of loot behind. */
+export const leaveLoot = (run, index) => { const n = clone(run); n.loot.splice(index, 1); return n }
 
 // ---- fights ----
 // Creatures by theme (SRD 5.2). Each fight picks one theme; the boss has its own.
@@ -267,7 +325,9 @@ export function afterFight(run, final, { unitOf, xp }) {
     while (m.ch.level < 20 && m.xp >= XP_AT[m.ch.level + 1]) { m.ch = levelUp(m.ch); m.hp = null; n.leveled.push({ name: m.ch.name, level: m.ch.level }) }
   }
   n.done.push(n.at)
-  if (n.map.nodes[n.at].kind === 'boss') n.over = 'won'
+  const node = n.map.nodes[n.at]
+  if (node.kind === 'boss') n.over = 'won'
+  else n.loot = [...(n.loot || []), ...rollLoot(n, node)]
   return n
 }
 

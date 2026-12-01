@@ -1,6 +1,6 @@
 // Bots play whole Training Runs (both sides by monster-ai, always the first road, events skipped):
 // node scripts/run-balance.mjs [runs=20] [party=ready|bryn|wren|mira]. Prints where each run ended and the levels.
-import { newRun, choices, goTo, rest, takeTreasure, chooseEvent, startRunFight, afterFight, unitOf, fightXp } from '../src/run-core.js'
+import { newRun, choices, goTo, rest, takeTreasure, chooseEvent, startRunFight, afterFight, unitOf, fightXp, giveLoot } from '../src/run-core.js'
 import { READY_HEROES } from '../src/challenges.js'
 import { apply } from '../src/rules-core.js'
 import { playMonsterTurn } from '../src/monster-ai.js'
@@ -10,6 +10,8 @@ const ends = [], fights = { won: 0, lost: 0 }
 for (let seed = 1; seed <= N; seed++) {
   let run = newRun({ seed: seed * 101, heroes: heroes() }), end = null
   for (let guard = 0; guard < 40 && !run.over; guard++) {
+    let k = 0
+    while (run.loot?.length) run = giveLoot(run, 0, k++ % run.party.length) // bots take everything, in turn
     const id = choices(run)[0]
     run = goTo(run, id)
     const node = run.map.nodes[id]
