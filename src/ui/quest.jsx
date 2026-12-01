@@ -4,7 +4,7 @@
 // pick an attack or a spell and tap a ringed target. Dice are thrown on screen when 3D dice are on.
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { CHALLENGES, startChallenge } from '../challenges.js'
-import { apply, current, moves, canAttack, attackPlan, d20Outcome, damageSides, alive, blockers, isAI, spellTargets } from '../rules-core.js'
+import { apply, current, moves, canAttack, attackPlan, d20Outcome, damageSides, alive, blockers, isAI, spellTargets, gap } from '../rules-core.js'
 import { nextIntent } from '../monster-ai.js'
 import { footprint, key, same, path, pathCost, distance, level, isStairs, isWall, isDifficult, isWater, isCover, FT } from '../board-core.js'
 import { makeView, pts, INK, TERRAIN, groundFill, GroundMarks, Prop, Fx, weaponFx } from './board-art.jsx'
@@ -123,11 +123,24 @@ function describe(e, s) {
   if (e.t === 'attack') {
     const roll = e.d20.length > 1 ? `d20 ${e.d20.join(' / ')} (${e.mode === 'adv' ? 'advantage' : 'disadvantage'}) → ${e.kept}` : `d20 ${e.kept}`
     const vs = `vs AC ${e.ac}${e.cover ? ' (cover)' : ''}${e.high ? ', from high ground' : ''}`
+    if (e.parried) return `${n(e.id)} · ${e.attack} → ${n(e.target)}: ${e.total} would hit, but ${n(e.target)} parries (+2 AC). Miss.`
     const extra = [e.sneak && 'Sneak Attack', e.smite && 'Divine Smite', e.rage && 'Rage', e.resisted && 'halved by Rage'].filter(Boolean).join(', ')
     return `${n(e.id)} · ${e.attack} → ${n(e.target)}: ${roll} +${e.toHit}${e.bless ? ` +${e.bless} Bless` : ''} = ${e.total} ${vs}. ${e.crit ? `Critical! ${e.damage} damage${extra ? ` (${extra})` : ''}.` : e.fumble ? 'Natural 1, miss.' : e.hit ? `Hit, ${e.damage} damage${extra ? ` (${extra})` : ''}.` : 'Miss.'}`
   }
   if (e.t === 'cast') return `${n(e.id)} casts ${e.name}${e.target && e.target !== e.id ? ` at ${n(e.target)}` : ''}.`
-  if (e.t === 'save') return `${n(e.id)} rolls a ${e.ability} save: ${e.roll} → ${e.total} vs DC ${e.dc}. ${e.saved ? 'Saved.' : `Failed: ${e.damage} ${e.type}.`}`
+  if (e.t === 'save') return `${n(e.id)} rolls a ${e.ability} save${e.area ? ` against ${e.spell}` : ''}: ${e.roll} → ${e.total} vs DC ${e.dc}. ${e.saved ? (e.damage ? `Saved: half, ${e.damage} ${e.type}.` : 'Saved.') : `Failed: ${e.damage} ${e.type}${e.mocked ? ', and disadvantage on its next attack' : ''}.`}`
+  if (e.t === 'breath') return `${n(e.id)} uses ${e.name}: a cone of ${e.type}!`
+  if (e.t === 'web') return `${n(e.id)} shoots a web at ${n(e.target)}: DEX save ${e.total} vs DC ${e.dc}. ${e.saved ? 'Dodged.' : 'Restrained until the web is torn.'}`
+  if (e.t === 'break') return `${n(e.id)} tears at ${e.target === e.id ? 'the web' : `${n(e.target)}'s web`}: ${e.hit ? `${e.damage} damage${e.freed ? ', free!' : ', it holds.'}` : 'missed.'}`
+  if (e.t === 'cond') return `${n(e.id)} rolls a ${e.ability} save: ${e.total} vs DC ${e.dc}. ${e.saved ? 'Shrugs it off.' : `${e.cond[0].toUpperCase()}${e.cond.slice(1)} until the end of its next turn!`}`
+  if (e.t === 'paralyzed') return `${n(e.id)} is paralyzed and can't act this turn.`
+  if (e.t === 'prone') return `${n(e.id)} is knocked Prone.`
+  if (e.t === 'stand') return `${n(e.id)} stands up (half its speed).`
+  if (e.t === 'exposed') return `${n(e.id)} is exposed: the next attack against it has advantage.`
+  if (e.t === 'drained') return `${n(e.id)}'s HP maximum drops by ${e.amount}.`
+  if (e.t === 'fortitude') return `${n(e.id)} won't stay down (CON ${e.total} vs DC ${e.dc}): 1 HP.`
+  if (e.t === 'rampage') return `${n(e.id)} rampages: one more Rend!`
+  if (e.t === 'recharge') return `${n(e.id)}'s ${e.what} is ready again (rolled ${e.roll}).`
   if (e.t === 'blessed') return `Blessed: ${e.who.map(n).join(', ')} add 1d4 to attack rolls.`
   if (e.t === 'conc') return `${n(e.id)} keeps concentration? CON save ${e.total} vs DC ${e.dc}: ${e.kept ? 'kept' : 'lost'}.`
   if (e.t === 'conc-end') return `${n(e.id)}'s ${spellName(e.spell || 'spell')} ends.`
@@ -144,6 +157,7 @@ function describe(e, s) {
   return null
 }
 
+const parseKey = (k) => { const [x, y] = k.split(',').map(Number); return { x, y } }
 const STEP = 190 // ms a square when walking (matches .token's transition in style.css)
 
 /** The kind of ground of a square, for drawing. */
@@ -295,7 +309,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
           if (!fast && e.smite) spawn({ kind: 'flame', at: T.foot, k: T.k, dur: 620 })
           show(e.target, { hp: Math.max(0, sh.units[e.target].hp - e.damage) })
         } else if (!fast) spawn({ kind: 'whiff', at: { x: T.chest.x, y: T.chest.y - 10 }, k: T.k, dur: 420 })
-        pop(e.target, e.hit ? (e.crit ? `Critical −${e.damage}` : `−${e.damage}${e.sneak ? ' sneak!' : e.smite ? ' smite!' : ''}`) : e.fumble ? 'Miss (1)' : 'Miss', e.hit ? 'hit' : 'miss')
+        pop(e.target, e.hit ? (e.crit ? `Critical −${e.damage}` : `−${e.damage}${e.sneak ? ' sneak!' : e.smite ? ' smite!' : ''}`) : e.parried ? 'Parried!' : e.fumble ? 'Miss (1)' : 'Miss', e.hit ? 'hit' : 'miss')
         await wait(fast ? 200 : 460)
       } else if (e.t === 'cast') {
         const A = at(e.id)
@@ -304,10 +318,10 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
         await wait(fast ? 150 : 430)
       } else if (e.t === 'save') {
         const T = at(e.id)
-        if (!fast) { spawn({ kind: /mockery/i.test(e.spell) ? 'mock' : 'flame', at: T.foot, k: T.k, dur: 720 }); await wait(320) }
-        if (!e.saved) { flag(e.id, { hurt: true }); setTimeout(() => mounted.current && flag(e.id, { hurt: false }), 380); show(e.id, { hp: Math.max(0, sh.units[e.id].hp - e.damage) }) }
-        pop(e.id, e.saved ? 'Saved' : `−${e.damage}`, e.saved ? 'miss' : 'hit')
-        await wait(fast ? 200 : 480)
+        if (!fast && !e.area) { spawn({ kind: /mockery/i.test(e.spell) ? 'mock' : 'flame', at: T.foot, k: T.k, dur: 720 }); await wait(320) }
+        if (e.damage) { flag(e.id, { hurt: true }); setTimeout(() => mounted.current && flag(e.id, { hurt: false }), 380); show(e.id, { hp: Math.max(0, sh.units[e.id].hp - e.damage) }) }
+        pop(e.id, e.saved ? (e.damage ? `Half −${e.damage}` : 'Saved') : `−${e.damage}`, e.saved && !e.damage ? 'miss' : 'hit')
+        await wait(fast ? 150 : e.area ? 260 : 480)
       } else if (e.t === 'heal') {
         const T = at(e.id), u = sh.units[e.id]
         if (!fast) spawn({ kind: 'sparkle', at: T.foot, k: T.k, dur: 800 })
@@ -342,6 +356,36 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
         flag(e.id, { fade: true })
         pop(e.id, 'Ran off', 'miss')
         await wait(fast ? 100 : 420)
+      } else if (e.t === 'breath') {
+        // the cone lights its squares, then the spray
+        const A = at(e.id), T = at(e.target)
+        if (!fast) {
+          spawn({ kind: 'area', cells: e.cells.map((k2) => v.tile(parseKey(k2))), color: e.type === 'fire' ? '#ff7a2a' : '#8fd06b', dur: 900 })
+          spawn({ kind: e.type === 'fire' ? 'fire' : 'gas', from: A.chest, to: T.chest, dur: 420 })
+          await wait(480)
+        }
+        pop(e.id, e.name, 'spell')
+      } else if (e.t === 'web') {
+        const A = at(e.id), T = at(e.target)
+        if (!fast) await spawn({ kind: 'web', from: A.chest, to: T.chest, dur: 420 })
+        if (!e.saved) show(e.target, { restrained: { hp: 5 } })
+        pop(e.target, e.saved ? 'Dodged' : 'Webbed!', e.saved ? 'miss' : 'hit')
+        await wait(fast ? 150 : 380)
+      } else if (e.t === 'break') {
+        if (e.freed) show(e.target, { restrained: null })
+        pop(e.target, e.freed ? 'Free!' : e.hit ? 'The web holds' : 'Missed the web', e.freed ? 'heal' : 'miss')
+        await wait(fast ? 150 : 380)
+      } else if (e.t === 'cond' || e.t === 'prone' || e.t === 'exposed' || e.t === 'drained' || e.t === 'fortitude' || e.t === 'rampage' || e.t === 'stand' || e.t === 'paralyzed' || e.t === 'recharge' || e.t === 'unparalyzed') {
+        const words = { prone: 'Prone!', exposed: 'Exposed', drained: `Max HP −${e.amount}`, fortitude: 'Won\'t stay down!', rampage: 'Rampage!', stand: 'Stands up', paralyzed: 'Paralyzed', recharge: `${e.what} ready`, unparalyzed: 'Can move again' }
+        if (e.t === 'cond' && !e.saved) show(e.id, { [e.cond]: true })
+        if (e.t === 'prone') show(e.id, { prone: true })
+        if (e.t === 'stand') show(e.id, { prone: false })
+        if (e.t === 'unparalyzed') show(e.id, { paralyzed: false })
+        if (e.t === 'fortitude') show(e.id, { hp: 1 })
+        if (e.t === 'drained') show(e.id, { maxHp: Math.max(1, sh.units[e.id].maxHp - e.amount) })
+        pop(e.id, e.t === 'cond' ? (e.saved ? 'Resisted' : `${e.cond[0].toUpperCase()}${e.cond.slice(1)}!`) : words[e.t], ['prone', 'paralyzed', 'drained', 'rampage'].includes(e.t) || (e.t === 'cond' && !e.saved) ? 'hit' : 'spell')
+        if (e.t === 'prone' && !fast) { const T = at(e.id); spawn({ kind: 'dust', at: T.foot, k: T.k, dur: 420 }) }
+        await wait(fast ? 100 : 320)
       } else if (e.t === 'surge' || e.t === 'rage' || e.t === 'smite-ready') {
         const A = at(e.id)
         if (!fast) spawn({ kind: 'glow', at: A.foot, k: A.k, color: e.t === 'rage' ? '#e0533f' : e.t === 'surge' ? '#f2c94c' : '#fff1a8', dur: 520 })
@@ -487,6 +531,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
   const order = V.order.map((id) => V.units[id]).filter((u) => !u.gone)
   const meV = V.units[me.id]
   const moveBtnOff = !myTurn || !(canBonusMove ? cur.bonus || cur.action : cur.action)
+  const gapOf = (a, b) => gap(s, a, b)
   // a swing: the action (Extra Attack: more in it), or a monk's bonus Unarmed Strike
   const bonusFist = (a) => !!(a.unarmed && cur.martial && cur.bonus && !cur.action && !(cur.attacksLeft > 0))
   const canSwing = (a) => cur.action || cur.attacksLeft > 0 || bonusFist(a)
@@ -567,9 +612,9 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
   const tokens = unitsShown.sort((a, b) => depth(a) - depth(b) || (alive(a) ? 1 : 0) - (alive(b) ? 1 : 0) || a.id.localeCompare(b.id)).map((u) => {
     const m = midOf(u), sc = scaleOf(u), an = anim[u.id] || {}
     const isTarget = targets.includes(u.id)
-    const label = `${u.name}${!isAI(u) ? ' (hero)' : u.ai ? ' (helper)' : ''}, ${u.hp} of ${u.maxHp} HP, AC ${u.ac}${lvl(u.pos) ? `, on level ${lvl(u.pos)}` : ''}${u.blessed ? ', blessed' : ''}${u.marked ? ', lit by Guiding Bolt' : ''}${isTarget ? `, tap to target${(() => { const o = attack ? weaponOdds(s, cur, attack, s.units[u.id]) : spell ? spellOdds(s, cur, spell, s.units[u.id]) : null; return o ? `: ${o.lo} to ${o.hi}${o.word ? `, ${o.word.toLowerCase()} chance` : ''}` : '' })()}` : ''}`
+    const label = `${u.name}${!isAI(u) ? ' (hero)' : u.ai ? ' (helper)' : ''}, ${u.hp} of ${u.maxHp} HP, AC ${u.ac}${lvl(u.pos) ? `, on level ${lvl(u.pos)}` : ''}${u.prone ? ', prone' : ''}${u.paralyzed ? ', paralyzed' : ''}${u.restrained ? ', caught in a web' : ''}${u.blessed ? ', blessed' : ''}${u.marked ? ', lit by Guiding Bolt' : ''}${isTarget ? `, tap to target${(() => { const o = attack ? weaponOdds(s, cur, attack, s.units[u.id]) : spell ? spellOdds(s, cur, spell, s.units[u.id]) : null; return o ? `: ${o.lo} to ${o.hi}${o.word ? `, ${o.word.toLowerCase()} chance` : ''}` : '' })()}` : ''}`
     return (
-      <g key={u.id} className={`token ${u.side}${u.ai && u.side === 'hero' ? ' helper' : ''}${alive(u) ? '' : ' down'}${an.walk ? ' walking' : ''}${an.lunge ? ' lunging' : ''}${an.hurt ? ' hurt' : ''}${an.fade ? ' fading' : ''}${isTarget ? (spell && spell.aim !== 'foe' ? ' target friend' : ' target') : ''}${u.id === curV.id && !V.over ? ' active' : ''}`}
+      <g key={u.id} className={`token ${u.side}${u.ai && u.side === 'hero' ? ' helper' : ''}${alive(u) ? '' : ' down'}${an.walk ? ' walking' : ''}${an.lunge ? ' lunging' : ''}${u.prone ? ' prone' : ''}${u.paralyzed ? ' paralyzed' : ''}${u.restrained ? ' webbed' : ''}${an.hurt ? ' hurt' : ''}${an.fade ? ' fading' : ''}${isTarget ? (spell && spell.aim !== 'foe' ? ' target friend' : ' target') : ''}${u.id === curV.id && !V.over ? ' active' : ''}`}
         style={{ transform: `translate(${m.x.toFixed(1)}px, ${m.y.toFixed(1)}px)` }} onClick={() => tapUnit(s.units[u.id])} role="button" tabIndex={0} aria-label={label}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tapUnit(s.units[u.id]) } }} data-unit={u.id} data-x={u.pos.x} data-y={u.pos.y}>
         <g className="token-scale" style={{ transform: `scale(${sc.toFixed(3)})` }}>
@@ -577,6 +622,8 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
           <ellipse className="token-hit" rx="17" ry="8" />
           <g className="token-lunge" style={{ transform: an.lunge ? `translate(${an.lunge.x}px, ${an.lunge.y}px)` : 'translate(0px, 0px)' }}>
             <Sprite u={u} facing={an.face || 1} active={u.id === curV.id && !V.over && alive(u)} down={!alive(u)} weapon={an.weapon} />
+            {u.restrained && alive(u) && <path className="web-over" d="M-14 -34 L14 -6 M14 -34 L-14 -6 M0 -40 V-2 M-16 -20 H16 M-9 -30 Q0 -24 9 -30 M-11 -12 Q0 -18 11 -12" />}
+            {u.paralyzed && alive(u) && <path className="para-over" d="M-12 -44 l4 4 l-3 2 l5 5 M10 -42 l-3 4 l3 2 l-4 5" />}
           </g>
         </g>
       </g>
@@ -638,6 +685,8 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
         {myTurn && <span className="hud-turn"><span className={cur.action || cur.attacksLeft > 0 ? 'turn-pip on' : 'turn-pip'}>{cur.attacksLeft > 0 ? `Attacks ${cur.attacksLeft}` : 'Action'}</span><span className={cur.bonus ? 'turn-pip on' : 'turn-pip'}>Bonus</span><span className="turn-pip on">Move {cur.ft} ft</span></span>}
       </div>
       {msg && <p className="board-msg" role="alert">{msg}</p>}
+      {myTurn && cur.paralyzed && <p className="board-msg">{cur.name} is paralyzed: no moving or acting this turn. End the turn.</p>}
+      {myTurn && cur.restrained && <p className="board-msg">{cur.name} is caught in a web: no moving; attacks on it have advantage. Tear the web (your action).</p>}
       {preview && previewPath && <p className="board-msg ok">Tap the square again to walk there ({pathCost(s.board, previewPath, cur.pos)} ft).</p>}
       {attack && myTurn && <p className="board-msg">{targets.length ? `${attack.name}: tap a red-ringed enemy.` : attack.ammo === 0 && !Object.values(s.units).some((t) => t.side !== cur.side && alive(t) && canAttack(s, cur, attack, t).ok) ? `No ${attack.name.toLowerCase()}s left to throw.` : Object.values(s.units).some((t) => t.side !== cur.side && alive(t) && canAttack(s, cur, attack, t).why === 'No line of sight') ? `${attack.name}: trees block your view. Step out, or wait for them to come.` : `${attack.name}: no enemy in reach. Move closer first.`}</p>}
       {spell && myTurn && <p className="board-msg">{targets.length ? `${spellName(spell.id)}: tap a ${spell.aim === 'foe' ? 'red' : 'green'}-ringed ${spell.aim === 'foe' ? 'enemy' : 'friend'} (${spell.range} ft).` : `${spellName(spell.id)}: nobody in range (${spell.range} ft).`}</p>}
@@ -664,6 +713,16 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
             </button>
           )
         })}
+        {cur.restrained && myTurn && (
+          <button className="act on" aria-disabled={!cur.action} onClick={() => act({ t: 'break' })}>
+            <GameIcon id="board.disengage" size={22} /><span>Tear the web</span><small>AC 10 · {cur.restrained.hp} HP left</small>
+          </button>
+        )}
+        {myTurn && Object.values(s.units).filter((f) => f.side === cur.side && f.id !== cur.id && f.restrained && alive(f) && gapOf(cur, f) <= 1).map((f) => (
+          <button key={`web-${f.id}`} className="act" aria-disabled={!cur.action} onClick={() => act({ t: 'break', target: f.id })}>
+            <GameIcon id="board.disengage" size={22} /><span>Free {f.name}</span><small>tear the web</small>
+          </button>
+        ))}
         {(me.heals || []).map((h) => (
           <button key={h.id} className="act" aria-disabled={!myTurn || h.uses < 1 || !(h.kind === 'bonus' ? cur.bonus : cur.action)} onClick={() => myTurn && act({ t: 'heal', heal: h.id })}>
             <GameIcon id="board.heal" size={22} /><span>{h.name}</span><OddsLine heal o={(() => { const [lo, hi] = diceRange(h.expr); return { lo, hi } })()} /><i className="act-badge" aria-label={`${h.uses} left`}>×{h.uses}</i>
@@ -698,7 +757,8 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
       {info && s.units[info] && (() => { const u = s.units[info]; return (
         <div className="tip-bubble unit-card" role="dialog" aria-label={u.name}>
           <h3>{u.name}</h3>
-          <p>{u.hp}/{u.maxHp} HP · AC {u.ac} · Speed {u.speed} ft{u.traits?.includes('pack-tactics') ? ' · Pack Tactics' : ''}{u.traits?.includes('nimble-escape') ? ' · Nimble Escape' : ''}{u.blessed ? ' · Blessed (+1d4)' : ''}{u.marked ? ' · Lit up (next attack has advantage)' : ''}</p>
+          <p>{u.hp}/{u.maxHp} HP · AC {u.ac} · Speed {u.speed} ft{u.traits?.includes('pack-tactics') ? ' · Pack Tactics' : ''}{u.traits?.includes('nimble-escape') ? ' · Nimble Escape' : ''}{u.blessed ? ' · Blessed (+1d4)' : ''}{u.marked ? ' · Lit up (next attack has advantage)' : ''}{u.prone ? ' · Prone' : ''}{u.paralyzed ? ' · Paralyzed' : ''}{u.restrained ? ' · Restrained (web)' : ''}</p>
+          {(u.multi || u.breath || u.web || u.traits?.length > 0 || (u.size || 1) > 1) && <p className="muted small">{[(u.size || 1) > 1 && `${['', '', 'Large', 'Huge', 'Gargantuan'][u.size]} (${u.size}×${u.size} squares)`, u.multi && `Multiattack: ${u.multi.count || u.multi.seq.length} attacks`, u.breath && `${u.breath.name} (${u.breath.dice}, ${u.breath.cone}-ft cone, ${u.breath.save} DC ${u.breath.dc})${u.breath.ready ? '' : ': recharging'}`, u.web && `Web (DEX DC ${u.web.dc})${u.web.ready ? '' : ': recharging'}`, ...(u.traits || []).map((x) => ({ 'pack-tactics': 'Pack Tactics', 'nimble-escape': 'Nimble Escape', cunning: 'Cunning Action', 'bloodied-fury': 'Bloodied Fury', fortitude: 'Undead Fortitude', parry: 'Parry', rampage: 'Rampage' }[x]))].filter(Boolean).join(' · ')}</p>}
           <ul className="muted small">{u.attacks.map((a) => <li key={a.id}>{a.name}: +{a.toHit} to hit, {a.damage} {a.type}{a.range ? ` (${a.range.normal}/${a.range.long} ft)` : ''}</li>)}</ul>
           <button className="btn ghost" onClick={() => setInfo(null)}>Close</button>
         </div>

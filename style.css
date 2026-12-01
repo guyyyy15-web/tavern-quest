@@ -937,6 +937,12 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .fx-orb { animation: fx-orb ease-out forwards; }
 @keyframes fx-orb { 0% { transform: translateY(20px) scale(.3); opacity: 0; } 50% { opacity: 1; } 100% { transform: scale(1.3); opacity: 0; } }
 .fx-dust { animation: fx-dust ease-out forwards; }
+.fx-area { animation: fx-area ease-out forwards; }
+@keyframes fx-area { 0% { opacity: 0; } 25% { opacity: .55; } 70% { opacity: .45; } 100% { opacity: 0; } }
+.web-over { fill: none; stroke: #f4f1e8; stroke-width: 1.3; opacity: .85; pointer-events: none; }
+.para-over { fill: none; stroke: #f2d04a; stroke-width: 1.8; stroke-linecap: round; pointer-events: none; animation: target-pulse 1s ease-in-out infinite; }
+.token.prone .mini-body { transform: rotate(-60deg) translate(-3px, 4px); }
+.token.paralyzed .mini-body { filter: saturate(.4) brightness(1.15); }
 @keyframes fx-dust { 0% { transform: scale(.3); opacity: .9; } 100% { transform: translateY(-4px) scale(1.4); opacity: 0; } }
 @keyframes fx-fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
 .pop { font: 700 14px var(--mono); paint-order: stroke; stroke: #000; stroke-width: 3px; stroke-linejoin: round; animation: pop-up 1.3s ease-out forwards; }

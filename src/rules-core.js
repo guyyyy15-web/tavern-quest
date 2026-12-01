@@ -10,7 +10,8 @@
 // spells (Sacred Flame, Guiding Bolt, Healing Word, Bless with concentration), a hurt beast runs off at the edge.
 
 import { rollDice, diceNeeded } from './dice.js'
-import { FT, key, same, distance, adjacent, reachable, path, pathCost, lineOfSight, hasCover, highGround, inBounds, footprint, cellDistance, sightBetween, coverBetween } from './board-core.js'
+import { FT, key, same, distance, adjacent, reachable, path, pathCost, lineOfSight, hasCover, highGround, inBounds, footprint, cellDistance, sightBetween, coverBetween, cone } from './board-core.js'
+import { MONSTER_ACTIONS, MONSTER_SAVES } from './content/monster-actions.js'
 
 // --- seeded random (mulberry32): the state keeps the number, so a fight can be replayed from its seed ---
 export function rngFrom(state) {
@@ -115,15 +116,24 @@ const TRAITS = {
 
 /** A creature on the board from the bestiary (src/content/monsters.js). `side: 'hero'` + ai = a helper (the hound). */
 export function monsterUnit(m, { id, name = m.name, pos, hp = m.hp, side = 'enemy', ai = false }) {
-  const attacks = (m.attacks || []).filter((a) => a.toHit != null && a.dice).map((a, i) => ({
-    id: `a${i}`, name: a.name, toHit: a.toHit, damage: a.dice, type: a.type,
-    reach: a.reach || 5, melee: !!a.reach || !a.range, range: rangeOf(a.range),
-  }))
+  const acts = MONSTER_ACTIONS[m.id] || {}
+  const attacks = (m.attacks || []).filter((a) => a.toHit != null && a.dice).map((a, i) => {
+    const hit = acts.hit?.[a.name] || {}
+    const dataExtra = typeof a.extra === 'string' ? (a.extra.match(/^\d+d\d+|^\d+/) || [])[0] : null // e.g. a wyrmling's "1d6 poison"
+    return {
+      id: `a${i}`, name: a.name, toHit: a.toHit, damage: [a.dice, dataExtra, hit.extra].filter(Boolean).join('+'), type: a.type,
+      reach: a.reach || 5, melee: !!a.reach || !a.range, range: rangeOf(a.range),
+      prone: hit.prone, exposes: hit.exposes, drain: hit.drain, save: hit.save, charge: hit.charge,
+    }
+  })
   return {
     id, name, side, ai: side === 'hero' ? true : ai, pos, hp, maxHp: hp, ac: m.ac, speed: speedFt(m.speed), init: m.init ?? 0, size: SIZES[m.size] || 1,
-    monster: m.id, icon: m.icon || null, beast: m.type === 'beast', type: m.type, traits: TRAITS[m.id] || [],
-    // the creature data has no ability scores: its initiative bonus stands in for DEX saves (2024 stat blocks: init = DEX mod)
-    saves: { DEX: m.init ?? 0 },
+    monster: m.id, icon: m.icon || null, beast: m.type === 'beast', type: m.type, traits: [...new Set([...(TRAITS[m.id] || []), ...(acts.traits || [])])],
+    // saving throws from the SRD stat block (monster-actions.js); else the initiative bonus stands in for DEX
+    saves: { DEX: m.init ?? 0, ...(MONSTER_SAVES[m.id] || {}) },
+    multi: acts.multi, perAction: acts.multi ? acts.multi.count || acts.multi.seq.length : 1, advExtra: acts.advExtra,
+    breath: acts.breath ? { ...acts.breath, ready: true } : undefined, web: acts.web ? { ...acts.web, ready: true } : undefined,
+    cunning: acts.traits?.includes('cunning') || undefined,
     // archers keep their distance (a ranged attack that's better than or as good as the melee one)
     archer: attacks.some((a) => a.range && !a.melee) && !attacks.some((a) => a.melee && a.toHit > Math.max(...attacks.filter((x) => x.range).map((x) => x.toHit))),
     attacks,
@@ -137,6 +147,15 @@ export const sizeOf = (u) => u?.size || 1
 export const cellsOf = (s, u, at = u.pos) => footprint(s.board, at, sizeOf(u))
 /** Cells between two units (u standing at `from`): 1 = next to each other. */
 export const gap = (s, u, v, from = u.pos) => cellDistance(s.board, cellsOf(s, u, from), cellsOf(s, v))
+
+/** Is this attack a swing the unit may make now? (a Multiattack's later swings use only its attacks) */
+export function swingAllowed(u, a) {
+  if (!u.multi || u.action) return true
+  if (u.multi.use) return u.multi.use.includes(a.name)
+  if (u.multi.seq) { const left = [...u.multi.seq]; for (const n of u.multiUsed || []) { const i = left.indexOf(n); if (i >= 0) left.splice(i, 1) } return left.includes(a.name) }
+  return true
+}
+const inMulti = (u, a) => !u.multi || (u.multi.use ? u.multi.use.includes(a.name) : u.multi.seq ? u.multi.seq.includes(a.name) : true)
 
 /** A new fight: initiative rolled (d20 + bonus, ties: heroes first), the first turn begins. */
 export function newFight({ board, units, seed = 1, intro = null, heroesFirst = false }) {
@@ -158,8 +177,15 @@ function startTurn(s, events) {
   const u = current(s)
   u.ft = Math.max(0, u.speed - (u.slowed || 0)); u.slowed = 0 // Ray of Frost: 10 ft less until then
   u.action = true; u.bonus = true; u.reaction = true; u.dashed = false; u.disengaged = false; u.sneakUsed = false
-  u.attacksLeft = 0; u.surged = false; u.smiteArmed = false
+  u.attacksLeft = 0; u.surged = false; u.smiteArmed = false; u.walked = 0; u.multiUsed = []
   events.push({ t: 'turn', id: u.id, round: s.round })
+  // Prone: standing up costs half the speed. Restrained (a web): no moving. Paralyzed: no moving, no actions.
+  if (u.prone && !u.paralyzed) { u.prone = false; u.ft = Math.floor(u.ft / 2); events.push({ t: 'stand', id: u.id }) }
+  if (u.restrained) u.ft = 0
+  if (u.paralyzed) { u.ft = 0; u.action = false; u.bonus = false; events.push({ t: 'paralyzed', id: u.id }) }
+  // Recharge 5–6: a d6 at the start of its turn
+  const rnd = rngFrom(s)
+  for (const k of ['breath', 'web']) if (u[k] && !u[k].ready) { const r = Math.floor(rnd() * 6) + 1; if (r >= 5) { u[k].ready = true; events.push({ t: 'recharge', id: u.id, what: k === 'breath' ? u.breath.name : 'Web', roll: r }) } }
 }
 function checkOver(s, events) {
   if (s.over) return
@@ -193,7 +219,11 @@ export function canAttack(s, u, a, t, from = u.pos) {
     if (ft > a.range.normal || foes(s, u).some((o) => gap(s, u, o, from) === 1)) mode = 'dis'
   } else return { ok: false, why: 'Out of reach' }
   let adv = 0
-  const dis = mode === 'dis' || !!u.mocked // Vicious Mockery: disadvantage on its next attack roll
+  // Vicious Mockery; Prone or Restrained attackers; a Prone target is easy up close, hard from afar
+  let dis = mode === 'dis' || !!u.mocked || !!u.prone || !!u.restrained
+  if (t.prone) { if (ft <= 5) adv++; else dis = true }
+  if (t.restrained || t.paralyzed) adv++
+  if (u.traits?.includes('bloodied-fury') && u.hp <= u.maxHp / 2) adv++
   // Pack Tactics (SRD): advantage when an ally of yours is within 5 ft of the target
   if (u.traits?.includes('pack-tactics') && friends(s, u).some((f) => gap(s, f, t) === 1)) adv++
   // Guiding Bolt's glow: the next attack against it has advantage
@@ -214,8 +244,10 @@ export function sneakApplies(s, u, a, t, mode) {
 }
 
 /** The damage dice of a hit: the weapon's, Sneak Attack, Hunter's Mark / Hex, Rage (flat), a ready Divine Smite. */
-export function damageExpr(u, a, t, sneak) {
+export function damageExpr(u, a, t, sneak, mode) {
   let e = a.damage
+  if (u.advExtra && mode === 'adv') e += `+${u.advExtra}`
+  if (a.charge && (u.walked || 0) >= 20) e += `+${a.charge.dice}` // a charge: 20+ ft of moving first
   if (sneak) e += `+${u.sneak}`
   if (u.markTarget === t.id && u.conc && (!u.markWeaponOnly || a.weapon)) e += `+${u.markDice}`
   if (u.raging && a.weapon && a.melee && !a.rangedUse) e += `+${u.rage.bonus}`
@@ -231,7 +263,7 @@ export function attackPlan(s, intent) {
   const c = canAttack(s, u, a, t)
   if (!c.ok) return null
   const sneak = sneakApplies(s, u, a, t, c.mode)
-  return { mode: c.mode, d20s: c.mode === 'normal' ? [20] : [20, 20], toHit: a.toHit, ac: t.ac + c.cover, bless: u.blessed ? [4] : [], damage: damageExpr(u, { ...a, rangedUse: c.ranged }, t, sneak), name: a.name, blessed: !!u.blessed, cover: c.cover, sneak }
+  return { mode: c.mode, d20s: c.mode === 'normal' ? [20] : [20, 20], toHit: a.toHit, ac: t.ac + c.cover, bless: u.blessed ? [4] : [], damage: damageExpr(u, { ...a, rangedUse: c.ranged }, t, sneak, c.mode), name: a.name, blessed: !!u.blessed, cover: c.cover, sneak }
 }
 /** From the d20 faces: kept face, total, hit, crit. `bless` = the Bless d4 already rolled. */
 export function d20Outcome(plan, faces, bless = 0) {
@@ -248,12 +280,18 @@ function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak
   const bless = u.blessed ? face(4) : 0
   const ac = t.ac + cover
   const o = d20Outcome({ mode, toHit: a.toHit, ac }, faces, bless)
+  // a Paralyzed target hit from next to it: a critical hit
+  if (o.hit && t.paralyzed && gap(s, u, t) === 1) o.crit = true
+  // Parry (a reaction): +2 AC against a melee hit that +2 turns into a miss
+  let parried = false
+  if (o.hit && !o.crit && t.traits?.includes('parry') && t.reaction && a.melee && !a.rangedUse && o.total < ac + 2) { o.hit = false; t.reaction = false; parried = true }
   if (t.marked && !opportunity) t.marked = false
   if (u.mocked) u.mocked = false
-  const e = { t: 'attack', id: u.id, target: t.id, attack: a.name, mode, d20: faces, kept: o.kept, toHit: a.toHit, bless: bless || undefined, total: o.total, ac, cover: cover || undefined, high: high || undefined, hit: o.hit, crit: o.crit, fumble: o.kept === 1, opportunity: opportunity || undefined }
+  const e = { t: 'attack', id: u.id, target: t.id, attack: a.name, mode, d20: faces, kept: o.kept, toHit: a.toHit, bless: bless || undefined, total: o.total, ac, cover: cover || undefined, high: high || undefined, hit: o.hit, crit: o.crit, fumble: o.kept === 1, opportunity: opportunity || undefined, parried: parried || undefined }
   if (o.hit) {
     const smite = smiteReady(u, a)
-    const expr = damageExpr(u, a, t, sneak)
+    const expr = damageExpr(u, a, t, sneak, mode)
+    const charged = !!(a.charge && (u.walked || 0) >= 20), bloodied = t.hp <= t.maxHp / 2
     const r = rollDice(expr, { crit: o.crit, rng: rnd, faces: take(q, expr, o.crit) })
     e.damage = Math.max(0, r.total); e.dmgFaces = r.rolls.flatMap((g) => g.faces); e.type = a.type
     if (sneak) { u.sneakUsed = true; e.sneak = true }
@@ -263,13 +301,35 @@ function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak
     if (t.raging && ['bludgeoning', 'piercing', 'slashing'].includes(a.type)) { e.damage = Math.floor(e.damage / 2); e.resisted = true }
     if (a.marks) t.marked = true
     events.push(e)
-    hurt(s, t, e.damage, u, { face, events })
+    hurt(s, t, e.damage, u, { face, events }, { type: a.type, crit: o.crit })
+    // what the hit does besides damage
+    if (alive(t)) {
+      if ((a.prone && sizeOf(t) <= a.prone) || (charged && a.charge.prone && sizeOf(t) <= a.charge.prone)) { t.prone = true; events.push({ t: 'prone', id: t.id, by: u.id }) }
+      if (a.exposes) { t.marked = true; events.push({ t: 'exposed', id: t.id, by: u.id }) }
+      if (a.drain) { t.maxHp = Math.max(1, t.maxHp - e.damage); t.hp = Math.min(t.hp, t.maxHp); events.push({ t: 'drained', id: t.id, by: u.id, amount: e.damage }) }
+      if (a.save && t.type !== 'undead') {
+        const roll = face(20), total = roll + (t.saves?.[a.save.ability] ?? 0), saved = total >= a.save.dc
+        if (!saved) t[a.save.cond] = true
+        events.push({ t: 'cond', id: t.id, by: u.id, cond: a.save.cond, ability: a.save.ability, roll, total, dc: a.save.dc, saved })
+      }
+    }
+    // Rampage (gnoll, once a fight): after hurting a creature that was already Bloodied, one more Rend
+    if (bloodied && u.traits?.includes('rampage') && !u.rampageUsed && u.bonus && !opportunity) {
+      const rend = u.attacks.find((x) => x.name === 'Rend')
+      const next = [t, ...foes(s, u)].find((x) => alive(x) && rend && canAttack(s, u, rend, x).ok)
+      if (next) { u.rampageUsed = true; u.bonus = false; events.push({ t: 'rampage', id: u.id, target: next.id }); const c = canAttack(s, u, rend, next); strike(s, u, next, rend, { mode: c.mode, cover: c.cover, face, rnd, q, events }) }
+    }
   } else events.push(e)
   return o.hit
 }
 
 /** Damage to a unit: HP, falling, concentration (CON save DC max(10, half)), a hurt beast running. Mutates s. */
-function hurt(s, t, dmg, by, { face, events }) {
+function hurt(s, t, dmg, by, { face, events }, info = {}) {
+  // Undead Fortitude: dropped to 0 by anything but radiant damage or a critical hit, a CON save (DC 5 + the damage) leaves 1 HP
+  if (t.hp - dmg <= 0 && t.hp > 0 && t.traits?.includes('fortitude') && info.type !== 'radiant' && !info.crit) {
+    const roll = face(20), total = roll + (t.saves?.CON ?? 0), dc = 5 + dmg
+    if (total >= dc) { t.hp = 1; events.push({ t: 'fortitude', id: t.id, roll, total, dc }); return }
+  }
   t.hp = Math.max(0, t.hp - dmg)
   if (t.hp === 0) {
     t.fell = true
@@ -338,6 +398,7 @@ export function apply(prev, intent) {
     u.ft -= pathCost(s.board, p, u.pos, sizeOf(u))
     const start = u.pos
     const went = walk(s, u, p, ctx)
+    u.walked = (u.walked || 0) + pathCost(s.board, went, start, sizeOf(u))
     events.splice(0, 0, { t: 'move', id: u.id, from: start, path: went, ft: pathCost(s.board, went, start, sizeOf(u)), stopped: went.length < p.length || undefined })
     // a fleeing animal that reaches the edge runs off the board
     if (alive(u) && u.fleeing && (u.pos.x === 0 || u.pos.y === 0 || u.pos.x === s.board.w - 1 || u.pos.y === s.board.h - 1)) {
@@ -360,9 +421,57 @@ export function apply(prev, intent) {
     if (!c.ok) throw new Error(c.why)
     // the Attack action: Extra Attack gives more swings in it (move between them); a monk's Unarmed Strike as a bonus action
     if (asBonus) u.bonus = false
-    else if (u.action) { u.action = false; u.attacksLeft = (u.perAction || 1) - 1 } else u.attacksLeft--
+    else if (u.action) { u.action = false; u.attacksLeft = inMulti(u, a) ? (u.perAction || 1) - 1 : 0; u.multiUsed = [a.name] } else { if (!swingAllowed(u, a)) throw new Error('Not part of its Multiattack'); u.attacksLeft--; u.multiUsed = [...(u.multiUsed || []), a.name] }
     if (c.ranged && a.ammo != null) a.ammo--
     strike(s, u, t, { ...a, rangedUse: c.ranged }, { mode: c.mode, cover: c.cover, high: c.high, sneak: sneakApplies(s, u, a, t, c.mode), ...ctx })
+  } else if (intent.t === 'breath') {
+    // a breath weapon (Recharge 5–6): every creature in the cone saves; half damage on a success; one damage roll for all
+    const br = u.breath
+    if (!br?.ready) throw new Error('Not recharged')
+    if (!u.action) throw new Error('Action already used')
+    const toward = s.units[intent.target]
+    if (!toward) throw new Error('Pick a target')
+    const cells = cone(s.board, cellsOf(s, u), toward.pos, br.cone)
+    const inCone = new Set(cells.map(key))
+    u.action = false; br.ready = false
+    events.push({ t: 'breath', id: u.id, name: br.name, type: br.type, cells: cells.map(key), target: toward.id })
+    const r = rollDice(br.dice, { rng: rnd, faces: take(q, br.dice) })
+    for (const v of Object.values(s.units)) {
+      if (v.id === u.id || !alive(v) || !cellsOf(s, v).some((c) => inCone.has(key(c)))) continue
+      const fails = v.paralyzed && (br.save === 'DEX' || br.save === 'STR')
+      const d20 = v.restrained && br.save === 'DEX' ? Math.min(face(20), face(20)) : face(20)
+      const total = d20 + (v.saves?.[br.save] ?? 0), saved = !fails && total >= br.dc
+      const dmg = saved ? Math.floor(r.total / 2) : r.total
+      events.push({ t: 'save', id: v.id, by: u.id, spell: br.name, ability: br.save, roll: d20, total, dc: br.dc, saved, damage: dmg, type: br.type, area: true })
+      hurt(s, v, dmg, u, ctx, { type: br.type })
+    }
+    checkOver(s, events)
+  } else if (intent.t === 'web') {
+    // a giant spider's web (Recharge 5–6): DEX save or Restrained until the web (AC 10, 5 HP) is torn
+    const w = u.web, tg = s.units[intent.target]
+    if (!w?.ready) throw new Error('Not recharged')
+    if (!u.action) throw new Error('Action already used')
+    if (!tg || !alive(tg) || tg.side === u.side) throw new Error('Pick an enemy')
+    if (gap(s, u, tg) * FT > w.range || !sightBetween(s.board, cellsOf(s, u), cellsOf(s, tg))) throw new Error('Out of range')
+    u.action = false; w.ready = false
+    const d20 = tg.restrained ? Math.min(face(20), face(20)) : face(20)
+    const total = d20 + (tg.saves?.DEX ?? 0), saved = total >= w.dc
+    if (!saved) tg.restrained = { hp: 5 }
+    events.push({ t: 'web', id: u.id, target: tg.id, roll: d20, total, dc: w.dc, saved })
+  } else if (intent.t === 'break') {
+    // tear a web (AC 10, 5 HP; fire does double): yourself, or a friend next to you; it takes the action
+    const tg = s.units[intent.target || u.id]
+    if (!tg?.restrained) throw new Error('No web to tear')
+    if (tg.id !== u.id && gap(s, u, tg) > 1) throw new Error('Too far from the web')
+    if (!u.action) throw new Error('Action already used')
+    u.action = false
+    const a = u.attacks.find((x) => x.melee) || u.attacks[0]
+    const roll = face(20), total = roll + (a?.toHit ?? 0), hit = roll === 20 || (roll !== 1 && total >= 10)
+    let damage = 0
+    if (hit && a) { const r = rollDice(a.damage, { rng: rnd, faces: take(q, a.damage) }); damage = Math.max(1, r.total) * (a.type === 'fire' ? 2 : 1); tg.restrained.hp -= damage }
+    const freed = tg.restrained.hp <= 0
+    if (freed) tg.restrained = null
+    events.push({ t: 'break', id: u.id, target: tg.id, roll, total, hit, damage, freed })
   } else if (intent.t === 'surge') {
     // Action Surge: one more action this turn
     if (!(u.surge > 0) || u.surged) throw new Error('No Action Surge left')
@@ -447,6 +556,7 @@ export function apply(prev, intent) {
     }
   } else if (intent.t === 'end') {
     events.push({ t: 'end', id: u.id })
+    if (u.paralyzed) { u.paralyzed = false; events.push({ t: 'unparalyzed', id: u.id }) } // until the end of its next turn
     let guard = s.order.length
     do {
       s.turn = (s.turn + 1) % s.order.length

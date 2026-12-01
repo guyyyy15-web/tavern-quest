@@ -4,8 +4,8 @@
 // next to them (Nimble Escape), find a square they can shoot from (normal range, behind cover if there is one), shoot.
 // A hurt animal (≤ 25% HP) runs for the edge. Heroes' bot: heal a friend who is down or low, Bless once, then attack.
 
-import { FT, key, parse, distance, adjacent, path, pathCost, hasCover } from './board-core.js'
-import { current, foes, friends, moves, canAttack, blockers, spellTargets, gap, sizeOf } from './rules-core.js'
+import { FT, key, parse, distance, adjacent, path, pathCost, hasCover, cone, sightBetween } from './board-core.js'
+import { current, foes, friends, moves, canAttack, blockers, spellTargets, gap, sizeOf, swingAllowed, cellsOf, alive } from './rules-core.js'
 
 const best = (list, score) => list.reduce((b, x) => { const v = score(x); return v > b.v ? { x, v } : b }, { x: null, v: -Infinity }).x
 
@@ -13,10 +13,13 @@ const best = (list, score) => list.reduce((b, x) => { const v = score(x); return
 function attackNow(s, u) {
   const opts = []
   for (const h of foes(s, u)) for (const a of u.attacks) {
+    if (!swingAllowed(u, a)) continue
     const c = canAttack(s, u, a, h)
     if (!c.ok) continue
     const avg = Number(String(a.damage).match(/[+-]\d+$/)?.[0] || 0) + 3.5
-    opts.push({ h, a, v: (c.mode === 'adv' ? 5 : c.mode === 'dis' ? -5 : 0) - c.cover * 2 + (a.toHit) + avg / 2 + (h.maxHp - h.hp) / 3 + (h.hp <= avg ? 6 : 0) })
+    // a paralyzing claw first (a ghoul), then the Multiattack on a helpless target
+    const lock = a.save && u.action && !h.paralyzed && h.type !== 'undead' ? 8 : 0
+    opts.push({ h, a, v: (c.mode === 'adv' ? 5 : c.mode === 'dis' ? -5 : 0) - c.cover * 2 + (a.toHit) + avg / 2 + (h.maxHp - h.hp) / 3 + (h.hp <= avg ? 6 : 0) + lock })
   }
   const o = best(opts, (x) => x.v)
   return o ? { t: 'attack', id: u.id, target: o.h.id, attack: o.a.id } : null
@@ -63,6 +66,26 @@ export function nextIntent(s) {
     return c && key(c) !== key(u.pos) ? { t: 'move', id: u.id, to: c } : end
   }
 
+  // tangled in a web: tear it (or a friend's next to you, when no foe is close)
+  if (u.restrained && u.action) return { t: 'break', id: u.id }
+  const caught = friends(s, u).find((f) => f.restrained && gap(s, u, f) <= 1)
+  if (caught && u.action && !nextToFoe) return { t: 'break', id: u.id, target: caught.id }
+  // a breath weapon: the direction that catches the most foes (and fewest friends)
+  if (u.breath?.ready && u.action) {
+    let pick = null, pv = 0
+    for (const h of them) {
+      const inCone = new Set(cone(s.board, cellsOf(s, u), h.pos, u.breath.cone).map(key))
+      const hits = (list) => list.filter((x) => alive(x) && cellsOf(s, x).some((c) => inCone.has(key(c)))).length
+      const v = hits(them) * 2 - hits(friends(s, u)) * 3
+      if (v > pv) { pv = v; pick = h }
+    }
+    if (pick) return { t: 'breath', id: u.id, target: pick.id }
+  }
+  // a web from afar on someone not yet caught
+  if (u.web?.ready && u.action && !nextToFoe) {
+    const h = them.filter((x) => !x.restrained && gap(s, u, x) * FT <= u.web.range && sightBetween(s.board, cellsOf(s, u), cellsOf(s, x))).sort((a, b) => gap(s, u, a) - gap(s, u, b))[0]
+    if (h) return { t: 'web', id: u.id, target: h.id }
+  }
   // heroes' bot: Rage when a fight is near, a smite ready, Action Surge once the action is spent
   if (u.rage?.uses > 0 && !u.raging && u.bonus && them.some((h) => gap(s, u, h) <= 6)) return { t: 'rage', id: u.id }
   if (u.smite && !u.smiteArmed && u.bonus && u.slots > 1 && them.some((h) => gap(s, u, h) <= 1 + u.ft / FT)) return { t: 'smite', id: u.id }

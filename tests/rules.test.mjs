@@ -229,7 +229,7 @@ test('Bless: the d4 rides on the attack; concentration breaks on a failed CON sa
   // hurt Mira by 30: DC 15, a 1 fails, Bless ends for everyone
   const t = JSON.parse(JSON.stringify(r.state)); t.units[mid].conc = 'bless'
   const u = atTurn(t, 'tough-1')
-  const st = JSON.parse(JSON.stringify(u)); st.units[mid].pos = { x: 10, y: 4 }; st.units['tough-1'].pos = { x: 9, y: 4 }
+  const st = JSON.parse(JSON.stringify(u)); st.units[mid].pos = { x: 10, y: 4 }; st.units['tough-1'].pos = { x: 9, y: 4 }; st.units['tough-1'].traits = [] // no Pack Tactics: one d20
   const hit = apply(st, { t: 'attack', id: 'tough-1', target: mid, attack: 'a1', faces: [20, 6, 6, 1] })
   assert.ok(hit.events.some((x) => x.t === 'conc' && !x.kept) && hit.events.some((x) => x.t === 'conc-end'))
   assert.equal(hit.state.units.hero.blessed, null)
@@ -355,4 +355,48 @@ test('class features on the board: Extra Attack, Action Surge, Rage, Divine Smit
   assert.equal(scaleCantrip({ id: 'eldritch-blast', ...BOARD_SPELLS['eldritch-blast'] }, 5).beams, 2)
   assert.equal(scaleCantrip({ id: 'fire-bolt', ...BOARD_SPELLS['fire-bolt'] }, 5).dice, '2d10')
   assert.equal(scaleCantrip({ id: 'fire-bolt', ...BOARD_SPELLS['fire-bolt'] }, 4).dice, '1d10')
+})
+
+test('monster abilities (SRD 5.2): Multiattack, Prone, a ghoul\'s paralysis, breath in a cone, webs, Parry, Undead Fortitude', async () => {
+  const { cone } = await import('../src/board-core.js')
+  const at = (id, pos, o = {}) => ({ ...monsterUnit(monsterById(id), { id: id.split('-')[0], pos }), ...o })
+  const fight = (units, first) => { for (let seed = 1; ; seed++) { const s = newFight({ board: makeBoard({ w: 10, h: 10 }), units, seed }); if (current(s).id === first) return s } }
+  // the owlbear: two Rends in one action
+  let s = fight([hero({ pos: { x: 3, y: 1 } }), at('owlbear', { x: 1, y: 1 })], 'owlbear')
+  assert.equal(s.units.owlbear.perAction, 2)
+  s = apply(s, { t: 'attack', id: 'owlbear', target: 'hero', attack: 'a0', faces: [2] }).state
+  assert.equal(s.units.owlbear.attacksLeft, 1)
+  // a wolf's bite knocks a Medium hero Prone; standing up costs half the speed
+  let w = fight([hero({ pos: { x: 2, y: 1 } }), at('wolf', { x: 1, y: 1 }, { traits: [] })], 'wolf')
+  const bite = apply(w, { t: 'attack', id: 'wolf', target: 'hero', attack: 'a0', faces: [15, 3] })
+  assert.ok(bite.events.some((e) => e.t === 'prone') && bite.state.units.hero.prone)
+  const hs = apply(bite.state, { t: 'end', id: 'wolf' }).state
+  assert.equal(hs.units.hero.ft, 15, 'stood up: half of 30 ft left'); assert.equal(hs.units.hero.prone, false)
+  // a ghoul's claw: CON DC 10 or Paralyzed until the end of its next turn; hits from next to it are critical
+  let g = fight([hero({ pos: { x: 2, y: 1 }, saves: { CON: 0 } }), at('ghoul', { x: 1, y: 1 })], 'ghoul')
+  const claw = g.units.ghoul.attacks.find((a) => a.name === 'Claw')
+  g = apply(g, { t: 'attack', id: 'ghoul', target: 'hero', attack: claw.id, faces: [15, 3, 2] }).state
+  assert.equal(g.units.hero.paralyzed, true)
+  // the green wyrmling breathes a 15-ft cone: everyone in it saves, half on a success
+  const b = makeBoard({ w: 10, h: 10 })
+  const c = cone(b, [{ x: 1, y: 1 }], { x: 4, y: 1 }, 15)
+  assert.ok(c.some((x) => x.x === 2 && x.y === 1) && c.some((x) => x.x === 4 && x.y === 1) && !c.some((x) => x.x === 5))
+  let d = fight([hero({ pos: { x: 3, y: 1 }, saves: { CON: 0 } }), at('green-dragon-wyrmling', { x: 1, y: 1 })], 'green')
+  const br = apply(d, { t: 'breath', id: 'green', target: 'hero', faces: [3, 3, 3, 3, 3, 3, 15] })
+  const sv = br.events.find((e) => e.t === 'save')
+  assert.ok(sv.saved && sv.damage === 9, `18 halved (${sv.damage})`)
+  assert.equal(br.state.units.green.breath.ready, false)
+  // a giant spider's web: Restrained (attacks against it have advantage) until torn
+  let sp = fight([hero({ pos: { x: 6, y: 1 }, saves: { DEX: 0 } }), at('giant-spider', { x: 1, y: 1 })], 'giant')
+  sp = apply(sp, { t: 'web', id: 'giant', target: 'hero', faces: [2] }).state
+  assert.ok(sp.units.hero.restrained)
+  // Undead Fortitude: a zombie dropped to 0 by a slash may stay at 1 HP
+  let z = fight([hero({ pos: { x: 2, y: 1 } }), at('zombie', { x: 1, y: 1 }, { hp: 3 })], 'hero')
+  const zr = apply(z, { t: 'attack', id: 'hero', target: 'zombie', attack: 'longsword', faces: [15, 3, 20] })
+  assert.ok(zr.events.some((e) => e.t === 'fortitude')); assert.equal(zr.state.units.zombie.hp, 1)
+  // Parry: the bandit captain turns a melee hit by less than 2 into a miss
+  let p = fight([hero({ pos: { x: 2, y: 1 } }), at('bandit-captain', { x: 1, y: 1 })], 'hero')
+  const ac = p.units.bandit.ac
+  const pr = apply(p, { t: 'attack', id: 'hero', target: 'bandit', attack: 'longsword', faces: [ac - 5] })
+  assert.ok(pr.events.find((e) => e.t === 'attack').parried)
 })

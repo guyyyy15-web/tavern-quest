@@ -231,7 +231,7 @@ const CR = (cr) => (typeof cr === 'string' && cr.includes('/') ? Number(cr.split
 export function encounterFor(run, node, r = seeded(run.seed + hashId(node.id) + 2)) {
   const levels = run.party.map((m) => m.ch.level)
   const avg = levels.reduce((a, b) => a + b, 0) / levels.length
-  const grow = 0.58 + 0.62 * (node.stage / STAGES) // later stages, harder fights
+  const grow = 0.5 + 0.5 * (node.stage / STAGES) // later stages, harder fights
   const kindMult = node.kind === 'elite' ? 1.5 : node.kind === 'boss' ? 1.9 : 1
   let budget = levels.reduce((t, l) => t + budgetFor(l), 0) * grow * kindMult
   const maxCount = Math.min(6, run.party.length + 1 + (node.kind === 'fight' ? 0 : 1)) // not too many: every extra creature is an extra turn

@@ -331,6 +331,8 @@ const PROJ = {
   fire: <g><circle r="9" fill="rgba(255,140,50,.35)" /><path d="M-14 0 Q-6 -6 4 -5 Q9 0 4 5 Q-6 6 -14 0Z" fill="#ff8a2a" stroke={INK} strokeWidth="1.5" /><circle cx="3" r="3.5" fill="#ffe27a" /></g>,
   eldritch: <g><circle r="9" fill="rgba(160,90,220,.35)" /><path d="M-16 0 Q-6 -5 6 0 Q-6 5 -16 0Z" fill="#b07ae0" stroke={INK} strokeWidth="1.3" /><circle cx="4" r="3.5" fill="#ecd6ff" /></g>,
   frost: <g><path d="M-18 0 H6" stroke="#bfe8ff" strokeWidth="4" strokeLinecap="round" opacity=".6" /><path d="M0 -6 L2 -2 L6 0 L2 2 L0 6 L-2 2 L-6 0 L-2 -2Z" fill="#e6f7ff" stroke="#5aa8d8" strokeWidth="1.2" /></g>,
+  web: <g><circle r="7" fill="none" stroke="#f4f1e8" strokeWidth="1.6" /><path d="M-7 0 H7 M0 -7 V7 M-5 -5 L5 5 M5 -5 L-5 5" stroke="#f4f1e8" strokeWidth="1.2" /></g>,
+  gas: <g><circle r="10" fill="rgba(143,208,107,.45)" /><circle cx="-8" r="6" fill="rgba(143,208,107,.35)" /><circle cx="6" cy="-3" r="5" fill="rgba(190,230,120,.5)" /></g>,
   missile: <g><circle r="6" fill="rgba(195,166,247,.4)" /><path d="M-8 0 L4 -3 L8 0 L4 3Z" fill="#d7c2ff" stroke="#6a4aa8" strokeWidth="1" /></g>,
   radiant: <g><circle r="10" fill="rgba(255,240,170,.4)" /><path d="M0 -8 L2.5 -2.5 L8 0 L2.5 2.5 L0 8 L-2.5 2.5 L-8 0 L-2.5 -2.5Z" fill="#fff6c8" stroke="#c9a23a" strokeWidth="1.2" /><path d="M-18 0 H-8" stroke="#fff1a8" strokeWidth="3" strokeLinecap="round" opacity=".7" /></g>,
 }
@@ -356,6 +358,7 @@ function Projectile({ kind, from, to, dur }) {
 export function Fx({ fx }) {
   const { kind, at, dur = 400, k = 1, dir = 1 } = fx
   if (fx.from) return <Projectile kind={kind} from={fx.from} to={fx.to} dur={dur} />
+  if (kind === 'area') return <g className="fx"><g className="fx-area" style={{ animationDuration: `${dur}ms` }}>{fx.cells.map((T, i) => <polygon key={i} points={pts(T)} fill={fx.color} stroke={fx.color} strokeWidth="1.5" />)}</g></g>
   const style = { animationDuration: `${dur}ms` }
   const T = `translate(${at.x} ${at.y}) scale(${k * dir} ${k})`
   if (kind === 'slash') return <g transform={T} className="fx"><g className="fx-slash" style={style}><path d="M-14 -12 Q6 -10 12 10 Q0 -2 -14 -12Z" fill="#fff" stroke={INK} strokeWidth="1.4" /><path d="M-10 -14 Q8 -6 10 14" fill="none" stroke="#f3e7b8" strokeWidth="1.5" opacity=".8" /></g></g>

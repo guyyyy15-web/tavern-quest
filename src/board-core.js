@@ -203,3 +203,26 @@ export function center(b, c, s) {
   if (b.kind === 'hex') return { x: s * Math.sqrt(3) * (c.x + 0.5 * (c.y & 1)) + s * Math.sqrt(3) / 2, y: s * 1.5 * c.y + s }
   return { x: c.x * s + s / 2, y: c.y * s + s / 2 }
 }
+
+/**
+ * The cells of a cone (SRD: as wide as it is long at every point, so about 27° each side) from the closest of
+ * `from` cells towards `toward`, `ft` long. The cells of `from` (the one breathing) are left out.
+ */
+export function cone(b, from, toward, ft) {
+  const n = Math.round(ft / FT)
+  const o = from.reduce((m, c) => (distance(b, c, toward) < distance(b, m, toward) ? c : m))
+  const P = (c) => center(b, c, 1), O = P(o), T = P(toward)
+  const dx = T.x - O.x, dy = T.y - O.y, len = Math.hypot(dx, dy) || 1
+  const mine = new Set(from.map(key))
+  const out = []
+  for (let y = 0; y < b.h; y++) for (let x = 0; x < b.w; x++) {
+    const c = { x, y }
+    if (mine.has(key(c))) continue
+    const d = distance(b, o, c)
+    if (d < 1 || d > n) continue
+    const v = P(c), vx = v.x - O.x, vy = v.y - O.y
+    const cos = (vx * dx + vy * dy) / ((Math.hypot(vx, vy) || 1) * len)
+    if (cos >= Math.cos((30 * Math.PI) / 180)) out.push(c)
+  }
+  return out
+}
