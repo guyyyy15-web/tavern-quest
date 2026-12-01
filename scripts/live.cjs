@@ -1,7 +1,7 @@
 // Checks on the REAL site after a release (iPhone 13 Pro, SE and an Android Pixel 7): 4d6 thrown on screen, a level 5 start, HP, a 3D throw, tabs.
 // Run: node scripts/live.cjs  (nothing is stored on a server: characters stay in the test browser)
 const { chromium, devices } = require('playwright')
-const URL = process.env.SITE || 'https://tavern-quest.pages.dev/'
+const URL = process.env.SITE || 'https://tavern-quest.guyyyy15-web.workers.dev/'
 let fails = 0
 const ok = (c, m) => { console.log(`${c ? 'ok ' : 'FAIL'} ${m}`); if (!c) fails++ }
 ;(async () => {

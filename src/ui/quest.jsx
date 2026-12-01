@@ -51,6 +51,7 @@ export function QuestView({ chars, throwOn, onBack, startRun = false }) {
   const [best, setBest] = useState(() => getSetting('quest', {}))
   const [inRun, setInRun] = useState(startRun)
   const [inForge, setInForge] = useState(false)
+  useBack(() => setInForge(false), inForge) // Back in the DM's builder: to the quests
   useBack(() => { setPlay(null); setBest(getSetting('quest', {})) }, !!play)
   const heroes = (chars || []).filter((c) => !c.draft && c.classId)
   if (inForge) return <ForgeView chars={chars} throwOn={throwOn} onBack={() => setInForge(false)} />
