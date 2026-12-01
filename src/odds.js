@@ -43,6 +43,7 @@ export function spellOdds(s, u, sp, t) {
   if (sp.kind === 'heal') return { ...result(lo, hi, null), heal: true }
   if (sp.kind === 'auto') return { ...result(lo, hi, 1), word: 'Sure' }
   if (sp.kind === 'mark') return { ...result(1, 6, null), mark: true }
+  if (sp.kind === 'area' || sp.kind === 'aura') return null
   if (sp.kind === 'save') return result(lo, hi, failChance(u.spellDC, t.saves?.[sp.save] ?? 0))
   if (sp.kind === 'attack') {
     const dis = Object.values(s.units).some((o) => alive(o) && o.side !== u.side && gap(s, u, o) === 1)

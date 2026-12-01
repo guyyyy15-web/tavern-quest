@@ -4,7 +4,7 @@
 // pick an attack or a spell and tap a ringed target. Dice are thrown on screen when 3D dice are on.
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { CHALLENGES, startChallenge } from '../challenges.js'
-import { apply, current, moves, canAttack, attackPlan, d20Outcome, damageSides, alive, blockers, isAI, spellTargets, gap } from '../rules-core.js'
+import { apply, current, moves, canAttack, attackPlan, d20Outcome, damageSides, alive, blockers, isAI, spellTargets, gap, hasSlot, areaCells, caughtIn } from '../rules-core.js'
 import { nextIntent } from '../monster-ai.js'
 import { footprint, key, same, path, pathCost, distance, level, isStairs, isWall, isDifficult, isWater, isCover, FT } from '../board-core.js'
 import { makeView, pts, INK, TERRAIN, groundFill, GroundMarks, Prop, Fx, weaponFx } from './board-art.jsx'
@@ -129,6 +129,9 @@ function describe(e, s) {
   }
   if (e.t === 'cast') return `${n(e.id)} casts ${e.name}${e.target && e.target !== e.id ? ` at ${n(e.target)}` : ''}.`
   if (e.t === 'save') return `${n(e.id)} rolls a ${e.ability} save${e.area ? ` against ${e.spell}` : ''}: ${e.roll} → ${e.total} vs DC ${e.dc}. ${e.saved ? (e.damage ? `Saved: half, ${e.damage} ${e.type}.` : 'Saved.') : `Failed: ${e.damage} ${e.type}${e.mocked ? ', and disadvantage on its next attack' : ''}.`}`
+  if (e.t === 'area') return `${n(e.id)} casts ${e.name}!`
+  if (e.t === 'aura') return `${n(e.id)} calls Spirit Guardians: foes nearby move at half speed and take radiant damage at the end of their turns.`
+  if (e.t === 'pushed') return `${n(e.id)} is pushed back.`
   if (e.t === 'breath') return `${n(e.id)} uses ${e.name}: a cone of ${e.type}!`
   if (e.t === 'web') return `${n(e.id)} shoots a web at ${n(e.target)}: DEX save ${e.total} vs DC ${e.dc}. ${e.saved ? 'Dodged.' : 'Restrained until the web is torn.'}`
   if (e.t === 'break') return `${n(e.id)} tears at ${e.target === e.id ? 'the web' : `${n(e.target)}'s web`}: ${e.hit ? `${e.damage} damage${e.freed ? ', free!' : ', it holds.'}` : 'missed.'}`
@@ -188,6 +191,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
   const [rolling, setRolling] = useState(false)
   const [terrainAt, setTerrainAt] = useState(null) // a tapped cell: what it is shows under the board
   const [fast, setFast] = useState(() => reduced())
+  const [aimAt, setAimAt] = useState(null) // an area spell's spot
   useMotionClass(fast)
   const seen = useRef(new Set())
   const viewRef = useRef(s), queue = useRef([]), playing = useRef(false), mounted = useRef(true), popsRef = useRef([])
@@ -356,6 +360,14 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
         flag(e.id, { fade: true })
         pop(e.id, 'Ran off', 'miss')
         await wait(fast ? 100 : 420)
+      } else if (e.t === 'area' || e.t === 'aura') {
+        const A = at(e.id)
+        if (!fast && e.t === 'area') { spawn({ kind: 'area', cells: e.cells.map((k2) => v.tile(parseKey(k2))), color: e.type === 'fire' ? '#ff7a2a' : '#9fd0ea', dur: 900 }); if (e.shape === 'sphere') await spawn({ kind: 'fire', from: A.chest, to: v.mid(e.at), dur: 380 }); else await wait(300) }
+        if (!fast && e.t === 'aura') spawn({ kind: 'bless', at: A.foot, k: A.k * 1.6, dur: 900 })
+        pop(e.id, e.name, 'spell')
+        await wait(fast ? 100 : 300)
+      } else if (e.t === 'pushed') {
+        show(e.id, { pos: e.to }); pop(e.id, 'Pushed', 'miss'); await wait(fast ? 60 : 260)
       } else if (e.t === 'breath') {
         // the cone lights its squares, then the spray
         const A = at(e.id), T = at(e.target)
@@ -461,7 +473,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
     return () => { stop = true }
   }, [turnKey])
   // a new turn: back to moving
-  useEffect(() => { setMode('move'); setPreview(null) }, [turnKey])
+  useEffect(() => { setMode('move'); setPreview(null); setAimAt(null) }, [turnKey])
   // the end screen waits until the last blow has landed and its numbers have floated away
   useEffect(() => {
     if (!view.over || busy) return
@@ -481,6 +493,8 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
   const previewPath = useMemo(() => (preview && myTurn ? path(s.board, cur.pos, preview, { blocked: blockers(s, cur).blocked, maxCost: cur.ft }) : null), [preview, s])
 
   const tapCell = (cell) => {
+    // an area spell: the first tap shows the template, a second tap on the same spot casts it
+    if (myTurn && spell?.kind === 'area') { if (aimAt && same(aimAt, cell)) { act({ t: 'cast', spell: spell.id, at: cell }); setAimAt(null); setMode('move') } else setAimAt(cell); return }
     const walk = myTurn && mode === 'move' && reach.has(key(cell)) && !same(cell, cur.pos)
     setTerrainAt(walk ? null : cell)
     if (walk) {
@@ -489,6 +503,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
     }
   }
   const tapUnit = async (u) => {
+    if (myTurn && spell?.kind === 'area') { tapCell(u.pos); return }
     if (myTurn && (attack || spell) && targets.includes(u.id)) {
       if (attack) await doAttack(u)
       else { act({ t: 'cast', spell: spell.id, target: u.id }); setMode('move') }
@@ -537,7 +552,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
   const canSwing = (a) => cur.action || cur.attacksLeft > 0 || bonusFist(a)
   const swingLabel = (a) => (myTurn && cur.attacksLeft > 0 ? ` (${(cur.perAction || 1) - cur.attacksLeft + 1}/${cur.perAction})` : myTurn && bonusFist(a) ? ' (bonus)' : '')
   // nothing useful left this turn: End turn lights up
-  const bonusLeft = cur.bonus && (canBonusMove || (me.spells || []).some((sp) => sp.time === 'bonus' && (!sp.level || me.slots > 0)) || (me.heals || []).some((h) => h.kind === 'bonus' && h.uses > 0))
+  const bonusLeft = cur.bonus && (canBonusMove || (me.spells || []).some((sp) => sp.time === 'bonus' && (!sp.level || hasSlot(me, sp.level))) || (me.heals || []).some((h) => h.kind === 'bonus' && h.uses > 0))
   const turnSpent = myTurn && !cur.action && !(cur.attacksLeft > 0) && !bonusLeft && reach.size <= 1
   const unitsShown = Object.values(V.units).filter((u) => !u.gone)
   const lvl = (cell) => level(s.board, cell)
@@ -667,6 +682,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
             const label = `${o.heal ? '+' : ''}${o.lo}–${o.hi}${o.word ? ` · ${o.word}` : ''}`
             return <text key={`odds-${id}`} x={m.x} y={m.y - 60 * k} className={`target-odds ${(o.word || 'heal').toLowerCase()}`} textAnchor="middle" aria-hidden="true">{label}</text>
           })}
+          {spell?.kind === 'area' && aimAt && myTurn && areaCells(s, cur, spell, aimAt).map((c) => <polygon key={`aim-${key(c)}`} className="aim-cell" points={pts(v.tile(c))} />)}
           {fx.map((f) => <Fx key={f.k} fx={f} />)}
           {pops.map((p) => { const u = V.units[p.id]; if (!u) return null; const m = midOf(u), k = scaleOf(u); return <text key={p.k} x={m.x} y={m.y - 54 * k - p.lane * 15} className={`pop ${p.kind}`} textAnchor="middle">{p.text}</text> })}
         </svg>
@@ -689,7 +705,8 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
       {myTurn && cur.restrained && <p className="board-msg">{cur.name} is caught in a web: no moving; attacks on it have advantage. Tear the web (your action).</p>}
       {preview && previewPath && <p className="board-msg ok">Tap the square again to walk there ({pathCost(s.board, previewPath, cur.pos)} ft).</p>}
       {attack && myTurn && <p className="board-msg">{targets.length ? `${attack.name}: tap a red-ringed enemy.` : attack.ammo === 0 && !Object.values(s.units).some((t) => t.side !== cur.side && alive(t) && canAttack(s, cur, attack, t).ok) ? `No ${attack.name.toLowerCase()}s left to throw.` : Object.values(s.units).some((t) => t.side !== cur.side && alive(t) && canAttack(s, cur, attack, t).why === 'No line of sight') ? `${attack.name}: trees block your view. Step out, or wait for them to come.` : `${attack.name}: no enemy in reach. Move closer first.`}</p>}
-      {spell && myTurn && <p className="board-msg">{targets.length ? `${spellName(spell.id)}: tap a ${spell.aim === 'foe' ? 'red' : 'green'}-ringed ${spell.aim === 'foe' ? 'enemy' : 'friend'} (${spell.range} ft).` : `${spellName(spell.id)}: nobody in range (${spell.range} ft).`}</p>}
+      {spell?.kind === 'area' && myTurn && <p className="board-msg">{aimAt ? (() => { const who = caughtIn(s, cur, spell, areaCells(s, cur, spell, aimAt)); const mine = who.filter((x) => x.side === cur.side); return `${spellName(spell.id)} catches ${who.length ? who.map((x) => x.name).join(', ') : 'nobody'}${mine.length ? ' (friends too!)' : ''}. Tap the same square again to cast.` })() : `${spellName(spell.id)}: tap a square to aim (${spell.shape === 'sphere' ? `${spell.size}-ft radius, up to ${spell.range} ft away` : `${spell.size}-ft ${spell.shape} from you`}).`}</p>}
+      {spell && spell.kind !== 'area' && myTurn && <p className="board-msg">{targets.length ? `${spellName(spell.id)}: tap a ${spell.aim === 'foe' ? 'red' : 'green'}-ringed ${spell.aim === 'foe' ? 'enemy' : 'friend'} (${spell.range} ft).` : `${spellName(spell.id)}: nobody in range (${spell.range} ft).`}</p>}
 
       <nav className="action-bar" aria-label="Your turn">
         {me.attacks.map((a) => (
@@ -700,16 +717,16 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
         ))}
         {(me.spells || []).map((sp) => {
           const part = sp.time === 'bonus' ? cur.bonus : cur.action
-          const off = !myTurn || !part || (sp.level > 0 && me.slots < 1)
+          const off = !myTurn || !part || (sp.level > 0 && !hasSlot(me, sp.level))
           return (
             <button key={sp.id} className={`act spell${mode === `spell:${sp.id}` ? ' on' : ''}`} aria-pressed={mode === `spell:${sp.id}`} aria-disabled={off}
               onClick={() => {
                 if (!myTurn) return
-                if (off) { setMsg(sp.level > 0 && me.slots < 1 ? 'No spell slots left' : sp.time === 'bonus' ? 'Bonus action already used' : 'Action already used'); return }
+                if (off) { setMsg(sp.level > 0 && !hasSlot(me, sp.level) ? 'No spell slots left' : sp.time === 'bonus' ? 'Bonus action already used' : 'Action already used'); return }
                 if (sp.aim === 'self') { act({ t: 'cast', spell: sp.id }); setMode('move'); return }
                 setMode(mode === `spell:${sp.id}` ? 'move' : `spell:${sp.id}`); setPreview(null)
               }}>
-              <GameIcon id={`spell.${sp.id}`} size={22} /><span>{spellName(sp.id)}</span>{sp.kind === 'bless' ? <small className="odds-line">+1d4 to hit · 3 allies</small> : sp.kind === 'mark' ? <small className="odds-line">+{sp.dice} on each hit</small> : sp.kind === 'heal' ? <OddsLine heal o={(() => { const [lo, hi] = diceRange(`${sp.dice}${sp.addMod && me.spellMod ? `+${me.spellMod}` : ''}`); return { lo, hi } })()} /> : <OddsLine o={bestOdds(s, me, (tg) => spellOdds(s, me, sp, tg), sp.dice)} />}<i className="act-badge">{sp.time === 'bonus' ? 'bonus' : sp.level ? 'slot' : 'free'}</i>
+              <GameIcon id={`spell.${sp.id}`} size={22} /><span>{spellName(sp.id)}</span>{sp.kind === 'bless' ? <small className="odds-line">+1d4 to hit · 3 allies</small> : sp.kind === 'mark' ? <small className="odds-line">+{sp.dice} on each hit</small> : sp.kind === 'area' || sp.kind === 'aura' ? <small className="odds-line">{diceRange(sp.dice).join('–')} · {sp.kind === 'aura' ? 'aura' : sp.shape}</small> : sp.kind === 'heal' ? <OddsLine heal o={(() => { const [lo, hi] = diceRange(`${sp.dice}${sp.addMod && me.spellMod ? `+${me.spellMod}` : ''}`); return { lo, hi } })()} /> : <OddsLine o={bestOdds(s, me, (tg) => spellOdds(s, me, sp, tg), sp.dice)} />}<i className="act-badge">{sp.time === 'bonus' ? 'bonus' : sp.level ? 'slot' : 'free'}</i>
             </button>
           )
         })}
@@ -739,7 +756,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
           </button>
         )}
         {me.smite && (
-          <button className={`act spell${cur.smiteArmed ? ' on' : ''}`} aria-pressed={!!cur.smiteArmed} aria-disabled={!myTurn || (!cur.smiteArmed && (me.slots < 1 || !cur.bonus))} onClick={() => myTurn && act({ t: 'smite' })}>
+          <button className={`act spell${cur.smiteArmed ? ' on' : ''}`} aria-pressed={!!cur.smiteArmed} aria-disabled={!myTurn || (!cur.smiteArmed && (!hasSlot(me, 1) || !cur.bonus))} onClick={() => myTurn && act({ t: 'smite' })}>
             <GameIcon id="spell.guiding-bolt" size={22} /><span>Divine Smite</span><small>{cur.smiteArmed ? 'on your next hit' : '+2d8 on a hit'}</small><i className="act-badge">bonus</i>
           </button>
         )}

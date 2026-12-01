@@ -7,7 +7,7 @@
 import { makeBoard, path, key, isBlocked, footprint, fits } from './board-core.js'
 import { monsterById } from './content/monsters.js'
 import { derive } from './engine/engine.js'
-import { heroUnit, monsterUnit, newFight, SIZES } from './rules-core.js'
+import { heroUnit, monsterUnit, newFight, SIZES, spendSlot } from './rules-core.js'
 import { avatarLook } from './engine/avatar.js'
 import { recommend, recommendAsi } from './engine/advice.js'
 import { weaponById, armorById } from './content/basics.js'
@@ -358,7 +358,7 @@ export function startRunFight(run, node, { seed = run.seed + hashId(node.id) + 3
     const l = avatarLook(mem.ch)
     u.look = { cls: mem.ch.classId, skin: `#${l.skin}`, hair: `#${l.hairColor}`, long: l.hair.startsWith('long') }
     u.maxSlots = u.slots
-    u.slots = Math.max(0, u.slots - (mem.used?.slots || 0))
+    for (let i = 0; i < (mem.used?.slots || 0); i++) { try { spendSlot(u, 1) } catch { break } } // spent slots stay spent until a camp
     u.heals = (u.heals || []).map((h) => ({ ...h, max: h.uses, uses: Math.max(0, h.uses - (mem.used?.heals?.[h.id] || 0)) }))
     if (mem.hp != null) u.hp = Math.max(1, Math.min(u.maxHp, mem.hp))
     return u

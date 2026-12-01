@@ -226,3 +226,33 @@ export function cone(b, from, toward, ft) {
   }
   return out
 }
+
+/** A sphere (radius in ft) around a cell: every cell within that many squares of it. */
+export function sphere(b, at, ft) {
+  const n = Math.round(ft / FT), out = []
+  for (let y = 0; y < b.h; y++) for (let x = 0; x < b.w; x++) if (distance(b, at, { x, y }) <= n) out.push({ x, y })
+  return out
+}
+/**
+ * A cube (side in ft) that starts at a creature's edge and goes towards `toward` (Thunderwave): on squares, the
+ * n × n block touching its cells on that side (or corner); on hexes, a wide cone of that length.
+ */
+export function cube(b, from, toward, ft) {
+  const n = Math.round(ft / FT)
+  if (b.kind === 'hex') return coneWide(b, from, toward, ft)
+  const xs = from.map((c) => c.x), ys = from.map((c) => c.y)
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys)
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2
+  const dx = Math.sign(Math.round(toward.x - cx)), dy = Math.sign(Math.round(toward.y - cy))
+  const span = (lo, hi, d) => (d > 0 ? [hi + 1, hi + n] : d < 0 ? [lo - n, lo - 1] : [Math.round((lo + hi) / 2) - Math.floor(n / 2), Math.round((lo + hi) / 2) - Math.floor(n / 2) + n - 1])
+  const [ax, bx] = span(x0, x1, dx || (dy ? 0 : 1)), [ay, by] = span(y0, y1, dy)
+  const out = []
+  for (let y = ay; y <= by; y++) for (let x = ax; x <= bx; x++) if (inBounds(b, { x, y })) out.push({ x, y })
+  return out
+}
+function coneWide(b, from, toward, ft) {
+  const keep = cone(b, from, toward, ft), seen = new Set(keep.map(key))
+  const o = from.reduce((m, c) => (distance(b, c, toward) < distance(b, m, toward) ? c : m))
+  for (const c of neighbors(b, o)) if (!seen.has(key(c)) && distance(b, c, toward) <= distance(b, o, toward)) { keep.push(c); seen.add(key(c)) }
+  return keep
+}

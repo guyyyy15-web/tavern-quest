@@ -5,7 +5,7 @@
 // A hurt animal (≤ 25% HP) runs for the edge. Heroes' bot: heal a friend who is down or low, Bless once, then attack.
 
 import { FT, key, parse, distance, adjacent, path, pathCost, hasCover, cone, sightBetween } from './board-core.js'
-import { current, foes, friends, moves, canAttack, blockers, spellTargets, gap, sizeOf, swingAllowed, cellsOf, alive } from './rules-core.js'
+import { current, foes, friends, moves, canAttack, blockers, spellTargets, gap, sizeOf, swingAllowed, cellsOf, alive, hasSlot, areaCells, caughtIn } from './rules-core.js'
 
 const best = (list, score) => list.reduce((b, x) => { const v = score(x); return v > b.v ? { x, v } : b }, { x: null, v: -Infinity }).x
 
@@ -29,20 +29,35 @@ function heroSpells(s, u) {
   if (u.side !== 'hero' || !u.spells?.length) return null
   // Healing Word / Cure Wounds: a friend who is down, or under a third
   for (const sp of u.spells.filter((x) => x.kind === 'heal')) {
-    if (u.slots < 1 || !(sp.time === 'bonus' ? u.bonus : u.action)) continue
+    if (!hasSlot(u, sp.level) || !(sp.time === 'bonus' ? u.bonus : u.action)) continue
     const who = spellTargets(s, u, sp).map((id) => s.units[id]).filter((t) => t.hp === 0 || t.hp <= t.maxHp / 3)
     if (who.length) return { t: 'cast', id: u.id, spell: sp.id, target: who.sort((a, b) => a.hp - b.hp)[0].id }
   }
   // Bless once, early, when friends are close
   const bless = u.spells.find((x) => x.kind === 'bless')
   if (bless && !u.conc && u.action && u.slots > 1 && s.round <= 2 && friends(s, u).some((f) => !f.ai && gap(s, u, f) * FT <= 30)) return { t: 'cast', id: u.id, spell: 'bless' }
+  // an area spell that catches two or more foes and no friend; Spirit Guardians when foes are close
+  if (u.action) {
+    for (const sp of u.spells.filter((x) => x.kind === 'area' && hasSlot(u, x.level)).sort((a, b) => b.level - a.level)) {
+      let pick = null, pv = 0
+      for (const h of foes(s, u)) {
+        if (sp.shape === 'sphere' && gap(s, u, h) * FT > sp.range) continue
+        const who = caughtIn(s, u, sp, areaCells(s, u, sp, h.pos))
+        const foesIn = who.filter((x) => x.side !== u.side).length, friendsIn = who.filter((x) => x.side === u.side).length
+        if (foesIn >= 2 && friendsIn === 0 && foesIn > pv) { pv = foesIn; pick = h.pos }
+      }
+      if (pick) return { t: 'cast', id: u.id, spell: sp.id, at: pick }
+    }
+    const sg = u.spells.find((x) => x.kind === 'aura')
+    if (sg && !u.conc && hasSlot(u, sg.level) && foes(s, u).filter((h) => gap(s, u, h) <= 3).length >= 1) return { t: 'cast', id: u.id, spell: sg.id }
+  }
   // Hunter's Mark / Hex early, on the nearest foe in range
   const mark = u.spells.find((x) => x.kind === 'mark')
   if (mark && !u.conc && u.bonus && u.slots > 0) { const t = spellTargets(s, u, mark); if (t.length) return { t: 'cast', id: u.id, spell: mark.id, target: t.sort((a, b) => gap(s, u, s.units[a]) - gap(s, u, s.units[b]))[0] } }
   // a damage cantrip or Guiding Bolt when no weapon reaches
   if (u.action && !attackNow(s, u)) {
     for (const sp of u.spells.filter((x) => x.aim === 'foe' && x.kind !== 'mark' && x.time !== 'bonus').sort((a, b) => a.level - b.level)) {
-      if (sp.level > 0 && u.slots < 2) continue
+      if (sp.level > 0 && !hasSlot(u, sp.level)) continue
       const t = spellTargets(s, u, sp)
       if (t.length) return { t: 'cast', id: u.id, spell: sp.id, target: t.sort((a, b) => s.units[a].hp - s.units[b].hp)[0] }
     }

@@ -939,6 +939,7 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .fx-dust { animation: fx-dust ease-out forwards; }
 .fx-area { animation: fx-area ease-out forwards; }
 @keyframes fx-area { 0% { opacity: 0; } 25% { opacity: .55; } 70% { opacity: .45; } 100% { opacity: 0; } }
+.aim-cell { fill: rgba(255, 140, 60, .35); stroke: #ffb070; stroke-width: 1.4; stroke-dasharray: 3 2; pointer-events: none; }
 .web-over { fill: none; stroke: #f4f1e8; stroke-width: 1.3; opacity: .85; pointer-events: none; }
 .para-over { fill: none; stroke: #f2d04a; stroke-width: 1.8; stroke-linecap: round; pointer-events: none; animation: target-pulse 1s ease-in-out infinite; }
 .token.prone .mini-body { transform: rotate(-60deg) translate(-3px, 4px); }

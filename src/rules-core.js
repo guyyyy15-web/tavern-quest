@@ -10,7 +10,7 @@
 // spells (Sacred Flame, Guiding Bolt, Healing Word, Bless with concentration), a hurt beast runs off at the edge.
 
 import { rollDice, diceNeeded } from './dice.js'
-import { FT, key, same, distance, adjacent, reachable, path, pathCost, lineOfSight, hasCover, highGround, inBounds, footprint, cellDistance, sightBetween, coverBetween, cone } from './board-core.js'
+import { FT, key, same, distance, adjacent, reachable, path, pathCost, lineOfSight, hasCover, highGround, inBounds, footprint, cellDistance, sightBetween, coverBetween, cone, sphere, cube, fits } from './board-core.js'
 import { MONSTER_ACTIONS, MONSTER_SAVES } from './content/monster-actions.js'
 
 // --- seeded random (mulberry32): the state keeps the number, so a fight can be replayed from its seed ---
@@ -53,6 +53,33 @@ export const BOARD_SPELLS = {
   'magic-missile': { kind: 'auto', time: 'action', level: 1, range: 120, dice: '3d4+3', type: 'force', aim: 'foe' },
   'hunters-mark': { kind: 'mark', time: 'bonus', level: 1, range: 90, dice: '1d6', type: 'force', aim: 'foe', conc: true, weaponOnly: true },
   hex: { kind: 'mark', time: 'bonus', level: 1, range: 90, dice: '1d6', type: 'necrotic', aim: 'foe', conc: true },
+  // areas (SRD 5.2): every creature in it saves, half damage on a success, one damage roll for all (friends too)
+  'burning-hands': { kind: 'area', shape: 'cone', size: 15, time: 'action', level: 1, range: 15, save: 'DEX', dice: '3d6', type: 'fire', aim: 'area' },
+  thunderwave: { kind: 'area', shape: 'cube', size: 15, time: 'action', level: 1, range: 15, save: 'CON', dice: '2d8', type: 'thunder', aim: 'area', push: 10 },
+  shatter: { kind: 'area', shape: 'sphere', size: 10, time: 'action', level: 2, range: 60, save: 'CON', dice: '3d8', type: 'thunder', aim: 'area' },
+  fireball: { kind: 'area', shape: 'sphere', size: 20, time: 'action', level: 3, range: 150, save: 'DEX', dice: '8d6', type: 'fire', aim: 'area' },
+  // Spirit Guardians: a 15-ft aura while concentrating; foes in it move at half speed and save at the end of their turns
+  'spirit-guardians': { kind: 'aura', size: 15, time: 'action', level: 3, range: 0, save: 'WIS', dice: '3d8', type: 'radiant', aim: 'self', conc: true },
+}
+/** The cells a spell's area covers when aimed at `at` (a cone or cube from the caster, or a sphere around a point). */
+export function areaCells(s, u, sp, at) {
+  if (sp.shape === 'cone') return cone(s.board, cellsOf(s, u), at, sp.size)
+  if (sp.shape === 'cube') return cube(s.board, cellsOf(s, u), at, sp.size)
+  return sphere(s.board, at, sp.size)
+}
+/** Who an area catches (friends too; a cone or cube leaves out the caster). */
+export function caughtIn(s, u, sp, cells) {
+  const ks = new Set(cells.map(key))
+  return Object.values(s.units).filter((v) => alive(v) && !(v.id === u.id && sp.shape !== 'sphere') && cellsOf(s, v).some((c) => ks.has(key(c))))
+}
+/** The foe's Spirit Guardians this unit stands in, if any (the caster). */
+export const inAura = (s, u) => Object.values(s.units).find((g) => g.aura && g.conc === 'spirit-guardians' && alive(g) && g.side !== u.side && gap(s, g, u) * FT <= g.aura.size) || null
+/** Spell slots by level: casting a spell of a level takes the lowest slot of that level or higher. */
+export const hasSlot = (u, level = 1) => (u.slotsBy ? Object.entries(u.slotsBy).some(([L, n]) => Number(L) >= level && n > 0) : u.slots > 0)
+export function spendSlot(u, level = 1) {
+  if (u.slotsBy) { for (let L = level; L <= 9; L++) if ((u.slotsBy[L] || 0) > 0) { u.slotsBy[L]--; u.slots--; return L } }
+  else if (u.slots > 0) { u.slots--; return level }
+  throw new Error('No spell slots left')
 }
 /** A damage cantrip at a character level: its dice grow at 5, 11 and 17 (Eldritch Blast fires more beams instead). */
 export function scaleCantrip(sp, level = 1) {
@@ -69,6 +96,9 @@ export function heroUnit({ id, name, d, pos, icon = null, charId = null, ch = nu
   // spell slots of any level (and a warlock's pact slots): the board's spells are level 1, so any slot casts them
   const slotRes = (d.resources || []).filter((r) => /^slot-\d$/.test(r.id) || r.id === 'pact-slots')
   const slots = slotRes.length ? { max: slotRes.reduce((t, r) => t + r.max, 0), used: slotRes.reduce((t, r) => t + (r.used || 0), 0) } : null
+  const slotsBy = {}
+  for (const r of slotRes) { const L = r.id === 'pact-slots' ? (r.level || Math.min(5, Math.ceil((d.level || 1) / 2))) : Number(r.id.slice(5)); slotsBy[L] = (slotsBy[L] || 0) + Math.max(0, r.max - (r.used || 0)) }
+  const topSlot = Math.max(0, ...Object.keys(slotsBy).map(Number))
   const res = (id) => (d.resources || []).find((r) => r.id === id)
   const left = (id) => { const r = res(id); return r ? Math.max(0, r.max - (r.used || 0)) : 0 }
   const cls = ch?.classId || d.cls?.id
@@ -95,7 +125,7 @@ export function heroUnit({ id, name, d, pos, icon = null, charId = null, ch = nu
     }),
     sneak: sneak || null,
     cunning: (d.actions || []).some((a) => a.id === 'cunning-action'),
-    spells: sc ? [...new Set([...known, ...(cls === 'ranger' ? ['hunters-mark'] : [])])].filter((sid) => BOARD_SPELLS[sid]).map((sid) => scaleCantrip({ id: sid, ...BOARD_SPELLS[sid] }, d.level || 1)) : [],
+    spells: sc ? [...new Set([...known, ...(cls === 'ranger' ? ['hunters-mark'] : [])])].filter((sid) => BOARD_SPELLS[sid] && BOARD_SPELLS[sid].level <= topSlot).map((sid) => scaleCantrip({ id: sid, ...BOARD_SPELLS[sid] }, d.level || 1)) : [],
     level: d.level || 1, classId: cls,
     // the turn's features: Extra Attack, Action Surge, Rage, the paladin's smite, the monk's bonus Unarmed Strike
     perAction: d.attacksPerAction || 1,
@@ -104,7 +134,7 @@ export function heroUnit({ id, name, d, pos, icon = null, charId = null, ch = nu
     smite: cls === 'paladin' && (d.level || 1) >= 2 || undefined,
     martial: isAct('ma-bonus') || undefined,
     spellAttack: sc?.attack?.value ?? 0, spellDC: sc?.dc?.value ?? 10, spellMod: sc?.mod ?? 0,
-    slots: slots ? Math.max(0, slots.max - (slots.used || 0)) : 0,
+    slots: slots ? Math.max(0, slots.max - (slots.used || 0)) : 0, slotsBy,
   }
 }
 
@@ -182,6 +212,7 @@ function startTurn(s, events) {
   // Prone: standing up costs half the speed. Restrained (a web): no moving. Paralyzed: no moving, no actions.
   if (u.prone && !u.paralyzed) { u.prone = false; u.ft = Math.floor(u.ft / 2); events.push({ t: 'stand', id: u.id }) }
   if (u.restrained) u.ft = 0
+  if (inAura(s, u)) u.ft = Math.floor(u.ft / 2) // Spirit Guardians: half speed in the aura
   if (u.paralyzed) { u.ft = 0; u.action = false; u.bonus = false; events.push({ t: 'paralyzed', id: u.id }) }
   // Recharge 5–6: a d6 at the start of its turn
   const rnd = rngFrom(s)
@@ -254,7 +285,7 @@ export function damageExpr(u, a, t, sneak, mode) {
   if (smiteReady(u, a)) e += `+${['undead', 'fiend'].includes(t.type) ? '3d8' : '2d8'}`
   return e
 }
-const smiteReady = (u, a) => !!(u.smiteArmed && u.bonus && u.slots > 0 && a.weapon && a.melee && !a.rangedUse)
+const smiteReady = (u, a) => !!(u.smiteArmed && u.bonus && hasSlot(u, 1) && a.weapon && a.melee && !a.rangedUse)
 
 /** What the phone needs to throw dice before the attack: the d20s (2 with advantage/disadvantage). */
 export function attackPlan(s, intent) {
@@ -295,7 +326,7 @@ function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak
     const r = rollDice(expr, { crit: o.crit, rng: rnd, faces: take(q, expr, o.crit) })
     e.damage = Math.max(0, r.total); e.dmgFaces = r.rolls.flatMap((g) => g.faces); e.type = a.type
     if (sneak) { u.sneakUsed = true; e.sneak = true }
-    if (smite) { u.bonus = false; u.slots--; u.smiteArmed = false; e.smite = true }
+    if (smite) { u.bonus = false; spendSlot(u, 1); u.smiteArmed = false; e.smite = true }
     if (u.raging && a.weapon && a.melee && !a.rangedUse) e.rage = true
     // Rage: half damage from bludgeoning, piercing and slashing
     if (t.raging && ['bludgeoning', 'piercing', 'slashing'].includes(a.type)) { e.damage = Math.floor(e.damage / 2); e.resisted = true }
@@ -351,6 +382,7 @@ function endConcentration(s, u, events) {
   u.conc = null
   for (const o of Object.values(s.units)) if (o.blessed === u.id) o.blessed = null
   u.markTarget = null
+  u.aura = null
   events.push({ t: 'conc-end', id: u.id, spell: was })
 }
 
@@ -486,7 +518,7 @@ export function apply(prev, intent) {
   } else if (intent.t === 'smite') {
     // Divine Smite ready: the next melee weapon hit this turn spends a slot and the bonus action (+2d8 radiant, +1d8 vs undead and fiends)
     if (!u.smite) throw new Error('Only paladins smite')
-    if (!u.smiteArmed && (u.slots < 1 || !u.bonus)) throw new Error(u.slots < 1 ? 'No spell slots left' : 'Bonus action already used')
+    if (!u.smiteArmed && (!hasSlot(u, 1) || !u.bonus)) throw new Error(!hasSlot(u, 1) ? 'No spell slots left' : 'Bonus action already used')
     u.smiteArmed = !u.smiteArmed
     events.push({ t: 'smite-ready', id: u.id, on: u.smiteArmed })
   } else if (intent.t === 'heal') {
@@ -504,7 +536,46 @@ export function apply(prev, intent) {
     if (!sp) throw new Error('Not a spell you know')
     const part = sp.time === 'bonus' ? 'bonus' : 'action'
     if (!u[part]) throw new Error(part === 'bonus' ? 'Bonus action already used' : 'Action already used')
-    if (sp.level > 0 && u.slots < 1) throw new Error('No spell slots left')
+    if (sp.level > 0 && !hasSlot(u, sp.level)) throw new Error('No spell slots left')
+    if (sp.kind === 'area') {
+      const at = intent.at
+      if (!at || !inBounds(s.board, at)) throw new Error('Pick a spot')
+      if (sp.shape === 'sphere' && (cellDistance(s.board, cellsOf(s, u), [at]) * FT > sp.range || !sightBetween(s.board, cellsOf(s, u), [at]))) throw new Error('Out of range')
+      u[part] = false
+      if (sp.level > 0) spendSlot(u, sp.level)
+      const name = sp.id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())
+      const cells = areaCells(s, u, sp, at)
+      events.push({ t: 'area', id: u.id, spell: sp.id, name, cells: cells.map(key), type: sp.type, shape: sp.shape, at })
+      const r = rollDice(sp.dice, { rng: rnd, faces: take(q, sp.dice) })
+      for (const v of caughtIn(s, u, sp, cells)) {
+        const fails = v.paralyzed && (sp.save === 'DEX' || sp.save === 'STR')
+        const d20 = v.restrained && sp.save === 'DEX' ? Math.min(face(20), face(20)) : face(20)
+        const total = d20 + (v.saves?.[sp.save] ?? 0), saved = !fails && total >= u.spellDC
+        const dmg = saved ? Math.floor(r.total / 2) : r.total
+        events.push({ t: 'save', id: v.id, by: u.id, spell: name, ability: sp.save, roll: d20, total, dc: u.spellDC, saved, damage: dmg, type: sp.type, area: true })
+        hurt(s, v, dmg, u, ctx, { type: sp.type })
+        // Thunderwave: pushed 10 ft away on a failed save (as far as the way is open)
+        if (sp.push && !saved && alive(v)) {
+          const o = cellsOf(s, u)[0], dx = Math.sign(v.pos.x - o.x), dy = Math.sign(v.pos.y - o.y)
+          const others = new Set(Object.values(s.units).filter((x) => x.id !== v.id && alive(x)).flatMap((x) => cellsOf(s, x).map(key)))
+          let to = v.pos
+          for (let k = 0; k < sp.push / FT; k++) { const n = { x: to.x + dx, y: to.y + dy }; if (!fits(s.board, n, sizeOf(v), others)) break; to = n }
+          if (!same(to, v.pos)) { v.pos = to; events.push({ t: 'pushed', id: v.id, to }) }
+        }
+      }
+      checkOver(s, events)
+      push(s, events)
+      return { state: s, events }
+    }
+    if (sp.kind === 'aura') {
+      if (u.conc) endConcentration(s, u, events)
+      u[part] = false
+      spendSlot(u, sp.level)
+      u.conc = sp.id; u.aura = { size: sp.size, save: sp.save, dice: sp.dice, type: sp.type, dc: u.spellDC, name: 'Spirit Guardians' }
+      events.push({ t: 'aura', id: u.id, name: 'Spirit Guardians' })
+      push(s, events)
+      return { state: s, events }
+    }
     const t = intent.target ? s.units[intent.target] : u
     if (!t) throw new Error('Pick a target')
     if (sp.aim === 'foe' && (t.side === u.side || !alive(t))) throw new Error('Pick an enemy')
@@ -513,7 +584,7 @@ export function apply(prev, intent) {
     if (ft > sp.range) throw new Error('Out of range')
     if (sp.aim === 'foe' && !sightBetween(s.board, cellsOf(s, u), cellsOf(s, t))) throw new Error('No line of sight')
     u[part] = false
-    if (sp.level > 0) u.slots--
+    if (sp.level > 0) spendSlot(u, sp.level)
     const name = sp.id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())
     events.push({ t: 'cast', id: u.id, spell: sp.id, name, target: t.id })
     if (sp.kind === 'save') {
@@ -556,6 +627,16 @@ export function apply(prev, intent) {
     }
   } else if (intent.t === 'end') {
     events.push({ t: 'end', id: u.id })
+    // Spirit Guardians: a foe that ends its turn in the aura saves (WIS), 3d8 or half
+    const g = inAura(s, u)
+    if (g && alive(u)) {
+      const roll = face(20), total = roll + (u.saves?.[g.aura.save] ?? 0), saved = total >= g.aura.dc
+      const r = rollDice(g.aura.dice, { rng: rnd, faces: take(q, g.aura.dice) })
+      const dmg = saved ? Math.floor(r.total / 2) : r.total
+      events.push({ t: 'save', id: u.id, by: g.id, spell: g.aura.name, ability: g.aura.save, roll, total, dc: g.aura.dc, saved, damage: dmg, type: g.aura.type, area: true })
+      hurt(s, u, dmg, g, ctx, { type: g.aura.type })
+      checkOver(s, events)
+    }
     if (u.paralyzed) { u.paralyzed = false; events.push({ t: 'unparalyzed', id: u.id }) } // until the end of its next turn
     let guard = s.order.length
     do {
