@@ -134,6 +134,8 @@ export function RunView({ chars, throwOn, onBack }) {
   useBack(() => onBack?.(), !fight) // Back on the map: to the quests
   useBack(() => setFight(null), !!fight) // Back in a fight: to the map (the fight waits)
   useMotionClass(fastMotion)
+  // every hook before the early returns below (the fight, no run yet)
+  useEffect(() => { if (run?.loot?.length) feel('coins') }, [run?.loot?.length])
 
   if (fight) {
     return <Board key={fight.key} c={fight.c} start={fight.start} throwOn={throwOn} run
@@ -168,7 +170,6 @@ export function RunView({ chars, throwOn, onBack }) {
     })
   }
   const pick = (node) => setSheet({ kind: 'stop', node })
-  useEffect(() => { if (run?.loot?.length) feel('coins') }, [run?.loot?.length])
   /** Resolve an event option (with a check's hero and d20 when it has one). */
   const settle = (sh, option, check) => {
     const r = chooseEvent(sh.run, option, maxHpOf, check)

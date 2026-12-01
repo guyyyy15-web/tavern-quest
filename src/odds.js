@@ -41,7 +41,7 @@ export function spellOdds(s, u, sp, t) {
   if (!spellTargets(s, u, sp).includes(t.id)) return null
   const [lo, hi] = diceRange(`${sp.dice}${sp.addMod && u.spellMod ? `+${u.spellMod}` : ''}`)
   if (sp.kind === 'heal') return { ...result(lo, hi, null), heal: true }
-  if (sp.kind === 'auto') return { ...result(lo, hi, 1), word: 'Sure' }
+  if (sp.kind === 'auto') return { ...result(lo * (sp.darts || 1), hi * (sp.darts || 1), 1), word: 'Sure' } // all the darts on one creature
   if (sp.kind === 'mark') return { ...result(1, 6, null), mark: true }
   if (sp.kind === 'area' || sp.kind === 'aura') return null
   if (sp.kind === 'save') return result(lo, hi, failChance(u.spellDC, t.saves?.[sp.save] ?? 0))

@@ -49,9 +49,9 @@ export const BOARD_SPELLS = {
   'produce-flame': { kind: 'attack', time: 'action', level: 0, range: 60, dice: '1d8', type: 'fire', aim: 'foe' },
   'shocking-grasp': { kind: 'attack', time: 'action', level: 0, range: 5, dice: '1d8', type: 'lightning', aim: 'foe', noReaction: true },
   'vicious-mockery': { kind: 'save', time: 'action', level: 0, range: 60, save: 'WIS', dice: '1d6', type: 'psychic', aim: 'foe', mocks: true },
-  'chromatic-orb': { kind: 'attack', time: 'action', level: 1, range: 90, dice: '3d8', type: 'fire', aim: 'foe' },
-  'magic-missile': { kind: 'auto', time: 'action', level: 1, range: 120, dice: '3d4+3', type: 'force', aim: 'foe' },
-  'hunters-mark': { kind: 'mark', time: 'bonus', level: 1, range: 90, dice: '1d6', type: 'force', aim: 'foe', conc: true, weaponOnly: true },
+  'chromatic-orb': { kind: 'attack', time: 'action', level: 1, range: 90, dice: '3d8', type: 'fire', aim: 'foe', leaps: 1 },
+  'magic-missile': { kind: 'auto', time: 'action', level: 1, range: 120, dice: '1d4+1', darts: 3, type: 'force', aim: 'foe' },
+  'hunters-mark': { kind: 'mark', time: 'bonus', level: 1, range: 90, dice: '1d6', type: 'force', aim: 'foe', conc: true },
   hex: { kind: 'mark', time: 'bonus', level: 1, range: 90, dice: '1d6', type: 'necrotic', aim: 'foe', conc: true },
   // areas (SRD 5.2): every creature in it saves, half damage on a success, one damage roll for all (friends too)
   'burning-hands': { kind: 'area', shape: 'cone', size: 15, time: 'action', level: 1, range: 15, save: 'DEX', dice: '3d6', type: 'fire', aim: 'area' },
@@ -74,6 +74,15 @@ export function caughtIn(s, u, sp, cells) {
 }
 /** The foe's Spirit Guardians this unit stands in, if any (the caster). */
 export const inAura = (s, u) => Object.values(s.units).find((g) => g.aura && g.conc === 'spirit-guardians' && alive(g) && g.side !== u.side && gap(s, g, u) * FT <= g.aura.size) || null
+/**
+ * One saving throw: d20 + the save bonus, + 1d4 while Blessed (SRD: Bless adds to attack rolls and saves); `dis` rolls
+ * two d20s and keeps the lower. → { roll, bless, total }
+ */
+export function saveRoll(v, ability, face, { dis = false } = {}) {
+  const roll = dis ? Math.min(face(20), face(20)) : face(20)
+  const bless = v.blessed ? face(4) : 0
+  return { roll, bless: bless || undefined, total: roll + bless + (v.saves?.[ability] ?? 0) }
+}
 /** Spell slots by level: casting a spell of a level takes the lowest slot of that level or higher. */
 export const hasSlot = (u, level = 1) => (u.slotsBy ? Object.entries(u.slotsBy).some(([L, n]) => Number(L) >= level && n > 0) : u.slots > 0)
 export function spendSlot(u, level = 1) {
@@ -208,6 +217,7 @@ function startTurn(s, events) {
   u.ft = Math.max(0, u.speed - (u.slowed || 0)); u.slowed = 0 // Ray of Frost: 10 ft less until then
   u.action = true; u.bonus = true; u.reaction = true; u.dashed = false; u.disengaged = false; u.sneakUsed = false
   u.attacksLeft = 0; u.surged = false; u.smiteArmed = false; u.walked = 0; u.multiUsed = []
+  for (const o of Object.values(s.units)) if (o.marked?.by === u.id && o.marked.until === 'start') o.marked = false
   events.push({ t: 'turn', id: u.id, round: s.round })
   // Prone: standing up costs half the speed. Restrained (a web): no moving. Paralyzed: no moving, no actions.
   if (u.prone && !u.paralyzed) { u.prone = false; u.ft = Math.floor(u.ft / 2); events.push({ t: 'stand', id: u.id }) }
@@ -280,7 +290,7 @@ export function damageExpr(u, a, t, sneak, mode) {
   if (u.advExtra && mode === 'adv') e += `+${u.advExtra}`
   if (a.charge && (u.walked || 0) >= 20) e += `+${a.charge.dice}` // a charge: 20+ ft of moving first
   if (sneak) e += `+${u.sneak}`
-  if (u.markTarget === t.id && u.conc && (!u.markWeaponOnly || a.weapon)) e += `+${u.markDice}`
+  if (u.markTarget === t.id && u.conc) e += `+${u.markDice}` // Hunter's Mark / Hex: any hit with an attack roll
   if (u.raging && a.weapon && a.melee && !a.rangedUse) e += `+${u.rage.bonus}`
   if (smiteReady(u, a)) e += `+${['undead', 'fiend'].includes(t.type) ? '3d8' : '2d8'}`
   return e
@@ -330,18 +340,18 @@ function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak
     if (u.raging && a.weapon && a.melee && !a.rangedUse) e.rage = true
     // Rage: half damage from bludgeoning, piercing and slashing
     if (t.raging && ['bludgeoning', 'piercing', 'slashing'].includes(a.type)) { e.damage = Math.floor(e.damage / 2); e.resisted = true }
-    if (a.marks) t.marked = true
+    if (a.marks) t.marked = { by: u.id, until: 'end', age: 0 } // Guiding Bolt: until the end of the caster's next turn
     events.push(e)
     hurt(s, t, e.damage, u, { face, events }, { type: a.type, crit: o.crit })
     // what the hit does besides damage
     if (alive(t)) {
       if ((a.prone && sizeOf(t) <= a.prone) || (charged && a.charge.prone && sizeOf(t) <= a.charge.prone)) { t.prone = true; events.push({ t: 'prone', id: t.id, by: u.id }) }
-      if (a.exposes) { t.marked = true; events.push({ t: 'exposed', id: t.id, by: u.id }) }
+      if (a.exposes) { t.marked = { by: u.id, until: 'start' }; events.push({ t: 'exposed', id: t.id, by: u.id }) } // a worg: until the start of its next turn
       if (a.drain) { t.maxHp = Math.max(1, t.maxHp - e.damage); t.hp = Math.min(t.hp, t.maxHp); events.push({ t: 'drained', id: t.id, by: u.id, amount: e.damage }) }
       if (a.save && t.type !== 'undead') {
-        const roll = face(20), total = roll + (t.saves?.[a.save.ability] ?? 0), saved = total >= a.save.dc
+        const sv = saveRoll(t, a.save.ability, face), saved = sv.total >= a.save.dc
         if (!saved) t[a.save.cond] = true
-        events.push({ t: 'cond', id: t.id, by: u.id, cond: a.save.cond, ability: a.save.ability, roll, total, dc: a.save.dc, saved })
+        events.push({ t: 'cond', id: t.id, by: u.id, cond: a.save.cond, ability: a.save.ability, ...sv, dc: a.save.dc, saved })
       }
     }
     // Rampage (gnoll, once a fight): after hurting a creature that was already Bloodied, one more Rend
@@ -358,8 +368,8 @@ function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak
 function hurt(s, t, dmg, by, { face, events }, info = {}) {
   // Undead Fortitude: dropped to 0 by anything but radiant damage or a critical hit, a CON save (DC 5 + the damage) leaves 1 HP
   if (t.hp - dmg <= 0 && t.hp > 0 && t.traits?.includes('fortitude') && info.type !== 'radiant' && !info.crit) {
-    const roll = face(20), total = roll + (t.saves?.CON ?? 0), dc = 5 + dmg
-    if (total >= dc) { t.hp = 1; events.push({ t: 'fortitude', id: t.id, roll, total, dc }); return }
+    const sv = saveRoll(t, 'CON', face), dc = 5 + dmg
+    if (sv.total >= dc) { t.hp = 1; events.push({ t: 'fortitude', id: t.id, ...sv, dc }); return }
   }
   t.hp = Math.max(0, t.hp - dmg)
   if (t.hp === 0) {
@@ -371,9 +381,9 @@ function hurt(s, t, dmg, by, { face, events }, info = {}) {
   }
   if (t.conc) {
     const dc = Math.min(30, Math.max(10, Math.floor(dmg / 2)))
-    const roll = face(20), total = roll + (t.saves?.CON ?? 0)
-    events.push({ t: 'conc', id: t.id, dc, roll, total, kept: total >= dc })
-    if (total < dc) endConcentration(s, t, events)
+    const sv = saveRoll(t, 'CON', face)
+    events.push({ t: 'conc', id: t.id, dc, ...sv, kept: sv.total >= dc })
+    if (sv.total < dc) endConcentration(s, t, events)
   }
   if (t.beast && t.side === 'enemy' && t.hp <= t.maxHp / 4 && !t.fleeing) { t.fleeing = true; events.push({ t: 'flee', id: t.id }) }
 }
@@ -471,10 +481,9 @@ export function apply(prev, intent) {
     for (const v of Object.values(s.units)) {
       if (v.id === u.id || !alive(v) || !cellsOf(s, v).some((c) => inCone.has(key(c)))) continue
       const fails = v.paralyzed && (br.save === 'DEX' || br.save === 'STR')
-      const d20 = v.restrained && br.save === 'DEX' ? Math.min(face(20), face(20)) : face(20)
-      const total = d20 + (v.saves?.[br.save] ?? 0), saved = !fails && total >= br.dc
+      const sv = saveRoll(v, br.save, face, { dis: v.restrained && br.save === 'DEX' }), saved = !fails && sv.total >= br.dc
       const dmg = saved ? Math.floor(r.total / 2) : r.total
-      events.push({ t: 'save', id: v.id, by: u.id, spell: br.name, ability: br.save, roll: d20, total, dc: br.dc, saved, damage: dmg, type: br.type, area: true })
+      events.push({ t: 'save', id: v.id, by: u.id, spell: br.name, ability: br.save, ...sv, dc: br.dc, saved, damage: dmg, type: br.type, area: true })
       hurt(s, v, dmg, u, ctx, { type: br.type })
     }
     checkOver(s, events)
@@ -486,10 +495,9 @@ export function apply(prev, intent) {
     if (!tg || !alive(tg) || tg.side === u.side) throw new Error('Pick an enemy')
     if (gap(s, u, tg) * FT > w.range || !sightBetween(s.board, cellsOf(s, u), cellsOf(s, tg))) throw new Error('Out of range')
     u.action = false; w.ready = false
-    const d20 = tg.restrained ? Math.min(face(20), face(20)) : face(20)
-    const total = d20 + (tg.saves?.DEX ?? 0), saved = total >= w.dc
+    const sv = saveRoll(tg, 'DEX', face, { dis: !!tg.restrained }), saved = sv.total >= w.dc
     if (!saved) tg.restrained = { hp: 5 }
-    events.push({ t: 'web', id: u.id, target: tg.id, roll: d20, total, dc: w.dc, saved })
+    events.push({ t: 'web', id: u.id, target: tg.id, ...sv, dc: w.dc, saved })
   } else if (intent.t === 'break') {
     // tear a web (AC 10, 5 HP; fire does double): yourself, or a friend next to you; it takes the action
     const tg = s.units[intent.target || u.id]
@@ -563,10 +571,9 @@ export function apply(prev, intent) {
       const r = rollDice(sp.dice, { rng: rnd, faces: take(q, sp.dice) })
       for (const v of caughtIn(s, u, sp, cells)) {
         const fails = v.paralyzed && (sp.save === 'DEX' || sp.save === 'STR')
-        const d20 = v.restrained && sp.save === 'DEX' ? Math.min(face(20), face(20)) : face(20)
-        const total = d20 + (v.saves?.[sp.save] ?? 0), saved = !fails && total >= u.spellDC
+        const sv = saveRoll(v, sp.save, face, { dis: v.restrained && sp.save === 'DEX' }), saved = !fails && sv.total >= u.spellDC
         const dmg = saved ? Math.floor(r.total / 2) : r.total
-        events.push({ t: 'save', id: v.id, by: u.id, spell: name, ability: sp.save, roll: d20, total, dc: u.spellDC, saved, damage: dmg, type: sp.type, area: true })
+        events.push({ t: 'save', id: v.id, by: u.id, spell: name, ability: sp.save, ...sv, dc: u.spellDC, saved, damage: dmg, type: sp.type, area: true })
         hurt(s, v, dmg, u, ctx, { type: sp.type })
         // Thunderwave: pushed 10 ft away on a failed save (as far as the way is open)
         if (sp.push && !saved && alive(v)) {
@@ -590,6 +597,19 @@ export function apply(prev, intent) {
       push(s, events)
       return { state: s, events }
     }
+    // Magic Missile's darts and Eldritch Blast's beams may go to different creatures (intent.targets, one per dart/beam)
+    const shots = sp.darts || (sp.beams > 1 ? sp.beams : 0)
+    const list = shots ? (Array.isArray(intent.targets) && intent.targets.length ? intent.targets : [intent.target]).slice(0, shots) : null
+    if (list) {
+      while (list.length < shots) list.push(list[list.length - 1])
+      for (const id of new Set(list)) {
+        const x = s.units[id]
+        if (!x || x.side === u.side || !alive(x)) throw new Error('Pick enemies')
+        if (gap(s, u, x) * FT > sp.range) throw new Error('Out of range')
+        if (!sightBetween(s.board, cellsOf(s, u), cellsOf(s, x))) throw new Error('No line of sight')
+      }
+      intent = { ...intent, target: list[0] }
+    }
     const t = intent.target ? s.units[intent.target] : u
     if (!t) throw new Error('Pick a target')
     if (sp.aim === 'foe' && (t.side === u.side || !alive(t))) throw new Error('Pick an enemy')
@@ -598,34 +618,55 @@ export function apply(prev, intent) {
     if (ft > sp.range) throw new Error('Out of range')
     if (sp.aim === 'foe' && !sightBetween(s.board, cellsOf(s, u), cellsOf(s, t))) throw new Error('No line of sight')
     u[part] = false
-    if (sp.level > 0) spendSlot(u, sp.level)
+    // moving a Hunter's Mark or Hex whose creature has dropped: a bonus action, no new slot
+    const moving = sp.kind === 'mark' && u.conc === sp.id && u.markTarget && !alive(s.units[u.markTarget])
+    if (sp.level > 0 && !moving) spendSlot(u, sp.level)
     const name = sp.id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())
     events.push({ t: 'cast', id: u.id, spell: sp.id, name, target: t.id })
     if (sp.kind === 'save') {
-      const roll = face(20), total = roll + (t.saves?.[sp.save] ?? 0)
-      const saved = total >= u.spellDC
-      const e = { t: 'save', id: t.id, by: u.id, spell: name, ability: sp.save, roll, total, dc: u.spellDC, saved }
+      const sv = saveRoll(t, sp.save, face, { dis: t.restrained && sp.save === 'DEX' })
+      const saved = sv.total >= u.spellDC
+      const e = { t: 'save', id: t.id, by: u.id, spell: name, ability: sp.save, ...sv, dc: u.spellDC, saved }
       if (!saved) { const r = rollDice(sp.dice, { rng: rnd, faces: take(q, sp.dice) }); e.damage = r.total; e.type = sp.type; if (sp.mocks) { t.mocked = true; e.mocked = true } }
       events.push(e)
       if (!saved) hurt(s, t, e.damage, u, ctx)
     } else if (sp.kind === 'attack') {
-      const dis = foes(s, u).some((o) => gap(s, u, o) === 1), high = highGround(s.board, u.pos, t.pos), adv = t.marked || high
+      const dis = foes(s, u).some((o) => gap(s, u, o) === 1) || !!u.prone || !!u.restrained || !!u.mocked, high = highGround(s.board, u.pos, t.pos), adv = t.marked || high
       const c = { mode: adv && dis ? 'normal' : dis ? 'dis' : adv ? 'adv' : 'normal', high, cover: sp.ignoresCover ? 0 : (coverBetween(s.board, cellsOf(s, u), cellsOf(s, t)) ? 2 : 0) }
-      for (let beam = 0; beam < (sp.beams || 1) && alive(t); beam++) {
-        const hit = strike(s, u, t, { name, toHit: u.spellAttack, damage: sp.dice, type: sp.type, marks: sp.marks, melee: sp.range <= 5 }, { ...c, ...ctx })
-        if (hit && sp.slows) t.slowed = sp.slows
-        if (hit && sp.noReaction) t.reaction = false
+      // one attack roll per beam, each at its own target (a beam whose target has dropped goes to the next one chosen)
+      const aims = list || [t.id]
+      const hitOnce = (x, mode) => {
+        const cx = x.id === t.id ? c : { ...c, high: highGround(s.board, u.pos, x.pos), cover: sp.ignoresCover ? 0 : (coverBetween(s.board, cellsOf(s, u), cellsOf(s, x)) ? 2 : 0), mode: mode ?? (dis && !x.marked ? 'dis' : (x.marked || highGround(s.board, u.pos, x.pos)) && !dis ? 'adv' : 'normal') }
+        const hit = strike(s, u, x, { name, toHit: u.spellAttack, damage: sp.dice, type: sp.type, marks: sp.marks, melee: sp.range <= 5 }, { ...cx, ...ctx })
+        if (hit && sp.slows) x.slowed = sp.slows
+        if (hit && sp.noReaction) x.reaction = false
+        return hit
+      }
+      for (let beam = 0; beam < aims.length; beam++) {
+        const x = [aims[beam], ...aims].map((id) => s.units[id]).find((y) => alive(y))
+        if (!x) break
+        const hit = hitOnce(x)
+        // Chromatic Orb: two matching damage dice and it leaps to another creature within 30 ft of the target (once, with a level-1 slot)
+        if (hit && sp.leaps) {
+          const last = [...events].reverse().find((e) => e.t === 'attack' && e.target === x.id)
+          const f = (last?.dmgFaces || []).slice(0, 3)
+          if (new Set(f).size < f.length) {
+            const next = foes(s, u).filter((y) => y.id !== x.id && gap(s, x, y) * FT <= 30).sort((p, q2) => gap(s, x, p) - gap(s, x, q2))[0]
+            if (next) { events.push({ t: 'leap', id: u.id, from: x.id, target: next.id, name }); hitOnce(next) }
+          }
+        }
       }
     } else if (sp.kind === 'auto') {
-      // Magic Missile: three darts that never miss
-      const r = rollDice(sp.dice, { rng: rnd, faces: take(q, sp.dice) })
-      events.push({ t: 'auto', id: u.id, target: t.id, name, damage: r.total, type: sp.type })
-      hurt(s, t, r.total, u, ctx)
+      // Magic Missile: each dart 1d4 + 1, never misses; the darts strike at once (damage per creature, then applied)
+      const per = {}
+      for (const id of (list || [t.id])) { const r = rollDice(sp.dice, { rng: rnd, faces: take(q, sp.dice) }); per[id] = per[id] || { damage: 0, darts: 0 }; per[id].damage += r.total; per[id].darts++ }
+      for (const [id, p] of Object.entries(per)) events.push({ t: 'auto', id: u.id, target: id, name, damage: p.damage, darts: p.darts, type: sp.type })
+      for (const [id, p] of Object.entries(per)) if (alive(s.units[id])) hurt(s, s.units[id], p.damage, u, ctx, { type: sp.type })
     } else if (sp.kind === 'mark') {
       // Hunter's Mark / Hex: +1d6 on each hit against the marked creature while concentrating
-      if (u.conc) endConcentration(s, u, events)
-      u.conc = sp.id; u.markTarget = t.id; u.markDice = sp.dice; u.markWeaponOnly = !!sp.weaponOnly
-      events.push({ t: 'marked', id: u.id, target: t.id, name })
+      if (u.conc && !moving) endConcentration(s, u, events)
+      u.conc = sp.id; u.markTarget = t.id; u.markDice = sp.dice
+      events.push({ t: 'marked', id: u.id, target: t.id, name, moved: moving || undefined })
     } else if (sp.kind === 'heal') {
       const r = rollDice(`${sp.dice}${sp.addMod && u.spellMod ? `+${u.spellMod}` : ''}`, { rng: rnd, faces: take(q, sp.dice) })
       const before = t.hp
@@ -644,14 +685,16 @@ export function apply(prev, intent) {
     // Spirit Guardians: a foe that ends its turn in the aura saves (WIS), 3d8 or half
     const g = inAura(s, u)
     if (g && alive(u)) {
-      const roll = face(20), total = roll + (u.saves?.[g.aura.save] ?? 0), saved = total >= g.aura.dc
+      const sv = saveRoll(u, g.aura.save, face), saved = sv.total >= g.aura.dc
       const r = rollDice(g.aura.dice, { rng: rnd, faces: take(q, g.aura.dice) })
       const dmg = saved ? Math.floor(r.total / 2) : r.total
-      events.push({ t: 'save', id: u.id, by: g.id, spell: g.aura.name, ability: g.aura.save, roll, total, dc: g.aura.dc, saved, damage: dmg, type: g.aura.type, area: true })
+      events.push({ t: 'save', id: u.id, by: g.id, spell: g.aura.name, ability: g.aura.save, ...sv, dc: g.aura.dc, saved, damage: dmg, type: g.aura.type, area: true })
       hurt(s, u, dmg, g, ctx, { type: g.aura.type })
       checkOver(s, events)
     }
     if (u.paralyzed) { u.paralyzed = false; events.push({ t: 'unparalyzed', id: u.id }) } // until the end of its next turn
+    if (u.mocked) u.mocked = false // Vicious Mockery: only until the end of its next turn
+    for (const o of Object.values(s.units)) if (o.marked?.by === u.id && o.marked.until === 'end') { if (o.marked.age >= 1) o.marked = false; else o.marked.age = 1 }
     let guard = s.order.length
     do {
       s.turn = (s.turn + 1) % s.order.length
