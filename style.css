@@ -870,6 +870,7 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .token.active .token-glow { stroke: var(--accent); }
 .token.target .token-glow { stroke: var(--bad); animation: target-pulse 1s ease-in-out infinite; }
 .token.down { opacity: .35; pointer-events: none; }
+.token.down.target { opacity: .8; pointer-events: auto; }
 @keyframes target-pulse { 50% { stroke-width: 6; } }
 .pop { font: 700 15px var(--mono); paint-order: stroke; stroke: #000; stroke-width: 3px; pointer-events: none; animation: pop-up 1.3s ease-out forwards; }
 .pop.hit { fill: #ff8c7a; } .pop.miss { fill: #e8dcc6; } .pop.heal { fill: #9be08f; }
