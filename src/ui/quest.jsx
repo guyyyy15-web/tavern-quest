@@ -17,6 +17,7 @@ import { getSetting, setSetting } from './store.js'
 import { load3d } from './dice.jsx'
 import { feel } from './fx.js'
 import { GameIcon, Sheet } from './common.jsx'
+import { RunView } from './run.jsx'
 
 const S = 40 // one square, in board units
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -36,7 +37,9 @@ export function QuestView({ chars, throwOn, onBack }) {
   const [play, setPlay] = useState(null) // { c, ch, n }
   const [open, setOpen] = useState(null) // a quest's card
   const [best, setBest] = useState(() => getSetting('quest', {}))
+  const [inRun, setInRun] = useState(false)
   const heroes = (chars || []).filter((c) => !c.draft && c.classId)
+  if (inRun) return <RunView chars={chars} throwOn={throwOn} onBack={() => setInRun(false)} />
   if (play) {
     const i = CHALLENGES.indexOf(play.c)
     return <Board key={play.n} c={play.c} ch={play.ch} throwOn={throwOn}
@@ -53,6 +56,10 @@ export function QuestView({ chars, throwOn, onBack }) {
         <h1>Quests</h1>
         <span className="quest-total" aria-label={`${total} of ${CHALLENGES.length * 3} stars`}>★ {total}/{CHALLENGES.length * 3}</span>
       </header>
+      <button className="run-entry" onClick={() => setInRun(true)}>
+        <strong>Training run</strong>
+        <small>20 stages, rising danger: XP, level ups, potions. Practise between games.</small>
+      </button>
       <p className="muted">Short fights on a board. Monsters move by themselves; each quest teaches a piece of a turn.</p>
       <ol className="journey" aria-label="The road">
         {stops.map((st, k) => {
@@ -133,8 +140,9 @@ function kindOf(b, cell, bridge) {
   return 'grass'
 }
 
-export function Board({ c, ch, throwOn, onRetry, onExit, onNext }) {
-  const [s, setS] = useState(() => startChallenge(c, { ch })) // the rules' state (always up to date)
+/** A fight on the board. `start`: a ready fight state (the training run builds its own); `run`: the end screen only goes back, with the final state. */
+export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
+  const [s, setS] = useState(() => start || startChallenge(c, { ch })) // the rules' state (always up to date)
   const [view, setView] = useState(s) // what the board shows: catches up with s as the animations play
   const [busy, setBusy] = useState(false)
   const [fx, setFx] = useState([])
@@ -187,7 +195,7 @@ export function Board({ c, ch, throwOn, onRetry, onExit, onNext }) {
 
   // the stars are saved as soon as the rules end the fight (even if the player leaves during the last animation)
   const record = (st) => {
-    if (!st.over) return
+    if (!st.over || run) return
     const stars = c.stars(st)
     const best = getSetting('quest', {})
     if (stars > (best[c.id] || 0)) setSetting('quest', { ...best, [c.id]: stars })
@@ -539,7 +547,7 @@ export function Board({ c, ch, throwOn, onRetry, onExit, onNext }) {
   return (
     <main className={`board-screen${busy ? ' busy' : ''}`}>
       <header className="board-top">
-        <button className="icon-btn" onClick={onExit} aria-label="Leave the quest">‹</button>
+        <button className="icon-btn" onClick={() => onExit(null)} aria-label={run ? 'Back to the map (this fight waits)' : 'Leave the quest'}>‹</button>
         <div className="board-title"><h1>{c.title}</h1><small className="muted">Round {V.round} · {s.over ? 'over' : !isAI(cur) ? (rolling ? 'rolling…' : players(s).length > 1 ? `${cur.name}'s turn` : 'your turn') : `${cur.name}'s turn`}</small></div>
         <button className="icon-btn" onClick={() => setTips(c.tips.map((t) => t.text))} aria-label="How to play">?</button>
       </header>
@@ -642,9 +650,13 @@ export function Board({ c, ch, throwOn, onRetry, onExit, onNext }) {
           {s.over === 'lose' && c.id === 'wolves' && <p className="muted">Tip: the nook between the trees lets only one wolf reach you, so no Pack Tactics.</p>}
           {s.over === 'lose' && c.id === 'goblins' && <p className="muted">Tip: fight next to Biscuit for Sneak Attack, and Disengage before you walk away.</p>}
           {s.over === 'lose' && c.id === 'bridge' && <p className="muted">Tip: Bless first, and keep Healing Word for whoever falls.</p>}
-          {s.over === 'win' && onNext && <button className="btn primary wide" onClick={onNext}>Next quest</button>}
-          <button className={`btn ${s.over === 'win' && onNext ? 'ghost' : 'primary'} wide`} onClick={onRetry}>{s.over === 'win' ? 'Play again' : 'Try again'}</button>
-          <button className="btn ghost wide" onClick={onExit}>Back to the map</button>
+          {run ? <button className="btn primary wide" onClick={() => onExit(s)}>{s.over === 'win' ? 'Collect XP' : 'Back to the start'}</button> : (
+            <>
+              {s.over === 'win' && onNext && <button className="btn primary wide" onClick={onNext}>Next quest</button>}
+              <button className={`btn ${s.over === 'win' && onNext ? 'ghost' : 'primary'} wide`} onClick={onRetry}>{s.over === 'win' ? 'Play again' : 'Try again'}</button>
+              <button className="btn ghost wide" onClick={onExit}>Back to the map</button>
+            </>
+          )}
         </div>
       )}
     </main>

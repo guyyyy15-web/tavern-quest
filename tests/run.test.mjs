@@ -1,0 +1,125 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { makeMap, newRun, choices, goTo, partyFell, rest, encounterFor, battleMap, startRunFight, afterFight, unitOf, fightXp, chooseEvent, takeTreasure, eventAt, STAGES, budgetFor } from '../src/run-core.js'
+import { READY_HEROES } from '../src/challenges.js'
+import { apply } from '../src/rules-core.js'
+import { playMonsterTurn } from '../src/monster-ai.js'
+import { makeBoard, path } from '../src/board-core.js'
+
+const party = () => [READY_HEROES.bryn(), READY_HEROES.wren(), READY_HEROES.mira()].map((c) => ({ ...c, level: 1 }))
+
+test('the map: 20 stages, one boss on top, rests at 10 and 19, every stop reachable and leading to the boss', () => {
+  for (let seed = 1; seed <= 40; seed++) {
+    const m = makeMap(seed)
+    assert.equal(m.stages.length, STAGES + 1)
+    assert.deepEqual(m.stages[STAGES].map((id) => m.nodes[id].kind), ['boss'])
+    assert.ok(m.stages[10].some((id) => m.nodes[id].kind === 'rest') && m.stages[19].some((id) => m.nodes[id].kind === 'rest'))
+    assert.ok(m.stages[1].every((id) => m.nodes[id].kind === 'fight'))
+    for (let st = 2; st <= STAGES; st++) for (const id of m.stages[st]) assert.ok(m.stages[st - 1].some((p) => m.nodes[p].next.includes(id)), `${seed}: ${id} has a road in`)
+    for (let st = 1; st < STAGES; st++) for (const id of m.stages[st]) assert.ok(m.nodes[id].next.length > 0 && m.nodes[id].next.every((n) => m.nodes[n].stage === st + 1))
+  }
+  assert.deepEqual(makeMap(7), makeMap(7), 'same seed, same map')
+})
+
+test('moving: only along roads; the run copies the heroes', () => {
+  const heroes = party()
+  let run = newRun({ seed: 3, heroes })
+  assert.deepEqual(choices(run), run.map.stages[1])
+  assert.throws(() => goTo(run, run.map.stages[2][0]), /road/)
+  run = goTo(run, choices(run)[0])
+  assert.equal(run.stage, 1)
+  run.party[0].ch.level = 9
+  assert.equal(heroes[0].level, 1, 'the real character is untouched')
+})
+
+test('a fight is built for the party: more heroes or higher levels, more monster XP; always a way to the foes', () => {
+  const node = { id: '5-0', stage: 5, kind: 'fight' }
+  const xpOf = (lvl, n) => { const run = newRun({ seed: 11, heroes: party().slice(0, n).map((c) => ({ ...c, level: lvl })) }); return encounterFor(run, node).creatures.length }
+  assert.ok(budgetFor(4) > budgetFor(1) * 4)
+  assert.ok(xpOf(1, 3) >= xpOf(1, 1))
+  for (let seed = 1; seed <= 30; seed++) {
+    const run = newRun({ seed, heroes: party() })
+    const m = battleMap(run, { id: `${seed}-1`, stage: 3, kind: 'fight' }, 'woods', 4, 3)
+    const b = makeBoard(m.board)
+    assert.ok(m.foeAt.every((f) => path(b, m.heroAt[0], f)), `seed ${seed}: a way to every foe`)
+    assert.ok(m.board.h > m.board.w, 'portrait for phones')
+  }
+})
+
+test('after a fight: HP and spent uses carry over, a rest restores them; XP shared; the boss ends the run', () => {
+  let run = goTo(newRun({ seed: 5, heroes: party() }), newRun({ seed: 5, heroes: party() }).map.stages[1][0])
+  const { state } = startRunFight(run, run.map.nodes[run.at])
+  const s = JSON.parse(JSON.stringify(state))
+  s.units.hero.hp = 4; s.units['hero-3'].slots = 0
+  for (const u of Object.values(s.units)) if (u.side === 'enemy') u.hp = 0
+  run = afterFight(run, s, { unitOf, xp: fightXp(s) })
+  assert.equal(run.party[0].hp, Math.min(s.units.hero.maxHp, 4 + Math.ceil(s.units.hero.maxHp / 2)) === s.units.hero.maxHp ? null : 4 + Math.ceil(s.units.hero.maxHp / 2), 'hurt, plus half back after the win')
+  assert.ok(run.party[2].used.slots > 0)
+  assert.ok(run.party[0].xp > 0)
+  const again = startRunFight(goTo(run, choices(run)[0]), run.map.nodes[choices(run)[0]]).state
+  assert.equal(again.units.hero.hp, run.party[0].hp, 'still hurt in the next fight')
+  assert.equal(again.units['hero-3'].slots, 0, 'no slots back without a rest')
+  const rested = rest(run)
+  assert.equal(rested.party[0].hp, null); assert.deepEqual(rested.party[2].used, {})
+})
+
+test('the party falls: back to stage 1 at the starting level, a new map, the best stage kept', () => {
+  let run = newRun({ seed: 9, heroes: party() })
+  run = goTo(run, choices(run)[0]); run.party[0].ch.level = 3; run.stage = 7
+  const again = partyFell(run)
+  assert.equal(again.stage, 0); assert.equal(again.at, null)
+  assert.equal(again.party[0].ch.level, 1)
+  assert.equal(again.attempt, 2); assert.equal(again.best, 7)
+  assert.notDeepEqual(again.map, run.map)
+})
+
+test('events and treasure', () => {
+  let run = newRun({ seed: 21, heroes: party() })
+  run.at = '5-0'
+  const ev = eventAt(run, '5-0')
+  const opt = ev.options[0].id
+  const r = chooseEvent(run, opt, () => 20)
+  assert.ok(typeof r.text === 'string')
+  const t = takeTreasure(run)
+  assert.equal(t.run.bag.length, 1)
+})
+
+test('bots play whole runs to an end (won, or the party fell) without getting stuck', () => {
+  const ends = []
+  for (let seed = 1; seed <= 6; seed++) {
+    let run = newRun({ seed, heroes: party() })
+    for (let guard = 0; guard < 40 && !run.over; guard++) {
+      const id = choices(run)[0]
+      run = goTo(run, id)
+      const node = run.map.nodes[id]
+      if (node.kind === 'rest') { run = rest(run); continue }
+      if (node.kind === 'treasure') { run = takeTreasure(run).run; continue }
+      if (node.kind === 'event') { const r = chooseEvent(run, 'leave', () => 10); run = r.run; continue }
+      let { state: s } = startRunFight(run, node)
+      for (let t = 0; t < 400 && !s.over; t++) s = playMonsterTurn(s, apply).at(-1).state
+      assert.ok(s.over, `seed ${seed} stage ${node.stage}: the fight ended`)
+      if (s.over === 'lose') { ends.push(`fell at ${node.stage}`); run = null; break }
+      run = afterFight(run, s, { unitOf, xp: fightXp(s) })
+    }
+    if (run) ends.push(run.over ? 'won' : `stopped at ${run.stage}`)
+  }
+  assert.equal(ends.length, 6)
+})
+
+test('XP and levels: the SRD thresholds; a level up fills its choices and grows HP', async () => {
+  const { levelUp, XP_AT } = await import('../src/run-core.js')
+  const { derive } = await import('../src/engine/engine.js')
+  assert.deepEqual([XP_AT[2], XP_AT[3], XP_AT[4], XP_AT[5]], [300, 900, 2700, 6500])
+  let ch = { ...READY_HEROES.bryn(), level: 1 }
+  for (let l = 2; l <= 4; l++) ch = levelUp(ch)
+  const d = derive(ch)
+  assert.equal(ch.level, 4)
+  assert.ok(ch.choices.subclass?.length === 1, 'a subclass at 3')
+  assert.ok(ch.choices['asi-4.asi']?.type, 'an ability score increase at 4')
+  assert.ok(d.hp.value > derive({ ...READY_HEROES.bryn(), level: 1 }).hp.value)
+  let run = goTo(newRun({ seed: 4, heroes: party() }), newRun({ seed: 4, heroes: party() }).map.stages[1][0])
+  const { state } = startRunFight(run, run.map.nodes[run.at])
+  run = afterFight(run, state, { unitOf, xp: (3 * 300) / 3 })
+  assert.deepEqual(run.party.map((m) => m.ch.level), [2, 2, 2])
+  assert.equal(run.leveled.length, 3)
+})

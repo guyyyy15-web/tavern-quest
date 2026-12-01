@@ -1,0 +1,340 @@
+// Training Run: a solo roguelike campaign of 20 stages on a branching map. Pure (no DOM), seeded, tested in
+// tests/run.test.mjs. Guy's rules (2026-12-01): the run plays on COPIES of the heroes (the real sheets never change);
+// if the whole party falls, the run starts over from stage 1 at the level the heroes came in with, on a new map.
+// The map: stages 1–20 bottom to top, 2–3 stops a stage, roads to the next stage's near stops; stop kinds fight,
+// elite, event, rest, treasure, and the boss at 20. Fights are built for the party: a budget of monster XP from the
+// heroes' levels, grown by stage and stop kind, spent on one theme's creatures (SRD 5.2) on a generated battle map.
+import { makeBoard, path, key, isBlocked } from './board-core.js'
+import { monsterById } from './content/monsters.js'
+import { derive } from './engine/engine.js'
+import { heroUnit, monsterUnit, newFight } from './rules-core.js'
+import { avatarLook } from './engine/avatar.js'
+import { recommend, recommendAsi } from './engine/advice.js'
+
+export const STAGES = 20
+export const LANES = 4
+
+/** A seeded random number generator (mulberry32): the same seed, the same run on every phone. */
+export function seeded(seed) {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+const pickOne = (r, list) => list[Math.floor(r() * list.length)]
+const clone = (o) => JSON.parse(JSON.stringify(o))
+
+// ---- the map ----
+/** The kind of a stop, by stage: the first two are fights, a rest at 10 and 19 for sure, the boss at 20. */
+function kindFor(r, stage) {
+  if (stage === STAGES) return 'boss'
+  if (stage <= 2) return 'fight'
+  const roll = r()
+  if (stage >= 4 && roll < 0.14) return 'elite'
+  if (roll < 0.3) return 'event'
+  if (roll < 0.42) return 'rest'
+  if (roll < 0.52) return 'treasure'
+  return 'fight'
+}
+
+/** A new map: { nodes: { id: { id, stage, lane, kind, next: [ids] } }, stages: [[ids] per stage] }. */
+export function makeMap(seed) {
+  const r = seeded(seed ^ 0x9e3779b9)
+  const nodes = {}, stages = [[]]
+  for (let st = 1; st <= STAGES; st++) {
+    const n = st === STAGES ? 1 : st === 1 ? 2 : 2 + (r() < 0.55 ? 1 : 0)
+    const lanes = st === STAGES ? [1.5] : [0, 1, 2, 3].sort(() => r() - 0.5).slice(0, n).sort((a, b) => a - b)
+    stages.push(lanes.map((lane, i) => {
+      const id = `${st}-${i}`
+      nodes[id] = { id, stage: st, lane, kind: kindFor(r, st), next: [] }
+      return id
+    }))
+  }
+  // a rest before the boss, and one in the middle
+  for (const st of [10, 19]) { const id = pickOne(r, stages[st]); nodes[id].kind = 'rest' }
+  // roads: each stop goes to the next stage's stops within one lane (at least the nearest); each stop has a road in
+  for (let st = 1; st < STAGES; st++) {
+    const here = stages[st].map((id) => nodes[id]), there = stages[st + 1].map((id) => nodes[id])
+    for (const a of here) {
+      const near = there.filter((b) => Math.abs(b.lane - a.lane) <= 1)
+      const to = near.length ? near : [there.reduce((m, b) => (Math.abs(b.lane - a.lane) < Math.abs(m.lane - a.lane) ? b : m))]
+      a.next = to.map((b) => b.id)
+    }
+    for (const b of there) {
+      if (here.some((a) => a.next.includes(b.id))) continue
+      const a = here.reduce((m, x) => (Math.abs(x.lane - b.lane) < Math.abs(m.lane - b.lane) ? x : m))
+      a.next.push(b.id)
+    }
+  }
+  return { nodes, stages }
+}
+
+// ---- a run ----
+/** A new run for these heroes (characters; they are copied). `from`: 'ready' | 'hero' | 'party'. */
+export function newRun({ seed = (Date.now() >>> 0) || 1, heroes, from = 'ready', attempt = 1, best = 0 }) {
+  return {
+    v: 1, seed, from, attempt, best,
+    map: makeMap(seed),
+    at: null, // the stop the party stands on (null: before stage 1)
+    stage: 0,
+    party: heroes.map((ch) => ({ ch: clone(ch), startLevel: ch.level, hp: null, used: {}, xp: XP_AT[ch.level] || 0 })),
+    bag: [], // consumables found: { id: 'potion-healing', name, dice }
+    done: [], // stops cleared, in order
+    over: null, // 'won' when the boss falls
+  }
+}
+
+/** The stops the party may go to now. */
+export const choices = (run) => (run.at ? run.map.nodes[run.at].next : run.map.stages[1])
+
+/** Walk to a stop (must be one of choices()). */
+export function goTo(run, id) {
+  if (run.over) throw new Error('The run is over')
+  if (!choices(run).includes(id)) throw new Error('Not a road from here')
+  const n = clone(run)
+  n.at = id
+  n.stage = n.map.nodes[id].stage
+  return n
+}
+
+/** The whole party fell: start over from stage 1 at the levels they came in with, on a new map. */
+export function partyFell(run, seed = (run.seed * 16807) % 2147483647 || 1) {
+  const heroes = run.party.map((m) => ({ ...clone(m.ch), level: m.startLevel }))
+  return { ...newRun({ seed, heroes, from: run.from, attempt: run.attempt + 1, best: Math.max(run.best, run.stage) }), fellAt: run.stage }
+}
+
+/** A long rest: everyone back to full HP, spell slots and uses. */
+export function rest(run) {
+  const n = clone(run)
+  for (const m of n.party) { m.hp = null; m.used = {} }
+  n.done.push(n.at)
+  return n
+}
+
+// ---- events (a stop marked ?) ----
+export const EVENTS = [
+  { id: 'shrine', title: 'A mossy shrine', text: 'Candles still burn at a small shrine by the road.', options: [{ id: 'pray', label: 'Pray (heal everyone half their HP)' }, { id: 'leave', label: 'Walk on' }] },
+  { id: 'camp', title: 'An empty camp', text: 'A cold fire and a torn pack. Someone left in a hurry.', options: [{ id: 'search', label: 'Search it (a find, or trouble)' }, { id: 'leave', label: 'Walk on' }] },
+  { id: 'peddler', title: 'A peddler', text: 'A cheerful peddler offers a potion for a story.', options: [{ id: 'trade', label: 'Tell a story (get a potion)' }, { id: 'leave', label: 'Walk on' }] },
+]
+export const eventAt = (run, id) => EVENTS[Math.floor(seeded(run.seed + hashId(id))() * EVENTS.length)]
+const hashId = (id) => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7)
+export const POTION = { id: 'potion-healing', name: 'Potion of Healing', dice: '2d4+2' }
+
+/** Choose in an event. Returns { run, text, fight } (fight: true when the camp's owners come back). */
+export function chooseEvent(run, option, maxHpOf) {
+  const n = clone(run)
+  const ev = eventAt(run, run.at)
+  const r = seeded(run.seed + hashId(run.at) + 1)
+  let text = 'You walk on.', fight = false
+  if (ev.id === 'shrine' && option === 'pray') {
+    for (const m of n.party) { const max = maxHpOf(m); m.hp = Math.min(max, (m.hp ?? max) + Math.ceil(max / 2)); if (m.hp >= max) m.hp = null }
+    text = 'A warm light: everyone heals.'
+  } else if (ev.id === 'camp' && option === 'search') {
+    if (r() < 0.5) { n.bag.push({ ...POTION }); text = 'Under the pack: a Potion of Healing.' } else { fight = true; text = 'The camp\'s owners are back, and angry!' }
+  } else if (ev.id === 'peddler' && option === 'trade') {
+    n.bag.push({ ...POTION }); text = 'The peddler laughs and hands you a Potion of Healing.'
+  }
+  if (!fight) n.done.push(n.at)
+  return { run: n, text, fight }
+}
+
+/** A treasure stop: a potion (more loot comes with the loot step). */
+export function takeTreasure(run) {
+  const n = clone(run)
+  n.bag.push({ ...POTION })
+  n.done.push(n.at)
+  return { run: n, text: 'A small chest: a Potion of Healing.' }
+}
+
+// ---- fights ----
+// Creatures by theme (SRD 5.2). Each fight picks one theme; the boss has its own.
+export const THEMES = {
+  woods: ['wolf', 'boar', 'giant-wolf-spider', 'black-bear', 'worg', 'dire-wolf', 'brown-bear', 'giant-spider', 'giant-boar', 'owlbear'],
+  goblins: ['goblin-minion', 'goblin-warrior', 'hobgoblin-warrior', 'worg', 'goblin-boss'],
+  bandits: ['bandit', 'guard', 'tough', 'scout', 'spy', 'bandit-captain'],
+  dead: ['zombie', 'skeleton', 'shadow', 'ghoul', 'specter', 'minotaur-skeleton', 'ogre-zombie', 'wight'],
+  kobolds: ['kobold-warrior', 'cultist', 'priest-acolyte', 'gnoll-warrior', 'harpy'],
+}
+const BOSSES = [
+  { theme: 'giants', boss: 'ogre', guards: ['goblin-warrior', 'worg'] },
+  { theme: 'dragon', boss: 'green-dragon-wyrmling', guards: ['kobold-warrior'] },
+  { theme: 'dead', boss: 'wight', guards: ['zombie', 'skeleton'] },
+]
+/** Monster XP a fight may spend per hero, by level (our own curve, tuned with bots; not a book table). */
+export const budgetFor = (level) => Math.round(50 * Math.pow(level, 1.3))
+const CR = (cr) => (typeof cr === 'string' && cr.includes('/') ? Number(cr.split('/')[0]) / Number(cr.split('/')[1]) : Number(cr))
+
+/** The creatures for a fight at a stop: [{ monster, at? }] (no places yet) and the theme. */
+export function encounterFor(run, node, r = seeded(run.seed + hashId(node.id) + 2)) {
+  const levels = run.party.map((m) => m.ch.level)
+  const avg = levels.reduce((a, b) => a + b, 0) / levels.length
+  const grow = 0.55 + 0.55 * (node.stage / STAGES) // later stages, harder fights
+  const kindMult = node.kind === 'elite' ? 1.5 : node.kind === 'boss' ? 1.9 : 1
+  let budget = levels.reduce((t, l) => t + budgetFor(l), 0) * grow * kindMult
+  const maxCount = Math.min(6, run.party.length + 1 + (node.kind === 'fight' ? 0 : 1)) // not too many: every extra creature is an extra turn
+  const out = []
+  let theme
+  if (node.kind === 'boss') {
+    const b = pickOne(r, BOSSES)
+    theme = b.theme
+    const boss = monsterById(b.boss)
+    out.push({ monster: boss.id, boss: true })
+    budget -= boss.xp
+    while (budget > 0 && out.length < maxCount) {
+      const g = monsterById(pickOne(r, b.guards))
+      if (g.xp > budget && out.length > 1) break
+      out.push({ monster: g.id }); budget -= g.xp
+    }
+    return { theme, creatures: out }
+  }
+  theme = pickOne(r, Object.keys(THEMES))
+  const capCR = Math.max(0.25, avg * 0.5 + (node.kind === 'elite' ? 0.75 : 0.25)) // no one-shot giants for low levels
+  const pool = THEMES[theme].map(monsterById).filter((m) => m && CR(m.cr) <= capCR).sort((a, b) => b.xp - a.xp)
+  // an elite fight starts with its strongest creature that fits; then random picks that still fit
+  if (node.kind === 'elite' && pool.length) { out.push({ monster: pool[0].id, elite: true }); budget -= pool[0].xp }
+  for (let guard = 0; guard < 40 && budget > 0 && out.length < maxCount; guard++) {
+    const fits = pool.filter((m) => m.xp <= budget)
+    if (!fits.length) break
+    const m = pickOne(r, fits)
+    out.push({ monster: m.id }); budget -= m.xp
+  }
+  if (!out.length) out.push({ monster: pool[pool.length - 1]?.id || 'wolf' })
+  return { theme, creatures: out }
+}
+
+/**
+ * A battle map for a stop (portrait, for phones): 8 × 11 squares in built themes, 8 × 11 hexes in the wild ones;
+ * trees, brambles, logs and (sometimes) a rise; heroes along the near edge, foes along the far one; always a way
+ * through. Returns { board (makeBoard input), heroAt: [cells], foeAt: [cells] }.
+ */
+export function battleMap(run, node, theme, count, heroes) {
+  for (let tries = 0; tries < 30; tries++) {
+    const r = seeded(run.seed + hashId(node.id) * 7 + tries)
+    const hex = ['woods', 'goblins', 'kobolds'].includes(theme) && r() < 0.6
+    const w = 8, h = 11
+    const walls = [], difficult = [], cover = [], height = {}, stairs = []
+    const busy = new Set()
+    const free = (x, y) => !busy.has(`${x},${y}`)
+    const near = (y) => y >= h - 2, far = (y) => y <= 2
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (near(y) || far(y)) continue
+      const roll = r()
+      if (roll < (theme === 'dead' ? 0.07 : 0.12)) { walls.push(`${x},${y}`); busy.add(`${x},${y}`) }
+      else if (roll < 0.17) difficult.push(`${x},${y}`)
+      else if (roll < 0.21) { cover.push(`${x},${y}`); busy.add(`${x},${y}`) }
+    }
+    // a rise in the far half sometimes: two levels, with a ramp
+    if (r() < 0.45) {
+      const cx = 1 + Math.floor(r() * (w - 3)), cy = 1 + Math.floor(r() * 2)
+      for (let y = cy; y < cy + 3; y++) for (let x = cx; x < cx + 3; x++) if (free(x, y)) height[`${x},${y}`] = y === cy + 2 ? 1 : 2
+      if (free(cx + 1, cy + 3)) { stairs.push(`${cx + 1},${cy + 2}`) }
+    }
+    const spots = (rows) => { const out = []; for (const y of rows) for (let x = 0; x < w; x++) if (free(x, y)) out.push({ x, y }); return out.sort(() => r() - 0.5) }
+    const heroAt = spots([h - 1, h - 2]).slice(0, heroes)
+    const foeAt = spots([0, 1, 2]).slice(0, count)
+    if (heroAt.length < heroes || foeAt.length < count) continue
+    const board = { kind: hex ? 'hex' : 'square', w, h, walls, difficult, cover, height, stairs }
+    const b = makeBoard(board)
+    if (!foeAt.every((f) => !isBlocked(b, f) && path(b, heroAt[0], f))) continue
+    return { board, heroAt, foeAt }
+  }
+  // a plain field if nothing else worked
+  const heroAt = Array.from({ length: heroes }, (_, i) => ({ x: 1 + i * 2, y: 10 }))
+  const foeAt = Array.from({ length: count }, (_, i) => ({ x: i % 8, y: Math.floor(i / 8) }))
+  return { board: { kind: 'square', w: 8, h: 11 }, heroAt, foeAt }
+}
+
+/** After a fight: HP and spent uses carry over; XP shared; fallen heroes stand with 1 HP. Returns the new run. */
+export function afterFight(run, final, { unitOf, xp }) {
+  const n = clone(run)
+  n.party.forEach((m, i) => {
+    const u = unitOf(final, i)
+    if (!u) return
+    // a short rest after a win (spending Hit Dice): back half of max HP (a fallen hero stands up with that)
+    m.hp = Math.min(u.maxHp, Math.max(0, u.hp) + Math.ceil(u.maxHp / 2))
+    if (m.hp >= u.maxHp) m.hp = null
+    m.used = { slots: (u.maxSlots ?? u.slots) - u.slots, heals: Object.fromEntries((u.heals || []).map((h) => [h.id, (h.max ?? h.uses) - h.uses])) }
+    m.xp += Math.floor((xp * XP_MULT) / n.party.length)
+  })
+  // level ups (SRD advancement): the hero comes back to full HP at the new level, choices filled by the app's advice
+  n.leveled = []
+  for (const m of n.party) {
+    while (m.ch.level < 20 && m.xp >= XP_AT[m.ch.level + 1]) { m.ch = levelUp(m.ch); m.hp = null; n.leveled.push({ name: m.ch.name, level: m.ch.level }) }
+  }
+  n.done.push(n.at)
+  if (n.map.nodes[n.at].kind === 'boss') n.over = 'won'
+  return n
+}
+
+/** Monster XP of the foes beaten in a fight (5e: shared by the party). */
+export const fightXp = (final) => Object.values(final.units).filter((u) => u.side === 'enemy' && (u.hp <= 0 || u.gone)).reduce((t, u) => t + (u.xp || 0), 0)
+export { key }
+
+// ---- starting a fight (heroes from the run's copies, with their HP and spent uses) ----
+
+/** The fight at a stop: { state (rules-core), encounter, map }. `kind` overrides the stop's (an event's ambush). */
+export function startRunFight(run, node, { seed = run.seed + hashId(node.id) + 3, kind } = {}) {
+  const at = kind ? { ...node, kind } : node
+  const enc = encounterFor(run, at)
+  const m = battleMap(run, at, enc.theme, enc.creatures.length, run.party.length)
+  const units = run.party.map((mem, i) => {
+    const d = derive(mem.ch)
+    const u = heroUnit({ id: i ? `hero-${i + 1}` : 'hero', name: mem.ch.name || 'Hero', d, pos: m.heroAt[i], charId: mem.ch.id, ch: mem.ch, icon: `class.${mem.ch.classId}` })
+    const l = avatarLook(mem.ch)
+    u.look = { cls: mem.ch.classId, skin: `#${l.skin}`, hair: `#${l.hairColor}`, long: l.hair.startsWith('long') }
+    u.maxSlots = u.slots
+    u.slots = Math.max(0, u.slots - (mem.used?.slots || 0))
+    u.heals = (u.heals || []).map((h) => ({ ...h, max: h.uses, uses: Math.max(0, h.uses - (mem.used?.heals?.[h.id] || 0)) }))
+    if (mem.hp != null) u.hp = Math.max(1, Math.min(u.maxHp, mem.hp))
+    return u
+  })
+  const count = {}
+  const label = (c) => (c.boss ? `${monsterById(c.monster).name} (boss)` : monsterById(c.monster).name)
+  enc.creatures.forEach((c, i) => {
+    const mon = monsterById(c.monster)
+    const name = label(c)
+    count[name] = (count[name] || 0) + 1
+    const many = enc.creatures.filter((x) => label(x) === name).length > 1
+    const u = monsterUnit(mon, { id: `${mon.id}-${i + 1}`, name: `${name}${many ? ` ${count[name]}` : ''}`, pos: m.foeAt[i] })
+    units.push({ ...u, look: { kind: mon.id }, xp: mon.xp })
+  })
+  return { state: newFight({ board: makeBoard(m.board), units, seed }), encounter: enc, map: m }
+}
+/** The run's heroes in a fight state, in party order. */
+export const unitOf = (state, i) => state.units[i ? `hero-${i + 1}` : 'hero']
+
+// ---- levels ----
+/** Training runs give triple XP (our rule for the mode: a level every 2–3 fights). */
+export const XP_MULT = 3
+/** Total XP to reach each level (SRD 5.2 character advancement). */
+export const XP_AT = [0, 0, 300, 900, 2700, 6500, 14000, 23000, 34000, 48000, 64000, 85000, 100000, 120000, 140000, 165000, 195000, 225000, 265000, 305000, 355000]
+
+/** One level up for a run's copy of a hero; every open choice gets the app's recommended pick (or the first one). */
+export function levelUp(ch) {
+  const n = clone(ch)
+  n.level = Math.min(20, n.level + 1)
+  n.choices = n.choices || {}
+  for (let pass = 0; pass < 4; pass++) {
+    const d = derive(n)
+    const open = (d.choices || []).filter((c) => !c.done && c.kind !== 'bg-abilities')
+    if (!open.length) break
+    for (const c of open) {
+      if (c.kind === 'asi' || c.kind === 'epic') {
+        const scores = Object.fromEntries(Object.entries(d.scores).map(([a, s]) => [a, s.total]))
+        const r = recommendAsi(n, d, { epic: c.kind === 'epic', scores })
+        if (r) n.choices[c.key] = r.value
+        continue
+      }
+      const ok = (c.options || []).filter((o) => !o.disabled).map((o) => o.id)
+      const want = [...Object.keys(recommend(n, d, c)), ...ok].filter((id, i, all) => ok.includes(id) && all.indexOf(id) === i)
+      const have = (n.choices[c.key] || []).filter((id) => ok.includes(id))
+      n.choices[c.key] = [...have, ...want.filter((id) => !have.includes(id))].slice(0, c.count || 1)
+    }
+  }
+  return n
+}

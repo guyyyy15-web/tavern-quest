@@ -1015,6 +1015,38 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .star-rules { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: .9rem; color: var(--muted); }
 .star-rules li.on { color: var(--accent); }
 
+/* Training run (src/ui/run.jsx): the parchment map, the party bar */
+.run-entry { display: grid; gap: 2px; width: 100%; text-align: left; padding: 14px 16px; margin: 4px 0 10px; border-radius: var(--r); border: 1px solid var(--accent); color: var(--text); background: linear-gradient(135deg, #5a3d22, #2c2016); font: inherit; cursor: pointer; }
+.run-entry strong { font-family: var(--display); font-size: 1.15rem; color: var(--accent); }
+.run-entry small { color: var(--muted); }
+.run-screen { display: flex; flex-direction: column; gap: 10px; padding-bottom: 24px; }
+.run-pick { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); }
+.run-pick h2 { margin: 0; font-size: 1.05rem; }
+.run-mine { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.run-mine label { display: flex; gap: 8px; align-items: center; min-height: 40px; }
+.run-party { display: flex; gap: 6px; align-items: center; overflow-x: auto; padding: 2px 0; }
+.run-hero { display: flex; gap: 4px; align-items: center; flex: 1 1 0; min-width: 96px; padding: 3px 6px 3px 2px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); }
+.run-hero-text { display: grid; gap: 2px; min-width: 0; font-size: .78rem; line-height: 1.1; }
+.run-hero-text strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.run-bar { display: block; height: 5px; border-radius: 3px; background: #1b1410; overflow: hidden; }
+.run-bar i { display: block; height: 100%; }
+.run-bar.hp i { background: #7fd36b; } .run-bar.xp i { background: #c3a6f7; }
+.run-potions { flex: none; min-height: 40px; }
+.run-map { border-radius: 12px; overflow-y: auto; max-height: calc(100vh - 250px); max-height: calc(100dvh - 250px); border: 2px solid #3a2616; box-shadow: 0 8px 30px rgba(0, 0, 0, .5); overscroll-behavior: contain; }
+.run-map svg { display: block; width: 100%; height: auto; }
+.run-road { stroke: #2b1d12; stroke-width: 4.5; stroke-dasharray: 9 7; stroke-linecap: butt; opacity: .55; }
+.run-road.walked { opacity: .95; stroke-dasharray: none; stroke-width: 3; }
+.run-stop.done { opacity: .55; }
+.run-stop.can { cursor: pointer; }
+.run-stop:focus { outline: none; }
+.run-stop:focus-visible .run-ring { stroke: #fff; }
+.run-ring { fill: none; stroke: #b8433a; stroke-width: 2.5; stroke-dasharray: 4 3; animation: ring-turn 4s linear infinite; }
+@keyframes ring-turn { to { transform: rotate(360deg); } }
+.run-pawn { animation: arrow-bob .7s ease-in-out infinite alternate; }
+.run-levels { margin: 0; padding-left: 18px; }
+.run-quit { margin-top: 4px; }
+@media (prefers-reduced-motion: reduce) { .run-ring, .run-pawn { animation: none; } }
+
 /* phones: the board takes the whole width and as much height as the controls leave */
 @media (max-width: 599px) {
   .board-wrap { margin-inline: -16px; width: calc(100% + 32px); }

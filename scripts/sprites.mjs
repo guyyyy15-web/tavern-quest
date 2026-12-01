@@ -9,7 +9,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Sprite, SHEET_LOOKS } from './src/ui/sprites.jsx'
 const W = { fighter: 'Longsword', paladin: 'Longsword', rogue: 'Shortsword', ranger: 'Shortbow', cleric: 'Mace', wizard: 'Quarterstaff', sorcerer: 'Dagger', warlock: 'Dagger', druid: 'Quarterstaff', bard: 'Rapier', barbarian: 'Greataxe', monk: 'Spear' }
-const KW = { 'goblin-warrior': 'Scimitar', 'goblin-minion': 'Dagger', bandit: 'Light Crossbow', tough: 'Mace' }
+const KW = { 'goblin-warrior': 'Scimitar', 'goblin-minion': 'Dagger', bandit: 'Light Crossbow', tough: 'Mace', 'hobgoblin-warrior': 'Longsword', 'goblin-boss': 'Scimitar', 'kobold-warrior': 'Dagger', 'gnoll-warrior': 'Spear', cultist: 'Sickle', 'priest-acolyte': 'Mace', guard: 'Spear', scout: 'Shortsword', spy: 'Shortsword', 'bandit-captain': 'Scimitar', skeleton: 'Shortsword', wight: 'Longsword', ogre: 'Greatclub' }
 const rows = SHEET_LOOKS.map((look) => {
   const name = look.cls || look.kind
   const cells = [[1, 'ok'], [0.45, 'hurt'], [0.2, 'bad'], [0, 'down']].map(([f, t]) => {
@@ -18,7 +18,7 @@ const rows = SHEET_LOOKS.map((look) => {
   }).join('')
   return '<div class="r"><b>' + name + '</b>' + cells + '</div>'
 }).join('')
-export const html = '<style>body{background:#2c3524;color:#eee;font:14px sans-serif;display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px}.r{display:flex;align-items:center;background:#1b2417;border-radius:8px;padding:2px 8px}.r b{width:80px}</style>' + rows
+export const html = '<style>body{background:#2c3524;color:#eee;font:14px sans-serif;display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px}.r{display:flex;align-items:center;background:#1b2417;border-radius:8px;padding:2px 8px}.r b{width:80px}</style>' + rows
 `
 const out = process.env.TEMP ? `${process.env.TEMP}/tqs` : '/tmp/tqs'
 mkdirSync(out, { recursive: true })

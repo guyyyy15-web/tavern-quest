@@ -85,6 +85,10 @@ function dress(g, cls, look) {
     for (let c = 3; c <= 12; c++) { set(4, c, 'p'); set(5, c, 'p') }
     set(3, 5, 'p'); set(3, 6, 'p'); set(3, 7, 'p'); set(3, 8, 'p')
     set(2, 4, 'F'); set(1, 3, 'F'); set(0, 2, 'F'); set(3, 4, 'F') // a feather
+  } else if (head === 'crown') {
+    each((r, c, ch) => { if (ch === 'h' && r <= 7) g[r][c] = 's' })
+    for (let c = 4; c <= 11; c++) set(5, c, 'p')
+    for (const c of [4, 7, 8, 11]) set(4, c, 'p')
   } else if (head === 'circlet') {
     for (let c = 4; c <= 11; c++) if (g[6][c] === 's' || g[6][c] === 'h') g[6][c] = 'b'
     set(5, 7, 'b'); set(5, 8, 'y')
@@ -163,6 +167,43 @@ const BEAST_FACES = {
   down: [[3, 15, 'x'], [5, 15, 'g'], [5, 16, 'g'], [6, 15, 'p']],
 }
 
+// ---- more bodies: a spider (18 × 11) and a dragon (18 × 14), facing right ----
+const SPIDER = [
+  '..................',
+  '..................',
+  '...l..bbbbb..l....',
+  '....l.bbbbbbl..hh.',
+  '..llbbbbBbbbbbhhhh',
+  '.l..bbbBbBbbbhhEhE',
+  '.l.lbbbbbbbbbbhhhh',
+  'l.l..bbbbbbb.l.hh.',
+  '..l.l.l..l.l.l.l..',
+  '.l..l..l..l..l..l.',
+  '..................',
+]
+const SPIDER_FACES = { ok: [], hurt: [[5, 15, 'x']], bad: [[5, 15, 'x'], [5, 17, 'x'], [6, 16, 'p']], down: [[5, 15, 'x'], [5, 17, 'x']] }
+const DRAGON = [
+  '..................',
+  '....w.............',
+  '...www........hh..',
+  '..wwwww......hhhhn',
+  '.wwwwwww....hhEhhh',
+  '..wwgwwww..gghhhhh',
+  '....ggggggggghhTT.',
+  '...ggggGGGGggg....',
+  '..ggggGGGGGGgg....',
+  '.tgggGGGGGGggg....',
+  't..ggggggggg......',
+  '...gg.gg..gg.gg...',
+  '...ff.ff..ff.ff...',
+  '..................',
+]
+const DRAGON_FACES = { ok: [], hurt: [[4, 14, 'x']], bad: [[4, 14, 'x'], [6, 16, 'p'], [2, 14, '.']], down: [[4, 14, 'x'], [6, 15, 'p']] }
+const BODIES = { beast: [BEAST, BEAST_FACES], spider: [SPIDER, SPIDER_FACES], dragon: [DRAGON, DRAGON_FACES] }
+const beast = (g, G, e, E, extra = {}) => ({ body: 'beast', pal: { g, G, e, E, n: INK, T: '#f4f1e8', t: g, f: e, p: '#e07a8a', x: INK }, ...extra })
+const human = (pal, extra = {}) => ({ body: 'human', ...extra, pal })
+const UNDEAD_CLOTH = { a: '#5a5448', A: '#403c33', b: '#3a3026', l: '#3a3a36', f: '#2a2824' }
+
 const MONSTERS = {
   wolf: { body: 'beast', pal: { g: '#8a8f99', G: '#c3c7cf', e: '#6a6f79', E: '#f2d04a', n: INK, T: '#f4f1e8', t: '#8a8f99', f: '#6a6f79', p: '#e07a8a', x: INK } },
   mastiff: { body: 'beast', pal: { g: '#b08a55', G: '#d8bc8a', e: '#7a5a34', E: INK, n: INK, T: '#f4f1e8', t: '#b08a55', f: '#7a5a34', p: '#e07a8a', x: INK }, collar: true },
@@ -170,7 +211,45 @@ const MONSTERS = {
   'goblin-minion': { body: 'human', scale: 0.8, look: { head: 'bald' }, pal: { s: '#8ab25a', S: '#668a3c', h: '#668a3c', E: '#f2d04a', a: '#8a7a5a', A: '#6a5c44', b: '#5a3a24', l: '#4a3a2c', f: '#2c2218' }, ears: true },
   bandit: { body: 'human', look: { head: 'hood' }, pal: { s: '#d9a77c', S: '#b5845c', h: '#3a2a1c', c: '#5a3a24', a: '#6b4a2c', A: '#4f361f', b: '#2c2218', l: '#3a3030', f: '#1f1c18' }, mask: true },
   tough: { body: 'human', scale: 1.1, look: { head: 'bald' }, pal: { s: '#c98f68', S: '#a06e4c', h: '#a06e4c', a: '#5a4226', A: '#3e2e1b', b: '#8a6a44', l: '#3a3030', f: '#1f1c18' }, vest: true },
+  // the woods
+  worg: beast('#4a4a52', '#7a7a84', '#2c2c32', '#e0533f', { scale: 1.12 }),
+  'dire-wolf': beast('#7a6a58', '#a89a86', '#4f4436', '#f2d04a', { scale: 1.25 }),
+  boar: beast('#6b4a30', '#8a6848', '#4a3020', INK, { tusks: true }),
+  'giant-boar': beast('#5a3c26', '#7a5a3a', '#3a2616', INK, { tusks: true, scale: 1.35 }),
+  'black-bear': beast('#2f2a26', '#5a4f46', '#1f1c18', '#c9a35a', { scale: 1.25, bear: true }),
+  'brown-bear': beast('#7a4f2c', '#a87850', '#4f3218', INK, { scale: 1.35, bear: true }),
+  owlbear: beast('#7a5a3a', '#e0c89a', '#4f3a24', '#f2d04a', { scale: 1.45, bear: true, beak: true }),
+  'giant-wolf-spider': { body: 'spider', pal: { b: '#6b5a44', B: '#a8906a', h: '#4f4232', E: '#e0533f', l: '#3a3026', p: '#8fd06b', x: INK } },
+  'giant-spider': { body: 'spider', scale: 1.3, pal: { b: '#2c2a30', B: '#c0453a', h: '#1f1d22', E: '#e0533f', l: '#1b1a1e', p: '#8fd06b', x: INK } },
+  // goblins and kin
+  'hobgoblin-warrior': human({ s: '#c8743f', S: '#9a5530', h: '#3a2a1c', E: '#f2d04a', a: '#8a3a2a', A: '#6a2a1c', b: '#c9a35a', l: '#3a3030', f: '#1f1c18', m: '#8e99a8' }, { look: { head: 'helmet' }, ears: true, shield: true }),
+  'goblin-boss': human({ s: '#6a9a3c', S: '#4f7a2a', h: '#4f7a2a', E: '#f2d04a', a: '#5a3a5a', A: '#3e2840', b: '#d8b14a', l: '#3a3030', f: '#1f1c18', p: '#d8b14a' }, { scale: 0.92, look: { head: 'crown' }, ears: true }),
+  'kobold-warrior': human({ s: '#b0563a', S: '#8a3e28', h: '#8a3e28', E: '#f2d04a', a: '#6b5a3a', A: '#4f422a', b: '#3a2c20', l: '#6b5a3a', f: '#3a2c20' }, { scale: 0.74, look: { head: 'bald' }, horns: true, tail: true }),
+  'gnoll-warrior': human({ s: '#b8955a', S: '#8f7040', h: '#5a4226', E: '#e0533f', a: '#5a4a32', A: '#3e3222', b: '#8a6a44', l: '#3a3026', f: '#2a2018' }, { scale: 1.1, look: { head: 'wild' }, ears: true, spots: true }),
+  harpy: human({ s: '#d9a77c', S: '#b5845c', h: '#3a2a3a', E: '#e0533f', a: '#6a5a7a', A: '#4f4260', b: '#8a7aa0', l: '#c9a35a', f: '#c9a35a', W: '#7a6a8a' }, { look: { head: 'wild' }, wings: true }),
+  cultist: human({ s: '#d9a77c', S: '#b5845c', h: '#2c2028', c: '#5a2a5a', a: '#5a2a5a', A: '#3e1c3e', b: '#c0453a', l: '#5a2a5a', f: '#1f1c18' }, { look: { head: 'hood' }, robe: true }),
+  'priest-acolyte': human({ s: '#c98f68', S: '#a06e4c', h: '#3a2a1c', a: '#e8dfc8', A: '#bfb49a', b: '#d8b14a', l: '#e8dfc8', f: '#7a5230' }, { look: { head: 'circlet' }, robe: true, holy: true }),
+  // bandits and town
+  guard: human({ s: '#d9a77c', S: '#b5845c', h: '#5a3a24', a: '#3f56a3', A: '#2c3d78', b: '#c9ced6', l: '#3a3a5a', f: '#1f1c18', m: '#b7c0cc' }, { look: { head: 'helmet' }, shield: true }),
+  scout: human({ s: '#c98f68', S: '#a06e4c', h: '#5a3a24', c: '#4f6b39', a: '#4f6b39', A: '#38502a', b: '#7a5230', l: '#4a3a2c', f: '#3a2c20' }, { look: { head: 'hood' } }),
+  spy: human({ s: '#d9a77c', S: '#b5845c', h: '#1f1c18', c: '#2a2a30', a: '#2a2a30', A: '#1c1c22', b: '#7a2a2a', l: '#1f1f24', f: '#141418' }, { look: { head: 'hood' }, mask: true }),
+  'bandit-captain': human({ s: '#c98f68', S: '#a06e4c', h: '#2c2018', a: '#8a2a2a', A: '#5f1c1c', b: '#d8b14a', l: '#2c2a30', f: '#1f1c18', p: '#2c2018' }, { scale: 1.08, look: { head: 'hat' } }),
+  // the dead
+  zombie: human({ s: '#8aa07a', S: '#6a805c', h: '#4a4a3a', E: '#e8e4c0', ...UNDEAD_CLOTH }, { look: { head: 'bald' }, torn: true }),
+  skeleton: human({ s: '#e8e2cc', S: '#bdb69e', h: '#e8e2cc', E: INK, a: '#e8e2cc', A: '#bdb69e', b: '#9a9276', l: '#e8e2cc', f: '#bdb69e' }, { look: { head: 'bald' }, bones: true }),
+  ghoul: human({ s: '#9aa8b0', S: '#77858c', h: '#5a6066', E: '#e0533f', ...UNDEAD_CLOTH }, { look: { head: 'bald' }, torn: true }),
+  shadow: human({ s: '#2a2638', S: '#1c1928', h: '#1c1928', E: '#c3a6f7', a: '#2a2638', A: '#1c1928', b: '#1c1928', l: '#2a2638', f: '#1c1928' }, { look: { head: 'bald' }, ghost: 0.75, robe: true }),
+  specter: human({ s: '#b8d8e8', S: '#8ab0c4', h: '#8ab0c4', E: '#2a3a4a', a: '#b8d8e8', A: '#8ab0c4', b: '#8ab0c4', l: '#b8d8e8', f: '#8ab0c4' }, { look: { head: 'bald' }, ghost: 0.62, robe: true }),
+  wight: human({ s: '#a8a8a0', S: '#86867e', h: '#3a3a3a', E: '#7fd3f0', a: '#3a3a42', A: '#26262c', b: '#6a6a72', l: '#2c2c32', f: '#1c1c20', m: '#4a4a52' }, { scale: 1.05, look: { head: 'helmet' } }),
+  'minotaur-skeleton': human({ s: '#e8e2cc', S: '#bdb69e', h: '#e8e2cc', E: INK, a: '#e8e2cc', A: '#bdb69e', b: '#9a9276', l: '#e8e2cc', f: '#bdb69e', n: '#d8cfa8' }, { scale: 1.35, look: { head: 'horns' }, bones: true }),
+  'ogre-zombie': human({ s: '#8aa07a', S: '#6a805c', h: '#4a4a3a', E: '#e8e4c0', ...UNDEAD_CLOTH }, { scale: 1.45, look: { head: 'bald' }, torn: true, vest: true }),
+  // big ones
+  ogre: human({ s: '#a8a070', S: '#868050', h: '#4a3a24', a: '#6b5a3a', A: '#4f422a', b: '#3a2c20', l: '#5a4a32', f: '#2a2018' }, { scale: 1.5, look: { head: 'bald' }, vest: true }),
+  'green-dragon-wyrmling': { body: 'dragon', scale: 1.3, pal: { g: '#4f8a3c', G: '#a8c86a', h: '#3f7a2e', w: '#2e5a24', E: '#f2d04a', n: INK, T: '#f4f1e8', t: '#4f8a3c', f: '#2e5a24', p: '#e07a8a', x: INK } },
+  'red-dragon-wyrmling': { body: 'dragon', scale: 1.45, pal: { g: '#a8322c', G: '#e0a040', h: '#8a2a24', w: '#6a1c18', E: '#f2d04a', n: INK, T: '#f4f1e8', t: '#a8322c', f: '#6a1c18', p: '#f2d04a', x: INK } },
 }
+/** A creature we have no picture for: a cloaked figure in its type's colors (never a hero by mistake). */
+const UNKNOWN = human({ s: '#8a7a6a', S: '#6a5c4e', h: '#3a3030', c: '#4a4040', a: '#4a4040', A: '#332c2c', b: '#7a6a5a', l: '#3a3030', f: '#1f1c18' }, { look: { head: 'hood' }, robe: true })
 
 const BASE_PAL = { E: INK, M: '#7a2a2a', O: '#5a1a1a', d: '#9fd0ea', r: '#c0453a', m: '#b7c0cc', q: '#c0453a', y: '#e8c45a', n: '#e8dcc6', g: '#5a9a3c', F: '#f4f1e8', k: '#7a8aa3', K: '#566377', u: '#9a8466', w: '#7a5230', W: '#5a3a24', M2: '#c9ced6', L: '#e8dcc6' }
 const WEAPON_PAL = { w: '#7a5230', W: '#5a3a24', M: '#d6dbe2', m: '#f4f6f8', y: '#e8c45a', L: '#e8dcc6', g: '#7fd3f0' }
@@ -179,19 +258,23 @@ const shade = (hex, f) => { const n = parseInt(hex.slice(1), 16); const ch = (v)
 
 /** The letters grid of a creature in a state ('ok' | 'hurt' | 'bad' | 'down'), and its palette. */
 function build(look, state, weapon) {
-  const mon = MONSTERS[look.kind]
-  if (mon && mon.body === 'beast') {
-    const g = BEAST.map((r) => [...r])
-    for (const [r, c, ch] of BEAST_FACES[state]) g[r][c] = ch
+  const mon = look.kind ? MONSTERS[look.kind] || UNKNOWN : null
+  if (mon && BODIES[mon.body]) {
+    const [grid, faces] = BODIES[mon.body]
+    const g = grid.map((r) => [...r])
+    for (const [r, c, ch] of faces[state]) g[r][c] = ch
     if (mon.collar) { g[6][11] = 'r'; g[6][12] = 'r'; g[7][12] = 'y' }
-    return { g, pal: { ...BASE_PAL, ...mon.pal, r: '#c0453a' }, scale: 1, hand: null, baseW: 18 }
+    if (mon.tusks) { g[5][16] = 'T'; g[4][17] = 'T' }
+    if (mon.bear) { g[1][13] = '.'; g[1][14] = '.'; g[2][12] = 'e'; g[2][15] = 'e'; g[2][13] = 'g'; g[2][14] = 'g'; g[4][17] = '.'; g[5][15] = 'g'; g[5][16] = 'g' }
+    if (mon.beak) { g[4][16] = 'y'; g[4][17] = 'y'; g[5][16] = 'y'; g[3][12] = 'G'; g[3][13] = 'G' }
+    return { g, pal: { ...BASE_PAL, ...mon.pal, r: '#c0453a', y: '#e8c45a' }, scale: mon.scale || 1, hand: null, baseW: 18, ghost: mon.ghost }
   }
   const g = HUMAN.map((r) => [...r])
   let pal, scale = 1
   if (mon) {
     pal = { ...BASE_PAL, ...mon.pal, h2: mon.pal.h }
     scale = mon.scale || 1
-    dress(g, {}, { ...mon.look })
+    dress(g, { robe: mon.robe, shield: mon.shield, b: mon.holy ? '#d8b14a' : null }, { ...mon.look, cls: mon.holy ? 'cleric' : '' })
   } else {
     const cls = CLASS[look.cls] || CLASS.fighter
     const skin = look.skin || '#d9a77c', hair = look.hair || '#5a3a24'
@@ -203,11 +286,17 @@ function build(look, state, weapon) {
   if (mon?.mask) for (let r = 11; r <= 12; r++) for (let c = 4; c <= 13; c++) if (g[r][c] !== '.') g[r][c] = 'r'
   if (mon?.vest) for (let r = 13; r <= 16; r++) for (const c of [2, 3, 13, 14]) if (g[r][c] !== '.') g[r][c] = 's'
   if (mon?.mask) pal.r = '#a8322c'
+  if (mon?.horns) { g[3][4] = 'n'; g[2][3] = 'n'; g[3][11] = 'n'; g[2][12] = 'n' }
+  if (mon?.tail) { g[18][1] = 'S'; g[19][0] = 'S'; g[17][2] = 'S' }
+  if (mon?.spots) for (const [r, c] of [[7, 9], [10, 6], [8, 12]]) if (g[r][c] === 's') g[r][c] = 'S'
+  if (mon?.wings) for (let r = 12; r <= 17; r++) { g[r][0] = 'W'; g[r][1] = 'W'; if (r < 16) g[r][15] = 'W' }
+  if (mon?.torn) for (const [r, c] of [[18, 5], [18, 9], [16, 12], [14, 4]]) if (g[r][c] !== '.') g[r][c] = 's'
+  if (mon?.bones) { for (const [r, c] of [[14, 6], [14, 8], [14, 10], [16, 6], [16, 8], [16, 10]]) if (g[r][c] !== '.') g[r][c] = 'A'; for (const [r, c] of [[8, 7], [9, 7], [8, 11], [9, 11]]) g[r][c] = 'E' }
   // the weapon in the forward hand (the grid grows to the right so long weapons fit; the body stays centred)
   for (const row of g) row.push('.', '.', '.', '.')
   const wk = weaponKind(weapon)
   if (wk) for (const [dr, dc, ch] of W[wk]) { const r = HAND.r + dr, c = HAND.c + dc; if (r >= 0 && r < g.length && c >= 0 && c < row0(g)) g[r][c] = `w:${ch}` }
-  return { g, pal, scale, hand: HAND, baseW: 16 }
+  return { g, pal, scale, hand: HAND, baseW: 16, ghost: mon?.ghost }
 }
 
 const row0 = (g) => g[0].length
@@ -216,7 +305,7 @@ const cache = new Map()
 function compile(look, state, weapon) {
   const id = `${look.kind || ''}|${look.cls || ''}|${look.skin || ''}|${look.hair || ''}|${look.long ? 1 : 0}|${state}|${weaponKind(weapon) || ''}`
   if (cache.has(id)) return cache.get(id)
-  const { g, pal, scale, baseW } = build(look, state, weapon)
+  const { g, pal, scale, baseW, ghost } = build(look, state, weapon)
   const rows = g.length, cols = g[0].length
   const filled = (r, c) => r >= 0 && r < rows && c >= 0 && c < cols && g[r][c] !== '.'
   const byColor = new Map()
@@ -245,7 +334,7 @@ function compile(look, state, weapon) {
     return d
   }
   const all = [...byColor.values()].flat()
-  const out = { paths: [...byColor.entries()].map(([color, cells]) => ({ color, d: toPath(cells) })), outline: toPath(outline), silhouette: toPath(all), scale, rows }
+  const out = { paths: [...byColor.entries()].map(([color, cells]) => ({ color, d: toPath(cells) })), outline: toPath(outline), silhouette: toPath(all), scale, rows, ghost }
   cache.set(id, out)
   return out
 }
@@ -269,7 +358,7 @@ export function Sprite({ u, facing = 1, active, down, weapon }) {
       <ellipse cx="0" cy="1" rx="15" ry="5.2" fill="rgba(0,0,0,.4)" />
       <ellipse className="mini-ring" cx="0" cy="0" rx="13.5" ry="4.6" fill="none" stroke={SIDE_RIM[side]} strokeWidth="1.8" opacity=".9" />
       <g className="mini-body">
-        <g transform={`scale(${(facing < 0 ? -k : k).toFixed(3)} ${k.toFixed(3)})`} shapeRendering="crispEdges">
+        <g transform={`scale(${(facing < 0 ? -k : k).toFixed(3)} ${k.toFixed(3)})`} shapeRendering="crispEdges" opacity={sp.ghost || undefined}>
           <path d={sp.outline} fill={INK} />
           {sp.paths.map((p) => <path key={p.color} d={p.d} fill={p.color} />)}
           <path className="mini-flash" d={sp.silhouette} fill="#fff" opacity="0" />
