@@ -138,6 +138,10 @@ async function playQuest(p, label, n, title) {
     results.push(`${label} q3: ${await playQuest(p, label, 3, 'The bandits\' bridge')}`)
     results.push(`${label} q4: ${await playQuest(p, label, 4, 'Goblin hills')}`)
     results.push(`${label} q5: ${await playQuest(p, label, 5, 'The bandit tower')}`)
+    await p.evaluate(() => localStorage.setItem('tq.quest', JSON.stringify({ ...JSON.parse(localStorage.getItem('tq.quest') || '{}'), tower: 1, cave: 1 })))
+    await p.click('button[aria-label="Back to the Tavern"]'); await p.click('button:has-text("Quests")'); await p.waitForSelector('.journey')
+    results.push(`${label} q6: ${await playQuest(p, label, 6, 'The spider cave')}`)
+    results.push(`${label} q7: ${await playQuest(p, label, 7, 'The ogre king')}`)
     await shot(p, `${label}-5-map-after`)
     await ctx.close()
   }

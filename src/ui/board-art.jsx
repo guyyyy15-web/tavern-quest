@@ -106,12 +106,16 @@ export const TERRAIN = {
   log: { name: 'Log', what: 'half cover: +2 AC against attacks that cross it' },
   bridge: { name: 'Bridge', what: 'the way over the river' },
   stairs: { name: 'Stairs', what: 'climb up or down a level for free' },
+  rock: { name: 'Rock', what: 'blocks walking and sight' },
+  webs: { name: 'Webs', what: 'sticky, difficult ground: 10 ft a hex' },
+  stone: { name: 'Cave floor', what: 'open ground, 5 ft a step' },
   roof: { name: 'Roof', what: 'part of the building; shoot down from here with advantage' },
   crate: { name: 'Crates', what: 'half cover: +2 AC against attacks that cross them' },
 }
 
 /** The color of a square's ground. */
-export function groundFill(kind, c) {
+export function groundFill(kind, c, theme) {
+  if (theme === 'cave') { const r = hash(c.x, c.y, 1); return kind === 'brambles' ? (r > 0.5 ? '#4f4a52' : '#4a454d') : r > 0.66 ? '#5e5a60' : r > 0.33 ? '#57535a' : '#625e64' }
   if (kind === 'water') return hash(c.x, c.y, 3) > 0.5 ? '#2e6c8c' : '#2a6584'
   if (kind === 'brambles') return hash(c.x, c.y, 4) > 0.5 ? '#6e5b37' : '#665433'
   if (kind === 'bridge') return '#8d5f35'
@@ -143,6 +147,12 @@ export function GroundMarks({ v, c, kind, north, across }) {
   if (kind === 'bridge') {
     // planks lie across the way over: a bridge going east-west (water north and south) has north-south planks
     return [0.25, 0.5, 0.75].map((t) => { const a = across ? lerp(T[0], T[1], t) : lerp(T[0], T[3], t), b = across ? lerp(T[3], T[2], t) : lerp(T[1], T[2], t); return <line key={t} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#4a3018" strokeWidth={1.2 * k} /> })
+  }
+  if (kind === 'stone') {
+    const r = hash(c.x, c.y, 2)
+    if (r > 0.6) return null
+    const p = lerp(lerp(T[0], T[3], 0.4 + r * 0.3), lerp(T[1], T[2], 0.4 + r * 0.3), 0.3 + hash(c.x, c.y, 7) * 0.4)
+    return <path d={`M${p.x - 4 * k} ${p.y} l${3 * k} ${-1.5 * k} l${4 * k} ${1 * k}`} fill="none" stroke="#3f3b42" strokeWidth={1.2 * k} strokeLinecap="round" />
   }
   if (kind === 'grass' || kind === 'tree') {
     const out = []
@@ -201,6 +211,26 @@ export function Prop({ kind, c, rails }) {
         <ellipse cx="12" cy="-5" rx="4.5" ry="6" fill="#d1a56c" stroke={INK} strokeWidth="2" />
         <ellipse cx="12" cy="-5" rx="2" ry="3" fill="none" stroke="#9a6d3e" strokeWidth="1" />
         <path d="M-2 -11 q2 -5 6 -4" fill="none" stroke="#5a8a3a" strokeWidth="2" strokeLinecap="round" />
+      </g>
+    )
+  }
+  if (kind === 'rock') {
+    const s = 0.9 + r * 0.3
+    return (
+      <g transform={`scale(${s})`} stroke={INK} strokeWidth="2" strokeLinejoin="round">
+        <ellipse cx="2" cy="1" rx="16" ry="5.5" fill="rgba(0,0,0,.35)" stroke="none" />
+        <path d="M-14 0 L-12 -20 L-4 -34 L6 -30 L13 -14 L14 0 Q0 4 -14 0Z" fill="#6f6a72" />
+        <path d="M-4 -34 L-2 -16 L13 -14 M-12 -20 L-2 -16 L0 1" fill="none" stroke="#4a454d" strokeWidth="1.3" />
+        <path d="M-9 -22 L-5 -30" stroke="#9a959e" strokeWidth="1.6" strokeLinecap="round" />
+      </g>
+    )
+  }
+  if (kind === 'webfloor') {
+    return (
+      <g fill="none" stroke="#e8e4ea" strokeWidth="1" opacity=".75">
+        <ellipse cx="0" cy="-2" rx="15" ry="6" />
+        <ellipse cx="0" cy="-2" rx="8" ry="3.2" />
+        <path d="M-15 -2 H15 M0 -8 V4 M-11 -6 L11 2 M11 -6 L-11 2" />
       </g>
     )
   }
@@ -309,7 +339,11 @@ export function Mini({ u, facing = 1, active, down }) {
 export function weaponFx(name, ranged) {
   const n = (name || '').toLowerCase()
   if (/fire bolt/.test(n)) return 'fire'
-  if (/guiding bolt/.test(n)) return 'radiant'
+  if (/guiding bolt|chromatic orb/.test(n)) return 'radiant'
+  if (/eldritch blast/.test(n)) return 'eldritch'
+  if (/ray of frost/.test(n)) return 'frost'
+  if (/produce flame/.test(n)) return 'fire'
+  if (/shocking grasp/.test(n)) return 'smash'
   if (/bow|crossbow/.test(n)) return 'arrow'
   if (/sling/.test(n)) return 'stone'
   if (ranged) return /dagger|knife/.test(n) ? 'dagger' : 'javelin'
@@ -325,6 +359,11 @@ const PROJ = {
   dagger: <g><path d="M-6 0 H1" stroke={INK} strokeWidth="3.6" /><path d="M1 -2.5 L11 0 L1 2.5Z" fill="#dfe4ea" stroke={INK} strokeWidth="1.2" /></g>,
   stone: <circle r="3.5" fill="#9a9483" stroke={INK} strokeWidth="1.5" />,
   fire: <g><circle r="9" fill="rgba(255,140,50,.35)" /><path d="M-14 0 Q-6 -6 4 -5 Q9 0 4 5 Q-6 6 -14 0Z" fill="#ff8a2a" stroke={INK} strokeWidth="1.5" /><circle cx="3" r="3.5" fill="#ffe27a" /></g>,
+  eldritch: <g><circle r="9" fill="rgba(160,90,220,.35)" /><path d="M-16 0 Q-6 -5 6 0 Q-6 5 -16 0Z" fill="#b07ae0" stroke={INK} strokeWidth="1.3" /><circle cx="4" r="3.5" fill="#ecd6ff" /></g>,
+  frost: <g><path d="M-18 0 H6" stroke="#bfe8ff" strokeWidth="4" strokeLinecap="round" opacity=".6" /><path d="M0 -6 L2 -2 L6 0 L2 2 L0 6 L-2 2 L-6 0 L-2 -2Z" fill="#e6f7ff" stroke="#5aa8d8" strokeWidth="1.2" /></g>,
+  web: <g><circle r="7" fill="none" stroke="#f4f1e8" strokeWidth="1.6" /><path d="M-7 0 H7 M0 -7 V7 M-5 -5 L5 5 M5 -5 L-5 5" stroke="#f4f1e8" strokeWidth="1.2" /></g>,
+  gas: <g><circle r="10" fill="rgba(143,208,107,.45)" /><circle cx="-8" r="6" fill="rgba(143,208,107,.35)" /><circle cx="6" cy="-3" r="5" fill="rgba(190,230,120,.5)" /></g>,
+  missile: <g><circle r="6" fill="rgba(195,166,247,.4)" /><path d="M-8 0 L4 -3 L8 0 L4 3Z" fill="#d7c2ff" stroke="#6a4aa8" strokeWidth="1" /></g>,
   radiant: <g><circle r="10" fill="rgba(255,240,170,.4)" /><path d="M0 -8 L2.5 -2.5 L8 0 L2.5 2.5 L0 8 L-2.5 2.5 L-8 0 L-2.5 -2.5Z" fill="#fff6c8" stroke="#c9a23a" strokeWidth="1.2" /><path d="M-18 0 H-8" stroke="#fff1a8" strokeWidth="3" strokeLinecap="round" opacity=".7" /></g>,
 }
 
@@ -349,6 +388,7 @@ function Projectile({ kind, from, to, dur }) {
 export function Fx({ fx }) {
   const { kind, at, dur = 400, k = 1, dir = 1 } = fx
   if (fx.from) return <Projectile kind={kind} from={fx.from} to={fx.to} dur={dur} />
+  if (kind === 'area') return <g className="fx"><g className="fx-area" style={{ animationDuration: `${dur}ms` }}>{fx.cells.map((T, i) => <polygon key={i} points={pts(T)} fill={fx.color} stroke={fx.color} strokeWidth="1.5" />)}</g></g>
   const style = { animationDuration: `${dur}ms` }
   const T = `translate(${at.x} ${at.y}) scale(${k * dir} ${k})`
   if (kind === 'slash') return <g transform={T} className="fx"><g className="fx-slash" style={style}><path d="M-14 -12 Q6 -10 12 10 Q0 -2 -14 -12Z" fill="#fff" stroke={INK} strokeWidth="1.4" /><path d="M-10 -14 Q8 -6 10 14" fill="none" stroke="#f3e7b8" strokeWidth="1.5" opacity=".8" /></g></g>
@@ -394,6 +434,7 @@ export function Fx({ fx }) {
     )
   }
   if (kind === 'glow') return <g transform={T} className="fx"><ellipse className="fx-ring" style={style} cx="0" cy="-2" rx="16" ry="6" fill="none" stroke={fx.color || '#c3a6f7'} strokeWidth="2.4" /><circle className="fx-orb" style={style} cx="0" cy="-30" r="5" fill={fx.color || '#c3a6f7'} opacity=".8" /></g>
+  if (kind === 'mock') return <g transform={T} className="fx"><g className="fx-pow" style={style}><path d="M-12 -30 q4 -10 12 -6 q8 -6 12 4 q8 2 4 10 h-26 q-8 -2 -2 -8z" fill="#f3e7ff" stroke={INK} strokeWidth="1.4" /><text x="2" y="-22" textAnchor="middle" fontSize="10" fontWeight="700" fill="#6a2a8a">!#@</text></g></g>
   if (kind === 'dust') return <g transform={T} className="fx"><g className="fx-dust" style={style}>{[-10, 0, 10].map((x) => <circle key={x} cx={x} cy={-2 - Math.abs(x) / 4} r="5" fill="#b8a98a" stroke={INK} strokeWidth="1" />)}</g></g>
   if (kind === 'alert') return <g transform={T} className="fx"><g className="fx-pow" style={style}><circle cx="0" cy="0" r="8" fill="#ffd36a" stroke={INK} strokeWidth="1.5" /><path d="M0 -5 V1.5 M0 4 V4.5" stroke={INK} strokeWidth="2.4" strokeLinecap="round" /></g></g>
   if (kind === 'speed') return <g transform={T} className="fx"><g className="fx-whiff" style={style}>{[-6, 0, 6].map((y) => <path key={y} d={`M${-16 - Math.abs(y)} ${y - 14} h12`} stroke="#e8dcc6" strokeWidth="2" strokeLinecap="round" />)}</g></g>

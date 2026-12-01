@@ -229,7 +229,7 @@ test('Bless: the d4 rides on the attack; concentration breaks on a failed CON sa
   // hurt Mira by 30: DC 15, a 1 fails, Bless ends for everyone
   const t = JSON.parse(JSON.stringify(r.state)); t.units[mid].conc = 'bless'
   const u = atTurn(t, 'tough-1')
-  const st = JSON.parse(JSON.stringify(u)); st.units[mid].pos = { x: 10, y: 4 }; st.units['tough-1'].pos = { x: 9, y: 4 }
+  const st = JSON.parse(JSON.stringify(u)); st.units[mid].pos = { x: 10, y: 4 }; st.units['tough-1'].pos = { x: 9, y: 4 }; st.units['tough-1'].traits = [] // no Pack Tactics: one d20
   const hit = apply(st, { t: 'attack', id: 'tough-1', target: mid, attack: 'a1', faces: [20, 6, 6, 1] })
   assert.ok(hit.events.some((x) => x.t === 'conc' && !x.kept) && hit.events.some((x) => x.t === 'conc-end'))
   assert.equal(hit.state.units.hero.blessed, null)
@@ -290,4 +290,166 @@ test('high ground (table rule): a ranged attack down at a lower target has advan
   assert.equal(canAttack(up, w, w.attacks[0], up.units.hero, { x: 2, y: 1 }).ok, true, 'bite from the step below')
   const m = moves(up, 'w')
   assert.equal(m.get('2,1'), 15 + 5, 'three squares of ground and one 5 ft ledge')
+})
+
+test('sizes (SRD): Large covers 2×2, Huge 3×3; reach, blocking and moving count the whole body', async () => {
+  const { footprint, fits } = await import('../src/board-core.js')
+  const { SIZES, cellsOf, gap } = await import('../src/rules-core.js')
+  const b = makeBoard({ kind: 'square', w: 10, h: 10, walls: ['5,5'] })
+  assert.equal(footprint(b, { x: 2, y: 2 }, 2).length, 4); assert.equal(footprint(b, { x: 2, y: 2 }, 3).length, 9)
+  assert.equal(fits(b, { x: 4, y: 4 }, 2), false, 'the tree at 5,5 is in the way'); assert.equal(fits(b, { x: 9, y: 0 }, 2), false, 'off the board')
+  assert.equal(SIZES[monsterById('ogre').size], 2)
+  const ogre = monsterUnit(monsterById('ogre'), { id: 'o', pos: { x: 3, y: 1 } })
+  assert.equal(ogre.size, 2)
+  let s = heroFirst([hero({ pos: { x: 5, y: 1 } }), ogre])
+  assert.equal(cellsOf(s, s.units.o).length, 4)
+  assert.equal(gap(s, s.units.hero, s.units.o), 1, 'next to its right side (it covers 3–4)')
+  const sword = s.units.hero.attacks.find((a) => a.id === 'longsword')
+  assert.equal(canAttack(s, s.units.hero, sword, s.units.o).ok, true)
+  const m = moves(s, 'hero')
+  assert.ok(!m.has('4,2') && !m.has('3,1'), 'no walking into its body')
+  // the ogre moves as a whole: never onto the tree
+  s = { ...s, turn: s.order.indexOf('o') }; s.units.o.ft = 40; s.units.o.action = true
+  const om = moves(s, 'o')
+  for (const k of om.keys()) { const [x, y] = k.split(',').map(Number); assert.ok(fits(s.board, { x, y }, 2, new Set(['5,1'])), `${k} fits`) }
+})
+
+test('class features on the board: Extra Attack, Action Surge, Rage, Divine Smite, Hunter\'s Mark, Magic Missile, cantrips that grow', async () => {
+  const { heroUnit, scaleCantrip, BOARD_SPELLS } = await import('../src/rules-core.js')
+  const { newCharacter } = await import('../src/engine/engine.js')
+  const mk = (classId, level, extra = {}) => { const ch = { ...newCharacter(), name: classId, classId, level, speciesId: 'human', scoreMethod: 'standard', scores: { STR: 16, DEX: 14, CON: 14, INT: 10, WIS: 12, CHA: 14 }, equipment: { armor: 'chain-mail', shield: false, weapons: ['longsword'] }, ...extra }; return heroUnit({ id: 'hero', name: classId, d: derive(ch), pos: { x: 1, y: 1 }, ch }) }
+  const ogreAt = (x, y) => monsterUnit(monsterById('ogre'), { id: 'o', pos: { x, y } })
+  const fight = (u, foe) => { for (let seed = 1; ; seed++) { const s = newFight({ board: makeBoard({ w: 10, h: 10 }), units: [u, foe], seed }); if (current(s).id === 'hero') return s } }
+  // Extra Attack (fighter 5): two swings in one Attack action
+  let s = fight(mk('fighter', 5), ogreAt(2, 1))
+  assert.equal(s.units.hero.perAction, 2)
+  s = apply(s, { t: 'attack', id: 'hero', target: 'o', attack: 'longsword', faces: [2] }).state
+  assert.equal(s.units.hero.attacksLeft, 1)
+  s = apply(s, { t: 'attack', id: 'hero', target: 'o', attack: 'longsword', faces: [2] }).state
+  assert.throws(() => apply(s, { t: 'attack', id: 'hero', target: 'o', attack: 'longsword' }), /Action/)
+  // Action Surge: the action again, once
+  s = apply(s, { t: 'surge', id: 'hero' }).state
+  assert.equal(s.units.hero.action, true)
+  assert.throws(() => apply(s, { t: 'surge', id: 'hero' }), /Surge/)
+  // Rage: +2 damage on melee weapon hits, half damage from slashing
+  let r = fight(mk('barbarian', 1), ogreAt(2, 1))
+  r = apply(r, { t: 'rage', id: 'hero' }).state
+  const hit = apply(r, { t: 'attack', id: 'hero', target: 'o', attack: 'longsword', faces: [15, 4] }).events.find((e) => e.t === 'attack')
+  assert.ok(hit.rage && hit.damage === 4 + 3 + 2, `longsword 4 + STR 3 + rage 2 (${hit.damage})`)
+  // Divine Smite (paladin 2): ready it, the next melee hit spends a slot: +2d8
+  let p = fight(mk('paladin', 2), ogreAt(2, 1))
+  const slots = p.units.hero.slots
+  p = apply(p, { t: 'smite', id: 'hero' }).state
+  const sm = apply(p, { t: 'attack', id: 'hero', target: 'o', attack: 'longsword', faces: [15, 4, 5, 6] })
+  const se = sm.events.find((e) => e.t === 'attack')
+  assert.ok(se.smite && se.damage === 4 + 3 + 5 + 6, `${se.damage}`)
+  assert.equal(sm.state.units.hero.slots, slots - 1); assert.equal(sm.state.units.hero.bonus, false)
+  // Hunter's Mark (rangers have it): +1d6 on weapon hits against the marked foe
+  let g = fight(mk('ranger', 2, { equipment: { armor: 'leather', weapons: ['longbow'] } }), ogreAt(6, 1))
+  assert.ok(g.units.hero.spells.some((x) => x.id === 'hunters-mark'))
+  g = apply(g, { t: 'cast', id: 'hero', spell: 'hunters-mark', target: 'o' }).state
+  const bow = g.units.hero.attacks[0]
+  const mh = apply(g, { t: 'attack', id: 'hero', target: 'o', attack: bow.id, faces: [15, 5, 3] }).events.find((e) => e.t === 'attack')
+  assert.ok(mh.hit && mh.damage >= 5 + 3, 'the mark adds a d6')
+  // Magic Missile never misses; Eldritch Blast fires two beams at level 5; Fire Bolt rolls 2d10 at 5
+  assert.equal(scaleCantrip({ id: 'eldritch-blast', ...BOARD_SPELLS['eldritch-blast'] }, 5).beams, 2)
+  assert.equal(scaleCantrip({ id: 'fire-bolt', ...BOARD_SPELLS['fire-bolt'] }, 5).dice, '2d10')
+  assert.equal(scaleCantrip({ id: 'fire-bolt', ...BOARD_SPELLS['fire-bolt'] }, 4).dice, '1d10')
+})
+
+test('monster abilities (SRD 5.2): Multiattack, Prone, a ghoul\'s paralysis, breath in a cone, webs, Parry, Undead Fortitude', async () => {
+  const { cone } = await import('../src/board-core.js')
+  const at = (id, pos, o = {}) => ({ ...monsterUnit(monsterById(id), { id: id.split('-')[0], pos }), ...o })
+  const fight = (units, first) => { for (let seed = 1; ; seed++) { const s = newFight({ board: makeBoard({ w: 10, h: 10 }), units, seed }); if (current(s).id === first) return s } }
+  // the owlbear: two Rends in one action
+  let s = fight([hero({ pos: { x: 3, y: 1 } }), at('owlbear', { x: 1, y: 1 })], 'owlbear')
+  assert.equal(s.units.owlbear.perAction, 2)
+  s = apply(s, { t: 'attack', id: 'owlbear', target: 'hero', attack: 'a0', faces: [2] }).state
+  assert.equal(s.units.owlbear.attacksLeft, 1)
+  // a wolf's bite knocks a Medium hero Prone; standing up costs half the speed
+  let w = fight([hero({ pos: { x: 2, y: 1 } }), at('wolf', { x: 1, y: 1 }, { traits: [] })], 'wolf')
+  const bite = apply(w, { t: 'attack', id: 'wolf', target: 'hero', attack: 'a0', faces: [15, 3] })
+  assert.ok(bite.events.some((e) => e.t === 'prone') && bite.state.units.hero.prone)
+  const hs = apply(bite.state, { t: 'end', id: 'wolf' }).state
+  assert.equal(hs.units.hero.ft, 15, 'stood up: half of 30 ft left'); assert.equal(hs.units.hero.prone, false)
+  // a ghoul's claw: CON DC 10 or Paralyzed until the end of its next turn; hits from next to it are critical
+  let g = fight([hero({ pos: { x: 2, y: 1 }, saves: { CON: 0 } }), at('ghoul', { x: 1, y: 1 })], 'ghoul')
+  const claw = g.units.ghoul.attacks.find((a) => a.name === 'Claw')
+  g = apply(g, { t: 'attack', id: 'ghoul', target: 'hero', attack: claw.id, faces: [15, 3, 2] }).state
+  assert.equal(g.units.hero.paralyzed, true)
+  // the green wyrmling breathes a 15-ft cone: everyone in it saves, half on a success
+  const b = makeBoard({ w: 10, h: 10 })
+  const c = cone(b, [{ x: 1, y: 1 }], { x: 4, y: 1 }, 15)
+  assert.ok(c.some((x) => x.x === 2 && x.y === 1) && c.some((x) => x.x === 4 && x.y === 1) && !c.some((x) => x.x === 5))
+  let d = fight([hero({ pos: { x: 3, y: 1 }, saves: { CON: 0 } }), at('green-dragon-wyrmling', { x: 1, y: 1 })], 'green')
+  const br = apply(d, { t: 'breath', id: 'green', target: 'hero', faces: [3, 3, 3, 3, 3, 3, 15] })
+  const sv = br.events.find((e) => e.t === 'save')
+  assert.ok(sv.saved && sv.damage === 9, `18 halved (${sv.damage})`)
+  assert.equal(br.state.units.green.breath.ready, false)
+  // a giant spider's web: Restrained (attacks against it have advantage) until torn
+  let sp = fight([hero({ pos: { x: 6, y: 1 }, saves: { DEX: 0 } }), at('giant-spider', { x: 1, y: 1 })], 'giant')
+  sp = apply(sp, { t: 'web', id: 'giant', target: 'hero', faces: [2] }).state
+  assert.ok(sp.units.hero.restrained)
+  // Undead Fortitude: a zombie dropped to 0 by a slash may stay at 1 HP
+  let z = fight([hero({ pos: { x: 2, y: 1 } }), at('zombie', { x: 1, y: 1 }, { hp: 3 })], 'hero')
+  const zr = apply(z, { t: 'attack', id: 'hero', target: 'zombie', attack: 'longsword', faces: [15, 3, 20] })
+  assert.ok(zr.events.some((e) => e.t === 'fortitude')); assert.equal(zr.state.units.zombie.hp, 1)
+  // Parry: the bandit captain turns a melee hit by less than 2 into a miss
+  let p = fight([hero({ pos: { x: 2, y: 1 } }), at('bandit-captain', { x: 1, y: 1 })], 'hero')
+  const ac = p.units.bandit.ac
+  const pr = apply(p, { t: 'attack', id: 'hero', target: 'bandit', attack: 'longsword', faces: [ac - 5] })
+  assert.ok(pr.events.find((e) => e.t === 'attack').parried)
+})
+
+test('area spells (SRD 5.2): shapes, everyone in the area saves, half on a success, friends too; slots by level; Spirit Guardians', async () => {
+  const { sphere, cube, cone } = await import('../src/board-core.js')
+  const { BOARD_SPELLS, areaCells, caughtIn, hasSlot, spendSlot } = await import('../src/rules-core.js')
+  const b = makeBoard({ w: 10, h: 10 })
+  assert.equal(sphere(b, { x: 5, y: 5 }, 10).length, 25, 'a 10-ft radius: 5×5 squares')
+  assert.equal(cube(b, [{ x: 1, y: 5 }], { x: 6, y: 5 }, 15).length, 9, 'a 15-ft cube: 3×3 squares')
+  assert.ok(cube(b, [{ x: 1, y: 5 }], { x: 6, y: 5 }, 15).every((c) => c.x >= 2 && c.x <= 4), 'on the side it points to')
+  assert.equal(cone(b, [{ x: 1, y: 5 }], { x: 6, y: 5 }, 15).length, 7)
+  // slots by level: a level-3 spell needs a slot of 3 or higher; the lowest that fits is spent
+  const u = { slots: 3, slotsBy: { 1: 2, 3: 1 } }
+  assert.equal(hasSlot(u, 2), true); assert.equal(spendSlot(u, 2), 3); assert.equal(hasSlot(u, 2), false); assert.equal(u.slots, 2)
+  // a wizard's Fireball at two goblins and a friend standing too close
+  const caster = hero({ id: 'hero', pos: { x: 1, y: 8 }, spells: [{ id: 'fireball', ...BOARD_SPELLS.fireball }], slots: 1, slotsBy: { 3: 1 }, spellDC: 15 })
+  const gob = (id, x, y) => ({ ...monsterUnit(monsterById('goblin-warrior'), { id, pos: { x, y } }), saves: { DEX: 0 } })
+  const friend = hero({ id: 'hero-2', name: 'Bryn', pos: { x: 6, y: 3 }, saves: { DEX: 0 } })
+  let s = heroFirst([caster, gob('g1', 5, 2), gob('g2', 6, 2), friend])
+  const who = caughtIn(s, s.units.hero, BOARD_SPELLS.fireball, areaCells(s, s.units.hero, BOARD_SPELLS.fireball, { x: 5, y: 2 }))
+  assert.deepEqual(who.map((x) => x.id).sort(), ['g1', 'g2', 'hero-2'])
+  // 8d6 all 4s = 32: g1 fails (2), g2 saves (20: half 16), Bryn fails (3)
+  const r = apply(s, { t: 'cast', id: 'hero', spell: 'fireball', at: { x: 5, y: 2 }, faces: [4, 4, 4, 4, 4, 4, 4, 4, 2, 20, 3] })
+  const saves = r.events.filter((e) => e.t === 'save')
+  assert.equal(saves.length, 3)
+  assert.equal(saves.find((e) => e.id === 'g2').damage, 16)
+  assert.equal(r.state.units['hero-2'].hp, Math.max(0, friend.hp - 32), 'friends burn too')
+  assert.equal(r.state.units.hero.slots, 0)
+  assert.equal(r.state.over, 'win', 'both goblins burned')
+  // Thunderwave pushes a failed saver 10 ft away
+  const tw = hero({ id: 'hero', pos: { x: 3, y: 3 }, spells: [{ id: 'thunderwave', ...BOARD_SPELLS.thunderwave }], slots: 1, slotsBy: { 1: 1 }, spellDC: 15 })
+  let t = heroFirst([tw, { ...gob('g1', 4, 3), saves: { CON: 0 } }]) // (row 5 has the test board's tree)
+  const tr = apply(t, { t: 'cast', id: 'hero', spell: 'thunderwave', at: { x: 4, y: 3 }, faces: [1, 1, 2] })
+  assert.ok(tr.events.some((e) => e.t === 'pushed')); assert.equal(tr.state.units.g1.pos.x, 6)
+  // Spirit Guardians: a foe ending its turn in the aura saves (WIS) and takes radiant damage
+  const cl = hero({ id: 'hero', pos: { x: 3, y: 5 }, spells: [{ id: 'spirit-guardians', ...BOARD_SPELLS['spirit-guardians'] }], slots: 1, slotsBy: { 3: 1 }, spellDC: 14 })
+  let g = heroFirst([cl, { ...gob('g1', 4, 5), saves: { WIS: 0 } }])
+  g = apply(g, { t: 'cast', id: 'hero', spell: 'spirit-guardians' }).state
+  g = apply(g, { t: 'end', id: 'hero' }).state
+  const gEnd = apply(g, { t: 'end', id: current(g).id, faces: [2, 3, 3, 3] })
+  assert.ok(gEnd.events.some((e) => e.t === 'save' && e.spell === 'Spirit Guardians' && !e.saved && e.damage === 9))
+})
+
+test('every quest: each creature starts on open squares that fit its whole body, none overlapping', async () => {
+  const { inBounds, isBlocked, key } = await import('../src/board-core.js')
+  const { cellsOf } = await import('../src/rules-core.js')
+  for (const c of CHALLENGES) {
+    const s = startChallenge(c, { seed: 1 })
+    const taken = new Set()
+    for (const u of Object.values(s.units)) for (const x of cellsOf(s, u)) {
+      assert.ok(inBounds(s.board, x) && !isBlocked(s.board, x), `${c.id}: ${u.name} on a blocked square ${key(x)}`)
+      assert.ok(!taken.has(key(x)), `${c.id}: ${u.name} overlaps at ${key(x)}`); taken.add(key(x))
+    }
+  }
 })

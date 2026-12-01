@@ -4,8 +4,8 @@
 // next to them (Nimble Escape), find a square they can shoot from (normal range, behind cover if there is one), shoot.
 // A hurt animal (≤ 25% HP) runs for the edge. Heroes' bot: heal a friend who is down or low, Bless once, then attack.
 
-import { FT, key, parse, distance, adjacent, path, pathCost, hasCover } from './board-core.js'
-import { current, foes, friends, moves, canAttack, blockers, spellTargets } from './rules-core.js'
+import { FT, key, parse, distance, adjacent, path, pathCost, hasCover, cone, sightBetween } from './board-core.js'
+import { current, foes, friends, moves, canAttack, blockers, spellTargets, gap, sizeOf, swingAllowed, cellsOf, alive, hasSlot, areaCells, caughtIn } from './rules-core.js'
 
 const best = (list, score) => list.reduce((b, x) => { const v = score(x); return v > b.v ? { x, v } : b }, { x: null, v: -Infinity }).x
 
@@ -13,10 +13,13 @@ const best = (list, score) => list.reduce((b, x) => { const v = score(x); return
 function attackNow(s, u) {
   const opts = []
   for (const h of foes(s, u)) for (const a of u.attacks) {
+    if (!swingAllowed(u, a)) continue
     const c = canAttack(s, u, a, h)
     if (!c.ok) continue
     const avg = Number(String(a.damage).match(/[+-]\d+$/)?.[0] || 0) + 3.5
-    opts.push({ h, a, v: (c.mode === 'adv' ? 5 : c.mode === 'dis' ? -5 : 0) - c.cover * 2 + (a.toHit) + avg / 2 + (h.maxHp - h.hp) / 3 + (h.hp <= avg ? 6 : 0) })
+    // a paralyzing claw first (a ghoul), then the Multiattack on a helpless target
+    const lock = a.save && u.action && !h.paralyzed && h.type !== 'undead' ? 8 : 0
+    opts.push({ h, a, v: (c.mode === 'adv' ? 5 : c.mode === 'dis' ? -5 : 0) - c.cover * 2 + (a.toHit) + avg / 2 + (h.maxHp - h.hp) / 3 + (h.hp <= avg ? 6 : 0) + lock })
   }
   const o = best(opts, (x) => x.v)
   return o ? { t: 'attack', id: u.id, target: o.h.id, attack: o.a.id } : null
@@ -26,17 +29,35 @@ function heroSpells(s, u) {
   if (u.side !== 'hero' || !u.spells?.length) return null
   // Healing Word / Cure Wounds: a friend who is down, or under a third
   for (const sp of u.spells.filter((x) => x.kind === 'heal')) {
-    if (u.slots < 1 || !(sp.time === 'bonus' ? u.bonus : u.action)) continue
+    if (!hasSlot(u, sp.level) || !(sp.time === 'bonus' ? u.bonus : u.action)) continue
     const who = spellTargets(s, u, sp).map((id) => s.units[id]).filter((t) => t.hp === 0 || t.hp <= t.maxHp / 3)
     if (who.length) return { t: 'cast', id: u.id, spell: sp.id, target: who.sort((a, b) => a.hp - b.hp)[0].id }
   }
   // Bless once, early, when friends are close
   const bless = u.spells.find((x) => x.kind === 'bless')
-  if (bless && !u.conc && u.action && u.slots > 1 && s.round <= 2 && friends(s, u).some((f) => !f.ai && distance(s.board, f.pos, u.pos) * FT <= 30)) return { t: 'cast', id: u.id, spell: 'bless' }
+  if (bless && !u.conc && u.action && u.slots > 1 && s.round <= 2 && friends(s, u).some((f) => !f.ai && gap(s, u, f) * FT <= 30)) return { t: 'cast', id: u.id, spell: 'bless' }
+  // an area spell that catches two or more foes and no friend; Spirit Guardians when foes are close
+  if (u.action) {
+    for (const sp of u.spells.filter((x) => x.kind === 'area' && hasSlot(u, x.level)).sort((a, b) => b.level - a.level)) {
+      let pick = null, pv = 0
+      for (const h of foes(s, u)) {
+        if (sp.shape === 'sphere' && gap(s, u, h) * FT > sp.range) continue
+        const who = caughtIn(s, u, sp, areaCells(s, u, sp, h.pos))
+        const foesIn = who.filter((x) => x.side !== u.side).length, friendsIn = who.filter((x) => x.side === u.side).length
+        if (foesIn >= 2 && friendsIn === 0 && foesIn > pv) { pv = foesIn; pick = h.pos }
+      }
+      if (pick) return { t: 'cast', id: u.id, spell: sp.id, at: pick }
+    }
+    const sg = u.spells.find((x) => x.kind === 'aura')
+    if (sg && !u.conc && hasSlot(u, sg.level) && foes(s, u).filter((h) => gap(s, u, h) <= 3).length >= 1) return { t: 'cast', id: u.id, spell: sg.id }
+  }
+  // Hunter's Mark / Hex early, on the nearest foe in range
+  const mark = u.spells.find((x) => x.kind === 'mark')
+  if (mark && !u.conc && u.bonus && u.slots > 0) { const t = spellTargets(s, u, mark); if (t.length) return { t: 'cast', id: u.id, spell: mark.id, target: t.sort((a, b) => gap(s, u, s.units[a]) - gap(s, u, s.units[b]))[0] } }
   // a damage cantrip or Guiding Bolt when no weapon reaches
   if (u.action && !attackNow(s, u)) {
-    for (const sp of u.spells.filter((x) => x.aim === 'foe').sort((a, b) => a.level - b.level)) {
-      if (sp.level > 0 && u.slots < 2) continue
+    for (const sp of u.spells.filter((x) => x.aim === 'foe' && x.kind !== 'mark' && x.time !== 'bonus').sort((a, b) => a.level - b.level)) {
+      if (sp.level > 0 && !hasSlot(u, sp.level)) continue
       const t = spellTargets(s, u, sp)
       if (t.length) return { t: 'cast', id: u.id, spell: sp.id, target: t.sort((a, b) => s.units[a].hp - s.units[b].hp)[0] }
     }
@@ -50,16 +71,46 @@ export function nextIntent(s) {
   const them = foes(s, u)
   if (!them.length) return end
   const nimble = u.traits?.includes('nimble-escape') || u.cunning
-  const nextToFoe = them.some((h) => adjacent(s.board, h.pos, u.pos))
+  const nextToFoe = them.some((h) => gap(s, u, h) === 1)
 
   if (u.fleeing) {
     if (u.ft <= 0) return end
     // the reachable square farthest from every foe, closest to an edge on a tie
     const edge = (c) => Math.min(c.x, c.y, s.board.w - 1 - c.x, s.board.h - 1 - c.y)
-    const c = best([...moves(s, u.id).keys()].map(parse), (c) => Math.min(...them.map((h) => distance(s.board, c, h.pos))) * 10 - edge(c))
+    const c = best([...moves(s, u.id).keys()].map(parse), (c) => Math.min(...them.map((h) => gap(s, u, h, c))) * 10 - edge(c))
     return c && key(c) !== key(u.pos) ? { t: 'move', id: u.id, to: c } : end
   }
 
+  // tangled in a web: tear it (or a friend's next to you, when no foe is close)
+  if (u.restrained && u.action) return { t: 'break', id: u.id }
+  const caught = friends(s, u).find((f) => f.restrained && gap(s, u, f) <= 1)
+  if (caught && u.action && !nextToFoe) return { t: 'break', id: u.id, target: caught.id }
+  // a breath weapon: the direction that catches the most foes (and fewest friends)
+  if (u.breath?.ready && u.action) {
+    let pick = null, pv = 0
+    for (const h of them) {
+      const inCone = new Set(cone(s.board, cellsOf(s, u), h.pos, u.breath.cone).map(key))
+      const hits = (list) => list.filter((x) => alive(x) && cellsOf(s, x).some((c) => inCone.has(key(c)))).length
+      const v = hits(them) * 2 - hits(friends(s, u)) * 3
+      if (v > pv) { pv = v; pick = h }
+    }
+    if (pick) return { t: 'breath', id: u.id, target: pick.id }
+  }
+  // a web from afar on someone not yet caught
+  if (u.web?.ready && u.action && !nextToFoe) {
+    const h = them.filter((x) => !x.restrained && gap(s, u, x) * FT <= u.web.range && sightBetween(s.board, cellsOf(s, u), cellsOf(s, x))).sort((a, b) => gap(s, u, a) - gap(s, u, b))[0]
+    if (h) return { t: 'web', id: u.id, target: h.id }
+  }
+  // heroes' bot: Rage when a fight is near, a smite ready, Action Surge once the action is spent
+  if (u.rage?.uses > 0 && !u.raging && u.bonus && them.some((h) => gap(s, u, h) <= 6)) return { t: 'rage', id: u.id }
+  if (u.smite && !u.smiteArmed && u.bonus && u.slots > 1 && them.some((h) => gap(s, u, h) <= 1 + u.ft / FT)) return { t: 'smite', id: u.id }
+  if (u.surge > 0 && !u.surged && !u.action && !(u.attacksLeft > 0) && them.some((h) => gap(s, u, h) <= 1)) return { t: 'surge', id: u.id }
+  // a potion from the bag when low (a bonus action), or for a fallen friend next to you
+  if (u.side === 'hero' && s.bag?.length && u.bonus) {
+    if (u.hp <= u.maxHp / 3) return { t: 'potion', id: u.id, target: u.id }
+    const down = friends(s, u).find((f) => !f.gone && f.hp === 0 && gap(s, u, f) <= 1)
+    if (down) return { t: 'potion', id: u.id, target: down.id }
+  }
   // heroes' bot: Second Wind when hurt, spells
   const heal = (u.heals || []).find((h) => h.uses > 0 && (h.kind === 'bonus' ? u.bonus : u.action))
   if (heal && u.hp <= u.maxHp / 2) return { t: 'heal', id: u.id, heal: heal.id }
@@ -71,14 +122,14 @@ export function nextIntent(s) {
   if (u.archer && u.action && u.ft >= FT && (u.disengaged || !nextToFoe)) {
     const here = attackNow(s, u)
     const herePlan = here && canAttack(s, u, u.attacks.find((a) => a.id === here.attack), s.units[here.target])
-    if (!here || herePlan.mode === 'dis' || them.some((h) => distance(s.board, h.pos, u.pos) <= 2)) {
+    if (!here || herePlan.mode === 'dis' || them.some((h) => gap(s, u, h) <= 2)) {
       // a square to shoot from: someone in normal range and sight, far from foes, with cover
       const reach = moves(s, u.id)
       const bow = u.attacks.find((a) => a.range && !a.melee) || u.attacks.find((a) => a.range)
       let pick = null, pv = -Infinity
       for (const [k, cost] of reach) {
         const c = parse(k)
-        const near = Math.min(...them.map((h) => distance(s.board, c, h.pos)))
+        const near = Math.min(...them.map((h) => gap(s, u, h, c)))
         if (near <= 1) continue
         const shots = them.map((h) => canAttack(s, u, bow, h, c)).filter((x) => x.ok && x.mode !== 'dis')
         if (!shots.length) continue
@@ -91,27 +142,33 @@ export function nextIntent(s) {
     if (here) return here
   }
 
-  if (u.action) {
+  if (u.action || u.attacksLeft > 0) {
     const a = attackNow(s, u)
     // heroes walk closer first rather than throw at disadvantage (they attack anyway once their feet are spent)
     const plan = a && canAttack(s, u, u.attacks.find((x) => x.id === a.attack), s.units[a.target])
     const melee = u.attacks.find((x) => x.melee && !x.range)
-    const canClose = melee && !u.archer && [...moves(s, u.id).keys()].map(parse).some((c) => them.some((h) => adjacent(s.board, c, h.pos)))
+    const canClose = melee && !u.archer && [...moves(s, u.id).keys()].map(parse).some((c) => them.some((h) => gap(s, u, h, c) === 1))
     const weak = a && u.side === 'hero' && !u.ai && u.ft >= FT && (plan.mode === 'dis' || (plan.ranged && canClose && !u.sneak))
     if (a && !weak && (!u.archer || !nextToFoe || !nimble)) return a
   }
 
-  if (u.ft >= FT && u.action) {
+  if (u.ft >= FT && (u.action || u.attacksLeft > 0)) {
     // the target: shortest walk, then the most hurt
     const b = blockers(s, u)
     const reach = moves(s, u.id)
     let plan = null
     for (const h of them) {
-      const spots = [...reach.keys()].map(parse).filter((c) => adjacent(s.board, c, h.pos))
+      const spots = [...reach.keys()].map(parse).filter((c) => gap(s, u, h, c) === 1)
       if (spots.length) {
         spots.sort((p, q) => reach.get(key(p)) - reach.get(key(q)))
         const cand = { to: spots[0], walk: reach.get(key(spots[0])), hp: h.hp }
         if (!plan || cand.walk < plan.walk || (cand.walk === plan.walk && cand.hp < plan.hp)) plan = cand
+        continue
+      }
+      // a big creature too far this turn: the reachable square that gets it closest
+      if (sizeOf(u) > 1) {
+        const c = best([...reach.keys()].map(parse), (c) => -gap(s, u, h, c) * 100 - reach.get(key(c)) / FT)
+        if (c) { const cand = { to: c, walk: 1000 + gap(s, u, h, c) * 10, hp: h.hp }; if (!plan || cand.walk < plan.walk) plan = cand }
         continue
       }
       // too far this turn: walk along the path towards it as far as the feet allow
@@ -123,9 +180,15 @@ export function nextIntent(s) {
       if (to && (!plan || full < plan.walk || (full === plan.walk && h.hp < plan.hp))) plan = { to, walk: full, hp: h.hp }
     }
     // never walk away from a foe next to you (that invites an opportunity attack) unless disengaged
-    if (plan && key(plan.to) !== key(u.pos) && (!nextToFoe || u.disengaged || !them.some((h) => adjacent(s.board, h.pos, u.pos) && !adjacent(s.board, h.pos, plan.to)))) return { t: 'move', id: u.id, to: plan.to }
+    if (plan && key(plan.to) !== key(u.pos) && (!nextToFoe || u.disengaged || !them.some((h) => gap(s, u, h) === 1 && gap(s, u, h, plan.to) !== 1))) return { t: 'move', id: u.id, to: plan.to }
     // can't get closer this turn: Dash towards them
-    if (!plan && !nextToFoe && !u.dashed && u.ft < 2 * u.speed) return { t: 'dash', id: u.id }
+    if (!plan && !nextToFoe && !u.dashed && u.action && u.ft < 2 * u.speed) return { t: 'dash', id: u.id }
+  }
+  // a monk: an Unarmed Strike with the bonus action
+  if (u.martial && u.bonus) {
+    const fist = u.attacks.find((a) => a.unarmed)
+    const h = fist && them.find((x) => canAttack(s, u, fist, x).ok)
+    if (h) return { t: 'attack', id: u.id, target: h.id, attack: fist.id, bonus: true }
   }
   return end
 }

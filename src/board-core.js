@@ -11,13 +11,13 @@ export const key = (c) => `${c.x},${c.y}`
 export const parse = (k) => { const [x, y] = k.split(',').map(Number); return { x, y } }
 export const same = (a, b) => !!a && !!b && a.x === b.x && a.y === b.y
 
-export function makeBoard({ kind = 'square', w, h, walls = [], difficult = [], water = [], cover = [], bridge = [], height = {}, stairs = [], built = false }) {
+export function makeBoard({ kind = 'square', w, h, walls = [], difficult = [], water = [], cover = [], bridge = [], height = {}, stairs = [], built = false, theme = null }) {
   if (!(w > 0 && h > 0 && w <= 60 && h <= 60)) throw new Error('board size')
   const k = (c) => (typeof c === 'string' ? c : key(c))
   const hs = {}
   for (const [c, n] of Object.entries(height)) if (n > 0) hs[c] = Math.min(3, Math.round(n))
   // bridge: looks only. height: 'x,y' → level 1–3 (each level 5 ft up), stairs: squares that climb for free
-  return { kind, w, h, walls: walls.map(k), difficult: difficult.map(k), water: water.map(k), cover: cover.map(k), bridge: bridge.map(k), height: hs, stairs: stairs.map(k), built: !!built } // built: raised squares are a building (looks only)
+  return { kind, w, h, walls: walls.map(k), difficult: difficult.map(k), water: water.map(k), cover: cover.map(k), bridge: bridge.map(k), height: hs, stairs: stairs.map(k), built: !!built, theme: theme || undefined } // built: raised squares are a building (looks only)
 }
 
 const sets = new WeakMap()
@@ -58,6 +58,25 @@ export function neighbors(b, c) {
   return out.filter((n) => inBounds(b, n))
 }
 
+/**
+ * The cells a creature of this size covers (SRD: Tiny/Small/Medium 1 square, Large 2×2, Huge 3×3, Gargantuan 4×4),
+ * `at` its top-left square. On hexes: Large covers 3 hexes (at, east, south-east), Huge and up 7 (at in the middle).
+ */
+export function footprint(b, at, size = 1) {
+  if (size <= 1) return [at]
+  if (b.kind === 'hex') {
+    if (size === 2) return [at, { x: at.x + 1, y: at.y }, { x: at.x + (at.y & 1), y: at.y + 1 }]
+    return [at, ...HEX_DIRS.map(([dq, dr]) => { const a = toAxial(at); return fromAxial({ q: a.q + dq, r: a.r + dr }) })]
+  }
+  const out = []
+  for (let dy = 0; dy < size; dy++) for (let dx = 0; dx < size; dx++) out.push({ x: at.x + dx, y: at.y + dy })
+  return out
+}
+/** A creature of this size can stand with its corner at `at`: every cell on the board, open, and not in `blocked`. */
+export const fits = (b, at, size = 1, blocked = new Set()) => footprint(b, at, size).every((c) => inBounds(b, c) && !isBlocked(b, c) && !blocked.has(key(c)))
+/** The shortest distance in cells between two groups of cells (two creatures' footprints). */
+export function cellDistance(b, A, B) { let m = Infinity; for (const p of A) for (const q of B) { const d = distance(b, p, q); if (d < m) m = d } return m }
+
 /** Distance in cells (multiply by FT for feet). */
 export function distance(b, p, q) {
   if (b.kind === 'hex') {
@@ -73,7 +92,7 @@ export const adjacent = (b, p, q) => distance(b, p, q) === 1
  * Every cell reachable from `from` with `budget` feet: Map key → feet spent. `blocked` (Set of keys) are cells
  * you cannot enter (enemies); `noStop` (Set of keys) can be crossed but not ended in (allies).
  */
-export function reachable(b, from, budget, { blocked = new Set(), noStop = new Set() } = {}) {
+export function reachable(b, from, budget, { blocked = new Set(), noStop = new Set(), size = 1 } = {}) {
   const best = new Map([[key(from), 0]])
   const queue = [[0, from]]
   while (queue.length) {
@@ -82,20 +101,21 @@ export function reachable(b, from, budget, { blocked = new Set(), noStop = new S
     if (spent > best.get(key(c))) continue
     for (const n of neighbors(b, c)) {
       const k = key(n)
-      if (isBlocked(b, n) || blocked.has(k)) continue
-      const cost = spent + stepCost(b, n, c)
+      if (size > 1 ? !fits(b, n, size, blocked) : isBlocked(b, n) || blocked.has(k)) continue
+      const cost = spent + sizedCost(b, n, c, size)
       if (cost > budget || (best.has(k) && best.get(k) <= cost)) continue
       best.set(k, cost)
       queue.push([cost, n])
     }
   }
-  for (const k of noStop) if (k !== key(from)) best.delete(k)
+  if (size > 1) { for (const k of [...best.keys()]) if (k !== key(from) && footprint(b, parse(k), size).some((c) => noStop.has(key(c)))) best.delete(k) }
+  else for (const k of noStop) if (k !== key(from)) best.delete(k)
   return best
 }
 
 /** Cheapest path from → to (A*), as a list of cells without `from`, or null. Same `blocked` rule as reachable(). */
-export function path(b, from, to, { blocked = new Set(), maxCost = Infinity } = {}) {
-  if (!inBounds(b, to) || isBlocked(b, to) || blocked.has(key(to))) return null
+export function path(b, from, to, { blocked = new Set(), maxCost = Infinity, size = 1 } = {}) {
+  if (size > 1 ? !fits(b, to, size, blocked) : !inBounds(b, to) || isBlocked(b, to) || blocked.has(key(to))) return null
   const g = new Map([[key(from), 0]]), prev = new Map()
   const open = [[distance(b, from, to) * FT, from]]
   while (open.length) {
@@ -108,8 +128,8 @@ export function path(b, from, to, { blocked = new Set(), maxCost = Infinity } = 
     }
     for (const n of neighbors(b, c)) {
       const k = key(n)
-      if (isBlocked(b, n) || blocked.has(k)) continue
-      const cost = g.get(key(c)) + stepCost(b, n, c)
+      if (size > 1 ? !fits(b, n, size, blocked) : isBlocked(b, n) || blocked.has(k)) continue
+      const cost = g.get(key(c)) + sizedCost(b, n, c, size)
       if (cost > maxCost || (g.has(k) && g.get(k) <= cost)) continue
       g.set(k, cost); prev.set(k, key(c))
       open.push([cost + distance(b, n, to) * FT, n])
@@ -118,8 +138,10 @@ export function path(b, from, to, { blocked = new Set(), maxCost = Infinity } = 
   return null
 }
 
-/** Feet a path costs (the cells in it, as path() returns them; give `from` to count climbing). */
-export const pathCost = (b, cells, from) => cells.reduce((t, c, i) => t + stepCost(b, c, i ? cells[i - 1] : from), 0)
+/** A big creature's step: difficult if any square it moves into is difficult; climbing by its corner square. */
+const sizedCost = (b, n, from, size) => (size > 1 && footprint(b, n, size).some((c) => isDifficult(b, c)) ? Math.max(stepCost(b, n, from), 2 * FT + Math.max(0, stepCost(b, n, from) - (isDifficult(b, n) ? 2 * FT : FT))) : stepCost(b, n, from))
+/** Feet a path costs (the cells in it, as path() returns them; give `from` to count climbing, `size` for big creatures). */
+export const pathCost = (b, cells, from, size = 1) => cells.reduce((t, c, i) => t + sizedCost(b, c, i ? cells[i - 1] : from, size), 0)
 
 /** The cells a straight line from p to q passes through (both ends included). */
 export function line(b, p, q) {
@@ -169,6 +191,10 @@ export const lineOfSight = (b, p, q) => {
 export const hasCover = (b, from, to) =>
   line(b, from, to).slice(1, -1).some((c) => isCover(b, c) && distance(b, c, from) > 1 && level(b, from) <= level(b, c))
   || (level(b, to) > level(b, from) && distance(b, from, to) > 1)
+/** Sight between two creatures' cells: any pair can see. */
+export const sightBetween = (b, A, B) => A.some((p) => B.some((q) => lineOfSight(b, p, q)))
+/** Cover between creatures: only if every pair that can see has cover (the attacker picks the clear line). */
+export const coverBetween = (b, A, B) => { const seen = A.flatMap((p) => B.filter((q) => lineOfSight(b, p, q)).map((q) => [p, q])); return seen.length > 0 && seen.every(([p, q]) => hasCover(b, p, q)) }
 /** Shooting down: the attacker stands on higher ground than the target (Guy's table rule: advantage on ranged attacks). */
 export const highGround = (b, from, to) => level(b, from) > level(b, to)
 
@@ -176,4 +202,57 @@ export const highGround = (b, from, to) => level(b, from) > level(b, to)
 export function center(b, c, s) {
   if (b.kind === 'hex') return { x: s * Math.sqrt(3) * (c.x + 0.5 * (c.y & 1)) + s * Math.sqrt(3) / 2, y: s * 1.5 * c.y + s }
   return { x: c.x * s + s / 2, y: c.y * s + s / 2 }
+}
+
+/**
+ * The cells of a cone (SRD: as wide as it is long at every point, so about 27° each side) from the closest of
+ * `from` cells towards `toward`, `ft` long. The cells of `from` (the one breathing) are left out.
+ */
+export function cone(b, from, toward, ft) {
+  const n = Math.round(ft / FT)
+  const o = from.reduce((m, c) => (distance(b, c, toward) < distance(b, m, toward) ? c : m))
+  const P = (c) => center(b, c, 1), O = P(o), T = P(toward)
+  const dx = T.x - O.x, dy = T.y - O.y, len = Math.hypot(dx, dy) || 1
+  const mine = new Set(from.map(key))
+  const out = []
+  for (let y = 0; y < b.h; y++) for (let x = 0; x < b.w; x++) {
+    const c = { x, y }
+    if (mine.has(key(c))) continue
+    const d = distance(b, o, c)
+    if (d < 1 || d > n) continue
+    const v = P(c), vx = v.x - O.x, vy = v.y - O.y
+    const cos = (vx * dx + vy * dy) / ((Math.hypot(vx, vy) || 1) * len)
+    if (cos >= Math.cos((30 * Math.PI) / 180)) out.push(c)
+  }
+  return out
+}
+
+/** A sphere (radius in ft) around a cell: every cell within that many squares of it. */
+export function sphere(b, at, ft) {
+  const n = Math.round(ft / FT), out = []
+  for (let y = 0; y < b.h; y++) for (let x = 0; x < b.w; x++) if (distance(b, at, { x, y }) <= n) out.push({ x, y })
+  return out
+}
+/**
+ * A cube (side in ft) that starts at a creature's edge and goes towards `toward` (Thunderwave): on squares, the
+ * n × n block touching its cells on that side (or corner); on hexes, a wide cone of that length.
+ */
+export function cube(b, from, toward, ft) {
+  const n = Math.round(ft / FT)
+  if (b.kind === 'hex') return coneWide(b, from, toward, ft)
+  const xs = from.map((c) => c.x), ys = from.map((c) => c.y)
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys)
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2
+  const dx = Math.sign(Math.round(toward.x - cx)), dy = Math.sign(Math.round(toward.y - cy))
+  const span = (lo, hi, d) => (d > 0 ? [hi + 1, hi + n] : d < 0 ? [lo - n, lo - 1] : [Math.round((lo + hi) / 2) - Math.floor(n / 2), Math.round((lo + hi) / 2) - Math.floor(n / 2) + n - 1])
+  const [ax, bx] = span(x0, x1, dx || (dy ? 0 : 1)), [ay, by] = span(y0, y1, dy)
+  const out = []
+  for (let y = ay; y <= by; y++) for (let x = ax; x <= bx; x++) if (inBounds(b, { x, y })) out.push({ x, y })
+  return out
+}
+function coneWide(b, from, toward, ft) {
+  const keep = cone(b, from, toward, ft), seen = new Set(keep.map(key))
+  const o = from.reduce((m, c) => (distance(b, c, toward) < distance(b, m, toward) ? c : m))
+  for (const c of neighbors(b, o)) if (!seen.has(key(c)) && distance(b, c, toward) <= distance(b, o, toward)) { keep.push(c); seen.add(key(c)) }
+  return keep
 }
