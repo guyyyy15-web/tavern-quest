@@ -18,6 +18,9 @@ import { load3d } from './dice.jsx'
 import { feel, soundsOn, setSounds } from './fx.js'
 import { GameIcon, Sheet } from './common.jsx'
 import { RunView } from './run.jsx'
+import { ForgeView, DmCard, DmAdd } from './forge.jsx'
+import { dmEdit } from '../forge-core.js'
+import { useBack } from './back.js'
 
 const S = 40 // one square, in board units
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -42,13 +45,17 @@ const LATER = [
 ]
 
 /** The journey map, then the board. */
-export function QuestView({ chars, throwOn, onBack }) {
+export function QuestView({ chars, throwOn, onBack, startRun = false }) {
   const [play, setPlay] = useState(null) // { c, ch, n }
   const [open, setOpen] = useState(null) // a quest's card
   const [best, setBest] = useState(() => getSetting('quest', {}))
-  const [inRun, setInRun] = useState(false)
+  const [inRun, setInRun] = useState(startRun)
+  const [inForge, setInForge] = useState(false)
+  useBack(() => setInForge(false), inForge) // Back in the DM's builder: to the quests
+  useBack(() => { setPlay(null); setBest(getSetting('quest', {})) }, !!play)
   const heroes = (chars || []).filter((c) => !c.draft && c.classId)
-  if (inRun) return <RunView chars={chars} throwOn={throwOn} onBack={() => setInRun(false)} />
+  if (inForge) return <ForgeView chars={chars} throwOn={throwOn} onBack={() => setInForge(false)} />
+  if (inRun) return <RunView chars={chars} throwOn={throwOn} onBack={() => (startRun ? onBack?.() : setInRun(false))} />
   if (play) {
     const i = CHALLENGES.indexOf(play.c)
     return <Board key={play.n} c={play.c} ch={play.ch} throwOn={throwOn}
@@ -65,6 +72,10 @@ export function QuestView({ chars, throwOn, onBack }) {
         <h1>Quests</h1>
         <span className="quest-total" aria-label={`${total} of ${CHALLENGES.length * 3} stars`}>★ {total}/{CHALLENGES.length * 3}</span>
       </header>
+      <button className="run-entry forge-entry" onClick={() => setInForge(true)}>
+        <strong>DM: build a fight</strong>
+        <small>Any map, any heroes, any SRD creature. Change the fight as it runs.</small>
+      </button>
       <button className="run-entry" onClick={() => setInRun(true)}>
         <strong>Training run</strong>
         <small>20 stages, rising danger: XP, level ups, potions. Practise between games.</small>
@@ -117,7 +128,7 @@ function Conditions({ u, markedBy }) {
   const motes = (cls, n = 3) => [...Array(n)].map((_, i) => <circle key={i} className={`mote ${cls}`} cx={(i - 1) * 9} cy={-6} r="1.8" style={{ animationDelay: `${i * 0.45}s` }} />)
   const reticle = (cls) => <g className={`reticle ${cls}`} transform="translate(0 -22)"><circle r="11" /><path d="M0 -15 V-8 M0 8 V15 M-15 0 H-8 M8 0 H15" /></g>
   return (
-    <g className="conds" aria-hidden="true">
+    <g className="tok-conds" aria-hidden="true">
       {u.aura && <g className="aura-ring"><ellipse rx="130" ry="70" /><ellipse rx="118" ry="62" className="inner" /></g>}
       {u.raging && <ellipse className="rage-glow" cx="0" cy="-20" rx="17" ry="24" />}
       {u.blessed && motes('gold')}
@@ -148,6 +159,7 @@ function describe(e, s) {
   }
   if (e.t === 'cast') return `${n(e.id)} casts ${e.name}${e.target && e.target !== e.id ? ` at ${n(e.target)}` : ''}.`
   if (e.t === 'save') return `${n(e.id)} rolls a ${e.ability} save${e.area ? ` against ${e.spell}` : ''}: ${e.roll} → ${e.total} vs DC ${e.dc}. ${e.saved ? (e.damage ? `Saved: half, ${e.damage} ${e.type}.` : 'Saved.') : `Failed: ${e.damage} ${e.type}${e.mocked ? ', and disadvantage on its next attack' : ''}.`}`
+  if (e.t === 'dm') return e.text
   if (e.t === 'area') return `${n(e.id)} casts ${e.name}!`
   if (e.t === 'aura') return `${n(e.id)} calls Spirit Guardians: foes nearby move at half speed and take radiant damage at the end of their turns.`
   if (e.t === 'pushed') return `${n(e.id)} is pushed back.`
@@ -193,7 +205,7 @@ function kindOf(b, cell, bridge) {
 }
 
 /** A fight on the board. `start`: a ready fight state (the training run builds its own); `run`: the end screen only goes back, with the final state. */
-export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
+export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext }) {
   const [s, setS] = useState(() => start || startChallenge(c, { ch })) // the rules' state (always up to date)
   const [view, setView] = useState(s) // what the board shows: catches up with s as the animations play
   const [busy, setBusy] = useState(false)
@@ -212,6 +224,10 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
   const [fast, setFast] = useState(() => reduced())
   const [sound, setSound] = useState(() => soundsOn())
   const [aimAt, setAimAt] = useState(null) // an area spell's spot
+  const [dmOn, setDmOn] = useState(false) // the DM's tools (fights built by the DM)
+  const [dmCard, setDmCard] = useState(null) // a creature's id
+  const [dmMove, setDmMove] = useState(null) // a creature waiting for a square
+  const [dmAdd, setDmAdd] = useState(false)
   useMotionClass(fast)
   const seen = useRef(new Set())
   const viewRef = useRef(s), queue = useRef([]), playing = useRef(false), mounted = useRef(true), popsRef = useRef([])
@@ -256,7 +272,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
 
   // the stars are saved as soon as the rules end the fight (even if the player leaves during the last animation)
   const record = (st) => {
-    if (!st.over || run) return
+    if (!st.over || run || c.noRecord) return
     const stars = c.stars(st)
     const best = getSetting('quest', {})
     if (stars > (best[c.id] || 0)) setSetting('quest', { ...best, [c.id]: stars })
@@ -469,6 +485,11 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
     })()
   })
 
+  /** A DM's change: applied at once, shown like any other event; only between turns of the monsters. */
+  const doDm = (op, close) => {
+    if (busy || isAI(cur)) { setMsg('Wait until the monsters finish their turn'); return }
+    try { const r = dmEdit(s, op); setS(r.state); enqueue(r.events, r.state); setMsg(null); if (close) setDmCard(null) } catch (e) { setMsg(e.message) }
+  }
   const act = (intent) => {
     try {
       const r = apply(s, { ...intent, id: cur.id })
@@ -525,6 +546,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
   const previewPath = useMemo(() => (preview && myTurn ? path(s.board, cur.pos, preview, { blocked: blockers(s, cur).blocked, maxCost: cur.ft }) : null), [preview, s])
 
   const tapCell = (cell) => {
+    if (dmMove) { doDm({ op: 'move', id: dmMove, to: cell }); setDmMove(null); return }
     // an area spell: the first tap shows the template, a second tap on the same spot casts it
     if (myTurn && spell?.kind === 'area') { if (aimAt && same(aimAt, cell)) { act({ t: 'cast', spell: spell.id, at: cell }); setAimAt(null); setMode('move') } else setAimAt(cell); return }
     const walk = myTurn && mode === 'move' && reach.has(key(cell)) && !same(cell, cur.pos)
@@ -535,6 +557,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
     }
   }
   const tapUnit = async (u) => {
+    if (dmOn) { setDmCard(u.id); return }
     if (myTurn && spell?.kind === 'area') { tapCell(u.pos); return }
     if (myTurn && mode === 'potion' && targets.includes(u.id)) { act({ t: 'potion', target: u.id }); setMode('move'); return }
     if (myTurn && (attack || spell) && targets.includes(u.id)) {
@@ -688,10 +711,11 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
   })()
 
   return (
-    <main className={`board-screen${busy ? ' busy' : ''}${fast ? ' fast' : ''}`}>
+    <main className={`board-screen${busy ? ' busy' : ''}${fast ? ' fast' : ''}${dmOn && !dmMove ? ' dm-pick' : ''}`}>
       <header className="board-top">
         <button className="icon-btn" onClick={() => onExit(null)} aria-label={run ? 'Back to the map (this fight waits)' : 'Leave the quest'}>‹</button>
         <div className="board-title"><h1>{c.title}</h1><small className="muted">Round {V.round} · {s.over ? 'over' : !isAI(cur) ? (rolling ? 'rolling…' : players(s).length > 1 ? `${cur.name}'s turn` : 'your turn') : `${cur.name}'s turn`}</small></div>
+        {dm && <button className={`icon-btn motion-btn${dmOn ? ' on' : ''}`} onClick={() => { setDmOn(!dmOn); setDmMove(null) }} aria-pressed={dmOn} aria-label={dmOn ? 'DM tools on. Tap to turn off' : 'DM tools'}>🛠</button>}
         <button className="icon-btn motion-btn" onClick={() => { const v2 = !sound; setSound(v2); setSounds(v2) }} aria-pressed={sound} aria-label={sound ? 'Sounds on. Tap to mute' : 'Sounds off. Tap to turn on'}>{sound ? '🔊' : '🔇'}</button>
         <button className="icon-btn motion-btn" onClick={() => { const v = !fast; setFast(v); setSetting('motion', v ? 'fast' : 'full') }} aria-pressed={fast} aria-label={fast ? 'Animations: fast. Tap for full' : 'Animations: full. Tap for fast'}>{fast ? '⏩' : '▶'}</button>
         <button className="icon-btn" onClick={() => setTips(c.tips.map((t) => t.text))} aria-label="How to play">?</button>
@@ -737,6 +761,7 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
         <span className="hud-hero"><strong>{meV.name}</strong> {meV.hp}/{meV.maxHp} HP · AC {meV.ac}{me.spells?.length ? ` · ${me.slots} slot${me.slots === 1 ? '' : 's'}` : ''}{meV.conc ? ` · ${spellName(meV.conc)}` : ''}</span>
         {myTurn && <span className="hud-turn"><span className={cur.action || cur.attacksLeft > 0 ? 'turn-pip on' : 'turn-pip'}>{cur.attacksLeft > 0 ? `Attacks ${cur.attacksLeft}` : 'Action'}</span><span className={cur.bonus ? 'turn-pip on' : 'turn-pip'}>Bonus</span><span className="turn-pip on">Move {cur.ft} ft</span></span>}
       </div>
+      {dmOn && <p className="board-msg dm-bar">{dmMove ? 'DM: tap a square to put it there.' : 'DM mode: tap any creature to change it.'} <button className="btn ghost" onClick={() => setDmAdd(true)}>+ Add a creature</button></p>}
       {msg && <p className="board-msg" role="alert">{msg}</p>}
       {myTurn && cur.paralyzed && <p className="board-msg">{cur.name} is paralyzed: no moving or acting this turn. End the turn.</p>}
       {myTurn && cur.restrained && <p className="board-msg">{cur.name} is caught in a web: no moving; attacks on it have advantage. Tear the web (your action).</p>}
@@ -815,6 +840,8 @@ export function Board({ c, ch, start, run, throwOn, onRetry, onExit, onNext }) {
 
       <ol className="board-log" aria-label="What happened">{log.slice(0, 6).map((l, i) => <li key={i} className={i ? 'muted' : ''}>{l}</li>)}</ol>
 
+      {dmCard && s.units[dmCard] && <DmCard u={s.units[dmCard]} onEdit={doDm} onMove={() => { setDmMove(dmCard); setDmCard(null) }} onClose={() => setDmCard(null)} />}
+      {dmAdd && <DmAdd onAdd={(id) => { doDm({ op: 'add', monster: id }); setDmAdd(false) }} onClose={() => setDmAdd(false)} />}
       {info && s.units[info] && (() => { const u = s.units[info]; return (
         <div className="tip-bubble unit-card" role="dialog" aria-label={u.name}>
           <h3>{u.name}</h3>

@@ -71,7 +71,8 @@ export function refreshAccount() {
   if (!signedIn()) return
   clearTimeout(pending)
   pending = setTimeout(async () => {
-    const methods = account().methods
+    const methods = account()?.methods // signed out meanwhile: nothing to save
+    if (!methods) return
     for (const m of methods) await upload({ id: m.id, key: unb64(m.key) }, methods).catch(() => {})
   }, 1500)
 }

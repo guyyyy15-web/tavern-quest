@@ -37,19 +37,45 @@ const SHOWS = [
 const PARADE = ['barbarian', 'bard', 'cleric', 'druid', 'fighter', 'monk', 'paladin', 'ranger', 'rogue', 'sorcerer', 'warlock', 'wizard']
 const SPECIES = ['dwarf', 'elf', 'human', 'orc', 'human', 'elf', 'aasimar', 'halfling', 'human', 'tiefling', 'tiefling', 'gnome']
 
-export function Landing({ onStart, onSignIn, onClose }) {
+// the game you can play right now, without a hero or an account (Guy, 2026-12-01)
+const GAME = [
+  ['quest', 'Seven quests on a board', 'Short fights that each teach a piece of D&D: moving, cover, opportunity attacks, spells, high ground, a boss.'],
+  ['run', 'A training run', 'Twenty stages on a map, harder as you go. Level up, find loot, choose your road. Fall, and start again.'],
+  ['dragon', 'Monsters that fight back', 'Wolves knock you down, ghouls paralyze, spiders web, dragons breathe. All from the SRD rules.'],
+  ['dmfight', "The DM's tools", 'Build any fight from 331 creatures, then change HP, conditions or add a monster while it runs.'],
+]
+
+export function Landing({ onStart, onSignIn, onClose, onPlay }) {
   const [shared, setShared] = useState(null)
   return (
     <main className="landing">
       <header className="landing-hero">
         <div className="parade" aria-hidden>{PARADE.map((c, i) => <AvatarImg key={c} ch={{ id: `parade-${c}`, classId: c, speciesId: SPECIES[i] }} size={52} />)}</div>
         <h1>Tavern Quest</h1>
-        <p className="landing-lead">Your D&D sheet that plays along. 2024 rules, real 3D dice, heroes that react, and a table for the whole party.</p>
+        <p className="landing-lead">Your D&D sheet that plays along, and a game to practise on. 2024 rules, real 3D dice, heroes that react, quests on a board, and a table for the whole party.</p>
         <div className="landing-cta">
           <button className="btn primary wide big-btn" onClick={onStart}>Start: build a hero</button>
           <button className="btn ghost wide" onClick={onSignIn}>I have an account: sign in</button>
         </div>
       </header>
+      {onPlay && (
+        <section className="landing-game" aria-label="Play now">
+          <h2>A game on its own: play before the session</h2>
+          <p className="muted">No hero, no account: just play. A 2.5D board with pixel heroes, real rules and dice, made for the phone.</p>
+          <div className="landing-game-cta">
+            <button className="btn primary wide big-btn" onClick={() => onPlay(false)}>▶ Play a quest now</button>
+            <button className="btn wide" onClick={() => onPlay(true)}>Start a training run</button>
+          </div>
+          <div className="landing-shows">
+            {GAME.map(([img, title, text]) => (
+              <section key={img} className="show">
+                <div className="show-text"><h3>{title}</h3><p className="muted">{text}</p></div>
+                <img className="show-shot" src={`landing/${img}.jpg`} alt={`${title}: a screenshot`} loading="lazy" width="390" height="680" />
+              </section>
+            ))}
+          </div>
+        </section>
+      )}
       <TryTurn />
       <ul className="landing-points">
         {POINTS.map(([icon, title, text]) => (

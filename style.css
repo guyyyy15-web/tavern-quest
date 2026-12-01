@@ -894,7 +894,7 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .token-scale { transition: transform 190ms linear; }
 .token:focus, .token:focus-visible { outline: none; }
 .token .mini { pointer-events: none; }
-.token.target .mini { pointer-events: auto; }
+.token.target .mini, .board-screen.dm-pick .token .mini { pointer-events: auto; }
 .token-hit { fill: rgba(0, 0, 0, .001); }
 .token-glow { fill: none; stroke: transparent; stroke-width: 2.5; }
 .token:focus-visible .token-glow { stroke: #fff; }
@@ -941,7 +941,7 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 @keyframes fx-area { 0% { opacity: 0; } 25% { opacity: .55; } 70% { opacity: .45; } 100% { opacity: 0; } }
 .aim-cell { fill: rgba(255, 140, 60, .35); stroke: #ffb070; stroke-width: 1.4; stroke-dasharray: 3 2; pointer-events: none; }
 /* conditions on the board (Conditions in quest.jsx) */
-.conds { pointer-events: none; }
+.tok-conds { pointer-events: none; }
 .mote { animation: mote-rise 1.4s ease-out infinite; opacity: 0; }
 .mote.gold { fill: #f6d77a; }
 @keyframes mote-rise { 0% { transform: translateY(0); opacity: 0; } 20% { opacity: 1; } 100% { transform: translateY(-34px); opacity: 0; } }
@@ -968,7 +968,7 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 @keyframes dizzy-spin { from { transform: translate(-4px, -20px) rotate(0deg); } to { transform: translate(-4px, -20px) rotate(360deg); } }
 .web-over { animation: web-sway 1.8s ease-in-out infinite alternate; }
 @keyframes web-sway { from { transform: rotate(-2deg); } to { transform: rotate(2deg); } }
-.board-screen.fast .conds *, .board-screen.fast .web-over { animation: none !important; }
+.board-screen.fast .tok-conds *, .board-screen.fast .web-over { animation: none !important; }
 .web-over { fill: none; stroke: #f4f1e8; stroke-width: 1.3; opacity: .85; pointer-events: none; }
 .para-over { fill: none; stroke: #f2d04a; stroke-width: 1.8; stroke-linecap: round; pointer-events: none; animation: target-pulse 1s ease-in-out infinite; }
 .token.prone .mini-body { transform: rotate(-60deg) translate(-3px, 4px); }
@@ -1055,6 +1055,34 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .star-rules li.on { color: var(--accent); }
 
 /* Training run (src/ui/run.jsx): the parchment map, the party bar */
+.quest-entry { display: grid; gap: 8px; }
+.landing-game { display: grid; gap: 10px; padding: 16px; margin: 8px 0; border-radius: var(--r); border: 1px solid var(--accent); background: linear-gradient(160deg, #2a2016, #16110d); }
+.landing-game h2 { margin: 0; font-family: var(--display); color: var(--accent); }
+.landing-game h3 { margin: 0; font-size: 1.05rem; }
+.landing-game-cta { display: grid; gap: 8px; }
+.quest-btn { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.quest-entry-stars { font-family: var(--mono); color: var(--accent); }
+.run-continue { display: grid; gap: 2px; border-color: var(--accent); background: linear-gradient(135deg, #5a3d22, #2c2016); }
+.run-continue small { color: var(--muted); font-weight: 400; }
+.forge-entry { background: linear-gradient(135deg, #2c3a4a, #1b2230); border-color: #7fa8d8; }
+.forge-entry strong { color: #9fc8f0; }
+.forge { display: flex; flex-direction: column; gap: 10px; padding-bottom: 24px; }
+.forge-list, .forge-creatures, .forge-results { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.forge-list li { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); }
+.forge-list li > div:first-child { display: grid; gap: 2px; }
+.forge-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.forge-sec { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); }
+.forge-sec h2 { margin: 0; font-size: 1rem; }
+.forge-hero { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; }
+.forge-hero label { display: flex; align-items: center; gap: 6px; }
+.forge-level .input { width: 64px; }
+.forge-creatures li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.forge-count { display: flex; align-items: center; gap: 6px; }
+.dm-hpbar { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+.dm-hpbar .btn { min-width: 0; padding: 8px 0; }
+.dm-conds { display: flex; flex-wrap: wrap; gap: 6px; }
+.dm-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #9fc8f0; }
+.motion-btn.on { outline: 2px solid #9fc8f0; border-radius: 10px; }
 .run-entry { display: grid; gap: 2px; width: 100%; text-align: left; padding: 14px 16px; margin: 4px 0 10px; border-radius: var(--r); border: 1px solid var(--accent); color: var(--text); background: linear-gradient(135deg, #5a3d22, #2c2016); font: inherit; cursor: pointer; }
 .run-entry strong { font-family: var(--display); font-size: 1.15rem; color: var(--accent); }
 .run-entry small { color: var(--muted); }
@@ -1090,7 +1118,7 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .check-line.bad { background: color-mix(in srgb, var(--bad) 18%, transparent); }
 .run-quit { margin-top: 4px; }
 .run-screen.fast :is(.run-ring, .run-pawn) { animation: none; }
-.motion-btn { font-size: .8rem; min-width: 44px; }
+.motion-btn { font-size: .8rem; min-width: 36px; padding-inline: 4px; }
 
 /* phones: the board takes the whole width and as much height as the controls leave */
 @media (max-width: 599px) {

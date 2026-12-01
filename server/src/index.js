@@ -179,7 +179,7 @@ async function route(req, env) {
     const name = body?.name == null ? room.name : String(body.name).trim().slice(0, LIMITS.roomName)
     if (!name) fail(400, 'name required')
     const settings = { ...roomSettings(room) }
-    if (body?.settings && typeof body.settings === 'object') { if ('expansions' in body.settings) settings.expansions = !!body.settings.expansions }
+    if (body?.settings && typeof body.settings === 'object') { if ('expansions' in body.settings) settings.expansions = !!body.settings.expansions; if ('board' in body.settings) settings.board = !!body.settings.board }
     await env.DB.prepare('UPDATE rooms SET name = ?, settings = ?, updated_at = ? WHERE id = ?').bind(name, JSON.stringify(settings), Date.now(), room.id).run()
     return json({ room: { id: room.id, name, settings } })
   }

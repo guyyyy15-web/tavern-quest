@@ -129,6 +129,11 @@ function GroupSettings({ room, onClose, onError }) {
       <label className="field"><span>Table name</span><input className="input" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} onBlur={() => name.trim() && name !== r.name && save({ name: name.trim() })} /></label>
       <label className="row toggle"><input type="checkbox" checked={!!r.settings?.expansions} disabled={busy} onChange={(e) => save({ settings: { expansions: e.target.checked } })} />
         <span>Allow subclasses from the expansion books (Xanathar's, Tasha's and more), beyond the Player's Handbook</span></label>
+      <fieldset className="fight-style">
+        <legend>How do fights run?</legend>
+        <label className="row toggle"><input type="radio" name="fight-style" checked={!r.settings?.board} disabled={busy} onChange={() => save({ settings: { board: false } })} /><span><b>Initiative only</b>: the order, HP and conditions; you play on a table or in your heads</span></label>
+        <label className="row toggle"><input type="radio" name="fight-style" checked={!!r.settings?.board} disabled={busy} onChange={() => save({ settings: { board: true } })} /><span><b>Initiative + the board</b>: the same, and the DM can play the fight on a map (on the DM's screen for now)</span></label>
+      </fieldset>
       
     </Sheet>
   )

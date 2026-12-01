@@ -1,6 +1,7 @@
 // Small shared pieces: bottom sheet, option cards, number with sources, steppers.
 import React from 'react'
 import { ICONS } from '../content/icons-data.js'
+import { useBack } from './back.js'
 import { ABILITIES } from '../content/basics.js'
 import { FEATS } from '../content/feats.js'
 
@@ -48,6 +49,7 @@ export function Legend({ kinds = ['dice', 'ability', 'prof', 'expertise', 'bonus
 }
 
 export function Sheet({ title, onClose, children }) {
+  useBack(onClose) // the phone's Back closes the sheet
   return (
     <div className="scrim" onClick={onClose}>
       <div className="sheet" role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
