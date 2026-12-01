@@ -91,7 +91,7 @@ async function buildHero(p, { name, cls, species, bg, method, picks }) {
   // try a turn: the demo rogue attacks the goblin with the app's own dice and engine
   await p.click('.try-turn button:has-text("Attack the goblin")')
   ok(/against the goblin's AC 13: a (hit!|miss\.)/.test(await p.textContent('.try-log li')), 'landing: "Try a turn" rolls to hit with the real numbers')
-  ok(await p.locator('.parade img').count() === 12 && await p.locator('.show-shot').count() === 8, 'landing: 12 class avatars and 8 screens')
+  ok(await p.locator('.parade img').count() === 12 && await p.locator('.show-shot').count() === 12 && await p.locator('.landing-game .show-shot').count() === 4, 'landing: 12 class avatars, 8 screens of the sheet and 4 of the game')
   await p.screenshot({ path: `${shots}/00-landing.png`, fullPage: true })
   await p.click('button:has-text("Share Tavern Quest")')
   ok(await p.isVisible('text=Link copied') || await p.inputValue('input[aria-label="Tavern Quest link"]').then((v) => v.startsWith('http')).catch(() => false), 'landing: Share gives the link')
