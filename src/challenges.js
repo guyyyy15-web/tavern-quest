@@ -35,13 +35,14 @@ export const READY_HEROES = {
 
 /** rows → { w, h, walls, water, cover, difficult } */
 export function parseMap(rows) {
-  const out = { w: rows[0].length, h: rows.length, walls: [], water: [], cover: [], difficult: [] }
+  const out = { w: rows[0].length, h: rows.length, walls: [], water: [], cover: [], difficult: [], bridge: [] }
   rows.forEach((r, y) => [...r].forEach((ch, x) => {
     const k = `${x},${y}`
     if (ch === 'T') out.walls.push(k)
     else if (ch === '~') out.water.push(k)
     else if (ch === '#') out.cover.push(k)
     else if (ch === ',') out.difficult.push(k)
+    else if (ch === '=') out.bridge.push(k)
   }))
   return out
 }

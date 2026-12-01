@@ -11,10 +11,10 @@ export const key = (c) => `${c.x},${c.y}`
 export const parse = (k) => { const [x, y] = k.split(',').map(Number); return { x, y } }
 export const same = (a, b) => !!a && !!b && a.x === b.x && a.y === b.y
 
-export function makeBoard({ kind = 'square', w, h, walls = [], difficult = [], water = [], cover = [] }) {
+export function makeBoard({ kind = 'square', w, h, walls = [], difficult = [], water = [], cover = [], bridge = [] }) {
   if (!(w > 0 && h > 0 && w <= 60 && h <= 60)) throw new Error('board size')
   const k = (c) => (typeof c === 'string' ? c : key(c))
-  return { kind, w, h, walls: walls.map(k), difficult: difficult.map(k), water: water.map(k), cover: cover.map(k) }
+  return { kind, w, h, walls: walls.map(k), difficult: difficult.map(k), water: water.map(k), cover: cover.map(k), bridge: bridge.map(k) } // bridge: looks only
 }
 
 const sets = new WeakMap()

@@ -897,3 +897,47 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .tip-bubble.tip-inline .btn { min-height: 36px; }
 @media (min-width: 900px) { .tip-bubble.tip-inline { position: fixed; top: 90px; right: 24px; left: auto; width: 300px; z-index: 20; } }
 .action-bar .act.on small { color: var(--text); }
+
+/* ---- Quests, phase 2: the journey map, more terrain, the fight order ---- */
+.quest-total { margin-left: auto; color: var(--accent); font-family: var(--mono); font-weight: 700; }
+.journey { list-style: none; margin: 0; padding: 8px 0 24px; display: grid; gap: 22px; position: relative; }
+.journey::before { content: ''; position: absolute; top: 20px; bottom: 30px; left: 50%; border-left: 3px dashed color-mix(in srgb, var(--accent) 45%, var(--line)); transform: translateX(-50%); }
+.stop { position: relative; display: flex; }
+.stop.left { justify-content: flex-start; } .stop.right { justify-content: flex-end; }
+.stop-btn { position: relative; width: min(86%, 360px); display: flex; gap: 12px; align-items: center; text-align: left; padding: 12px 14px; border-radius: var(--r); border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+.stop.right .stop-btn { flex-direction: row-reverse; text-align: right; }
+.stop-text { display: grid; gap: 2px; min-width: 0; }
+.stop-text strong { font-family: var(--display); font-size: 1.02rem; }
+.stop-text .quest-stars { margin: 2px 0 0; }
+.stop.right .stop-text .quest-stars { justify-self: end; }
+.stop-n { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--panel-2); border: 2px solid var(--line); color: var(--muted); font-family: var(--display); font-weight: 700; font-size: 1.2rem; }
+.stop.done .stop-n { border-color: var(--accent); color: var(--accent); }
+.stop.next .stop-btn { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.stop.next .stop-n { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); animation: stop-pulse 1.6s ease-in-out infinite; }
+.stop.locked .stop-btn > * { opacity: .5; }
+@keyframes stop-pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 25%, transparent); } }
+
+.cell .water { fill: #1f3a4d; }
+.cell .planks { stroke: rgba(0, 0, 0, .5); }
+.cell.lit .planks { fill: url(#planks); stroke: var(--accent); stroke-width: 2; }
+.token.helper .token-body { fill: #4a3e1f; }
+.token.target.friend .token-glow { stroke: var(--ok); }
+.token-bless { fill: none; stroke: #f0d27a; stroke-width: 2; stroke-dasharray: 3 4; opacity: .9; }
+.token-mark { fill: #ffe9a3; stroke: #fff; stroke-width: 1; }
+.token-conc { font-size: 11px; fill: #c3a6f7; paint-order: stroke; stroke: #000; stroke-width: 2px; }
+.pop.spell { fill: #f0d27a; }
+.action-bar .act.spell { border-color: color-mix(in srgb, #c3a6f7 45%, var(--line)); }
+.action-bar .act.spell.on { border-color: #c3a6f7; background: color-mix(in srgb, #c3a6f7 22%, var(--panel-2)); }
+
+.fight-order { list-style: none; display: flex; gap: 6px; overflow-x: auto; margin: 0; padding: 0 0 2px; scrollbar-width: none; }
+.fight-order li { flex: none; display: flex; align-items: center; gap: 4px; padding: 3px 8px 3px 5px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); font-size: .75rem; color: var(--muted); }
+.fight-order li.hero { color: #cfe8c4; } .fight-order li.helper { color: #e8d9a8; } .fight-order li.enemy { color: #f2c2b8; }
+.fight-order li.now { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 20%, var(--panel)); color: var(--text); }
+.fight-order li.down { opacity: .4; text-decoration: line-through; }
+
+.board-over .quest-stars.big span { display: inline-block; }
+.board-over .quest-stars.big .on { animation: star-in .5s cubic-bezier(.2, 1.6, .4, 1) both; }
+@keyframes star-in { from { transform: scale(0) rotate(-40deg); opacity: 0; } to { transform: none; opacity: 1; } }
+.star-rules { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: .9rem; color: var(--muted); }
+.star-rules li.on { color: var(--accent); }
+.token:focus { outline: none; } .token:focus-visible .token-glow { stroke: #fff; }

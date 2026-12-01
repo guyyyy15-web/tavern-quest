@@ -36,6 +36,14 @@ Local-first: the copy in `Desktop/Claude-Workspace/projects/tavern-quest` is the
 - UI `src/ui/quest.jsx` (`#/quest`, Home "Quests" button): SVG board, tap twice to walk (path preview), attack → red-ringed targets, 3D dice (`attackPlan` → d20s, `d20Outcome`, `damageSides`), floating numbers, log in words, tips queue, Victory/Defeated + stars (`tq.quest`), bring your own hero.
 - Tests: `npm run quest` (plays quest 1 to the end on iPhone 13 Pro and desktop, + one 3D throw); a11y scans the list and the board.
 
+## Quests, phase 2 (built 2026-12-01 overnight; Guy gave full creative direction)
+- Rules added in rules-core: opportunity attacks (leaving reach; one reaction a round), Disengage (action, or bonus with Cunning Action / Nimble Escape), half cover +2 AC from `cover` squares (logs; not when the log is next to the attacker), `water` (blocks feet, not sight), advantage and disadvantage cancel, Sneak Attack (`sneakApplies`: once a turn, finesse/ranged, advantage or a friend next to the target), thrown weapons run out (5), spells `BOARD_SPELLS` (Sacred Flame save, Guiding Bolt attack + `marked`, Healing Word / Cure Wounds incl. bringing a fallen hero up, Bless with concentration; slots from `slot-1`), concentration CON save on damage, `fell` flag. Each roll takes only its own thrown faces (`take`).
+- Helpers: `monsterUnit(m, { side: 'hero' })` is played by the AI (`isAI`), fights with the heroes, doesn't count for losing. Monster DEX saves use the creature's init bonus (the data has no scores).
+- AI (monster-ai.js): archers (ranged as good as melee) keep distance, Disengage with Nimble Escape, shoot from cover; brawlers don't walk out of reach; heroes' bot (tests) heals the fallen, Blesses, prefers closing to melee over throwing at disadvantage.
+- Quests (challenges.js, `parseMap` rows: . T ~ # , =): 2 "Goblin ambush" (Wren, rogue 2 + Biscuit the mastiff vs a goblin archer + 2 minions; stars: win, Biscuit stands, ≤5 rounds), 3 "The bandits' bridge" (Bryn fighter 2 + Mira cleric 2 vs a Tough + 2 bandits across a river; stars: win, nobody fell, ≤8 rounds). Bot balance (300 seeds): 72% / 46% / 94%.
+- UI: a journey map (`.journey`, unlock by stars, 2 locked "coming later"), quest card sheet, fight order strip, spells in the action bar (aim self/foe/friend), Disengage/Dash (bonus for the rogue), water/log/planks on the board, Bless ring, Guiding Bolt mark, star rules on the end screen, Next quest.
+- `npm run quest` plays all three quests through the screen on phone and desktop. Demo: `node scripts/demo.mjs` → demo/index.html (one file, not committed), published privately as https://claude.ai/artifact/BG5vV7FFeqvC2n8277hpiq.
+
 ## How Guy works
 - Hebrew answers, short progress notes on long work.
 - Ideas: propose a short ranked list and ask before building; build only what he picked.
