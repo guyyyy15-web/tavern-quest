@@ -673,6 +673,7 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .look-swatch.on { border-color: var(--text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 40%, transparent); }
 .look-btn { display: flex; align-items: center; justify-content: center; gap: 10px; }
 .brand-sub { color: var(--muted); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; align-self: flex-end; margin-bottom: 4px; }
+@media (max-width: 440px) { .brand-sub { display: none; } }
 .rests .btn small { display: block; font-size: 11px; color: var(--muted); font-weight: 400; }
 /* phones: the sheet's tabs sit at the bottom, under the thumb (Guy, 2026-11-25) */
 @media (max-width: 599px) {
@@ -1055,7 +1056,8 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .star-rules li.on { color: var(--accent); }
 
 /* Training run (src/ui/run.jsx): the parchment map, the party bar */
-.quest-entry { display: grid; gap: 8px; }
+.quest-entry { display: grid; gap: 8px; margin: 4px 0 14px; }
+.play-h { margin: 6px 0 2px; font-size: 1.15rem; }
 .landing-game { display: grid; gap: 10px; padding: 16px; margin: 8px 0; border-radius: var(--r); border: 1px solid var(--accent); background: linear-gradient(160deg, #2a2016, #16110d); }
 .landing-game h2 { margin: 0; font-family: var(--display); color: var(--accent); }
 .landing-game h3 { margin: 0; font-size: 1.05rem; }
@@ -1081,6 +1083,7 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .dm-hpbar { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
 .dm-hpbar .btn { min-width: 0; padding: 8px 0; }
 .dm-conds { display: flex; flex-wrap: wrap; gap: 6px; }
+.pick-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .dm-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #9fc8f0; }
 .motion-btn.on { outline: 2px solid #9fc8f0; border-radius: 10px; }
 .run-entry { display: grid; gap: 2px; width: 100%; text-align: left; padding: 14px 16px; margin: 4px 0 10px; border-radius: var(--r); border: 1px solid var(--accent); color: var(--text); background: linear-gradient(135deg, #5a3d22, #2c2016); font: inherit; cursor: pointer; }

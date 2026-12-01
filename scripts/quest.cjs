@@ -145,6 +145,27 @@ async function playQuest(p, label, n, title) {
     await shot(p, `${label}-5-map-after`)
     await ctx.close()
   }
+  // the training run: the map, then the first stop's fight opens on the board (a crash here once hid behind the run)
+  {
+    const ctx = await b.newContext({ ...devices['iPhone 13 Pro'], serviceWorkers: 'block' })
+    await ctx.addInitScript((api) => { localStorage.setItem('tq.api', JSON.stringify(api)); localStorage.setItem('tq.seenLanding', 'true'); localStorage.setItem('tq.throwOnScreen', 'false') }, OFFLINE_API)
+    const p = await ctx.newPage(); const errors = []; p.on('pageerror', (e) => errors.push(e.message))
+    await p.goto(`http://127.0.0.1:${PORT}/`); await p.waitForSelector('.quest-entry')
+    await shot(p, 'phone-0-home-play')
+    for (const [btn, sel] of [['DM: build a fight', '.forge'], ['Quests:', '.journey']]) {
+      await p.click(`.quest-entry button:has-text("${btn}")`)
+      ok(await p.waitForSelector(sel, { timeout: 8000 }).then(() => true).catch(() => false), `home: "${btn}" opens its screen`)
+      await p.goBack(); ok(await p.waitForSelector('.quest-entry', { timeout: 5000 }).then(() => true).catch(() => false), `home: Back from "${btn}" → home`)
+    }
+    await p.click('.quest-entry button:has-text("Training run")')
+    await p.click('button:has-text("Start with them")'); await p.waitForSelector('.run-map svg')
+    await p.locator('.run-stop.can').first().click({ force: true }); await p.click('.sheet button:has-text("Go")')
+    ok(await p.waitForSelector('svg.board', { timeout: 15000 }).then(() => true).catch(() => false), "run: the first stop's fight opens on the board")
+    await p.goBack(); await p.waitForTimeout(400)
+    ok(await p.isVisible('.run-map svg'), 'run: phone Back from the fight → the run map')
+    ok(errors.length === 0, `run: no page errors ${errors.join(' | ')}`)
+    await ctx.close()
+  }
   // the 3D dice: one throw with dice on screen (software WebGL), the attack lands in the log
   {
     const b3 = await chromium.launch({ channel: process.env.PW_CHANNEL, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })

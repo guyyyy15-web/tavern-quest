@@ -59,7 +59,15 @@ function heroSpells(s, u) {
     for (const sp of u.spells.filter((x) => x.aim === 'foe' && x.kind !== 'mark' && x.time !== 'bonus').sort((a, b) => a.level - b.level)) {
       if (sp.level > 0 && !hasSlot(u, sp.level)) continue
       const t = spellTargets(s, u, sp)
-      if (t.length) return { t: 'cast', id: u.id, spell: sp.id, target: t.sort((a, b) => s.units[a].hp - s.units[b].hp)[0] }
+      if (t.length) {
+        const order = t.sort((a, b) => s.units[a].hp - s.units[b].hp)
+        const shots = sp.darts || (sp.beams > 1 ? sp.beams : 0)
+        if (!shots) return { t: 'cast', id: u.id, spell: sp.id, target: order[0] }
+        // each shot to the weakest creature not yet expected to drop (a dart ≈ 3.5, a beam ≈ 5.5 × 60%)
+        const per = sp.darts ? 3.5 : 3.3, left = Object.fromEntries(order.map((id) => [id, s.units[id].hp])), targets = []
+        for (let i = 0; i < shots; i++) { const id = order.find((x) => left[x] > 0) || order[0]; targets.push(id); left[id] -= per }
+        return { t: 'cast', id: u.id, spell: sp.id, target: targets[0], targets }
+      }
     }
   }
   return null

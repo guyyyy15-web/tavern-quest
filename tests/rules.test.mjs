@@ -453,3 +453,58 @@ test('every quest: each creature starts on open squares that fit its whole body,
     }
   }
 })
+
+test('spells as the SRD 5.2 says: darts and beams split, Bless on saves, Guiding Bolt and Vicious Mockery wear off, marks move, Chromatic Orb leaps', async () => {
+  const { BOARD_SPELLS, scaleCantrip } = await import('../src/rules-core.js')
+  const sp = (id, level = 1) => scaleCantrip({ id, ...BOARD_SPELLS[id] }, level)
+  const gob = (id, x, y, o = {}) => ({ ...monsterUnit(monsterById('goblin-warrior'), { id, pos: { x, y }, hp: 30 }), maxHp: 30, ...o })
+  const caster = (spells, o = {}) => hero({ id: 'hero', pos: { x: 1, y: 1 }, spells, slots: 4, slotsBy: { 1: 4 }, spellAttack: 6, spellDC: 14, spellMod: 3, ...o })
+  const board = makeBoard({ w: 10, h: 10 })
+  const first = (units) => { for (let seed = 1; ; seed++) { const s = newFight({ board, units, seed }); if (current(s).id === 'hero') return s } }
+  const until = (s, id) => { for (let i = 0; i < 12 && current(s).id !== id; i++) s = apply(s, { t: 'end', id: current(s).id }).state; return s }
+  // Magic Missile: three darts, each 1d4 + 1, to one creature or several
+  let s = first([caster([sp('magic-missile')]), gob('g1', 5, 1), gob('g2', 6, 3)])
+  let r = apply(s, { t: 'cast', id: 'hero', spell: 'magic-missile', targets: ['g1', 'g1', 'g2'], faces: [1, 1, 4] })
+  const autos = r.events.filter((e) => e.t === 'auto')
+  assert.deepEqual(autos.map((e) => [e.target, e.darts, e.damage]), [['g1', 2, 4], ['g2', 1, 5]])
+  assert.equal(r.state.units.g1.hp, 26); assert.equal(r.state.units.g2.hp, 25)
+  // Eldritch Blast at level 5: two beams, two attack rolls, two different targets
+  s = first([caster([sp('eldritch-blast', 5)]), gob('g1', 5, 1, { ac: 10 }), gob('g2', 6, 3, { ac: 10 })])
+  r = apply(s, { t: 'cast', id: 'hero', spell: 'eldritch-blast', targets: ['g1', 'g2'], faces: [15, 4, 15, 6] })
+  assert.deepEqual(r.events.filter((e) => e.t === 'attack').map((e) => [e.target, e.damage]), [['g1', 4], ['g2', 6]])
+  // Bless adds 1d4 to saving throws too (a blessed hero in a Fireball)
+  const wiz = hero({ id: 'hero', pos: { x: 1, y: 8 }, spells: [{ id: 'fireball', ...BOARD_SPELLS.fireball }], slots: 1, slotsBy: { 3: 1 }, spellDC: 15 })
+  const friend = hero({ id: 'hero-2', name: 'Bryn', pos: { x: 5, y: 2 }, saves: { DEX: 0 }, blessed: 'x' })
+  s = first([wiz, gob('g1', 5, 3), friend])
+  r = apply(s, { t: 'cast', id: 'hero', spell: 'fireball', at: { x: 5, y: 2 }, faces: [3, 3, 3, 3, 3, 3, 3, 3, 10, 4, 10] })
+  const bs = r.events.find((e) => e.t === 'save' && e.id === 'hero-2')
+  assert.ok(bs.bless >= 1 && bs.total === bs.roll + bs.bless, 'the d4 rides on the save')
+  // Guiding Bolt's light lasts until the end of the caster's next turn
+  s = first([caster([sp('guiding-bolt')]), gob('g1', 5, 1, { ac: 5 })])
+  s = apply(s, { t: 'cast', id: 'hero', spell: 'guiding-bolt', target: 'g1', faces: [15, 1, 1, 1, 1] }).state
+  assert.ok(s.units.g1.marked)
+  s = apply(s, { t: 'end', id: 'hero' }).state; s = until(s, 'hero')
+  assert.ok(s.units.g1.marked, 'still lit through the goblin\'s turn')
+  s = apply(s, { t: 'end', id: 'hero' }).state
+  assert.ok(!s.units.g1.marked, 'gone at the end of the caster\'s next turn')
+  // Vicious Mockery: disadvantage only until the end of the target's next turn
+  s = first([caster([sp('vicious-mockery')]), gob('g1', 5, 1, { saves: { WIS: 0 } })])
+  s = apply(s, { t: 'cast', id: 'hero', spell: 'vicious-mockery', target: 'g1', faces: [1, 3] }).state
+  assert.ok(s.units.g1.mocked)
+  s = apply(s, { t: 'end', id: 'hero' }).state; s = apply(s, { t: 'end', id: 'g1' }).state
+  assert.ok(!s.units.g1.mocked, 'worn off at the end of its turn')
+  // Hunter's Mark adds its d6 to a spell attack's hit too, and moves without a new slot when its creature drops
+  s = first([caster([sp('hunters-mark'), sp('fire-bolt')]), gob('g1', 5, 1, { ac: 5, hp: 3, maxHp: 3 }), gob('g2', 6, 3)])
+  s = apply(s, { t: 'cast', id: 'hero', spell: 'hunters-mark', target: 'g1' }).state
+  const fb = apply(s, { t: 'cast', id: 'hero', spell: 'fire-bolt', target: 'g1', faces: [15, 1, 2] })
+  assert.equal(fb.events.find((e) => e.t === 'attack').damage, 1 + 2, 'Fire Bolt 1 + the mark\'s 2')
+  s = apply(fb.state, { t: 'end', id: 'hero' }).state; s = until(s, 'hero')
+  const slots = s.units.hero.slots
+  s = apply(s, { t: 'cast', id: 'hero', spell: 'hunters-mark', target: 'g2' }).state
+  assert.equal(s.units.hero.slots, slots, 'moved for free'); assert.equal(s.units.hero.markTarget, 'g2')
+  // Chromatic Orb: two matching damage dice and it leaps to another creature within 30 ft
+  s = first([caster([sp('chromatic-orb')]), gob('g1', 5, 1, { ac: 5 }), gob('g2', 6, 2, { ac: 5 })])
+  r = apply(s, { t: 'cast', id: 'hero', spell: 'chromatic-orb', target: 'g1', faces: [15, 4, 4, 1, 15, 2, 3, 5] })
+  assert.ok(r.events.some((e) => e.t === 'leap' && e.target === 'g2'))
+  assert.equal(r.events.filter((e) => e.t === 'attack').length, 2)
+})
