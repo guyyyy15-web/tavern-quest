@@ -15,7 +15,7 @@ import { Board, useMotionClass } from './quest.jsx'
 import { avatarLook } from '../engine/avatar.js'
 
 const INK = '#2b1d12'
-const SKILL_NAME = (id) => id.replace(/(^|-)(w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())
+const SKILL_NAME = (id) => id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())
 const KIND = {
   fight: { name: 'Fight', what: 'Monsters on the road. Win for XP.' },
   elite: { name: 'Tough fight', what: 'A strong foe leads them. More XP.' },
