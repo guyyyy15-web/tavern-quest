@@ -400,3 +400,43 @@ test('monster abilities (SRD 5.2): Multiattack, Prone, a ghoul\'s paralysis, bre
   const pr = apply(p, { t: 'attack', id: 'hero', target: 'bandit', attack: 'longsword', faces: [ac - 5] })
   assert.ok(pr.events.find((e) => e.t === 'attack').parried)
 })
+
+test('area spells (SRD 5.2): shapes, everyone in the area saves, half on a success, friends too; slots by level; Spirit Guardians', async () => {
+  const { sphere, cube, cone } = await import('../src/board-core.js')
+  const { BOARD_SPELLS, areaCells, caughtIn, hasSlot, spendSlot } = await import('../src/rules-core.js')
+  const b = makeBoard({ w: 10, h: 10 })
+  assert.equal(sphere(b, { x: 5, y: 5 }, 10).length, 25, 'a 10-ft radius: 5×5 squares')
+  assert.equal(cube(b, [{ x: 1, y: 5 }], { x: 6, y: 5 }, 15).length, 9, 'a 15-ft cube: 3×3 squares')
+  assert.ok(cube(b, [{ x: 1, y: 5 }], { x: 6, y: 5 }, 15).every((c) => c.x >= 2 && c.x <= 4), 'on the side it points to')
+  assert.equal(cone(b, [{ x: 1, y: 5 }], { x: 6, y: 5 }, 15).length, 7)
+  // slots by level: a level-3 spell needs a slot of 3 or higher; the lowest that fits is spent
+  const u = { slots: 3, slotsBy: { 1: 2, 3: 1 } }
+  assert.equal(hasSlot(u, 2), true); assert.equal(spendSlot(u, 2), 3); assert.equal(hasSlot(u, 2), false); assert.equal(u.slots, 2)
+  // a wizard's Fireball at two goblins and a friend standing too close
+  const caster = hero({ id: 'hero', pos: { x: 1, y: 8 }, spells: [{ id: 'fireball', ...BOARD_SPELLS.fireball }], slots: 1, slotsBy: { 3: 1 }, spellDC: 15 })
+  const gob = (id, x, y) => ({ ...monsterUnit(monsterById('goblin-warrior'), { id, pos: { x, y } }), saves: { DEX: 0 } })
+  const friend = hero({ id: 'hero-2', name: 'Bryn', pos: { x: 6, y: 3 }, saves: { DEX: 0 } })
+  let s = heroFirst([caster, gob('g1', 5, 2), gob('g2', 6, 2), friend])
+  const who = caughtIn(s, s.units.hero, BOARD_SPELLS.fireball, areaCells(s, s.units.hero, BOARD_SPELLS.fireball, { x: 5, y: 2 }))
+  assert.deepEqual(who.map((x) => x.id).sort(), ['g1', 'g2', 'hero-2'])
+  // 8d6 all 4s = 32: g1 fails (2), g2 saves (20: half 16), Bryn fails (3)
+  const r = apply(s, { t: 'cast', id: 'hero', spell: 'fireball', at: { x: 5, y: 2 }, faces: [4, 4, 4, 4, 4, 4, 4, 4, 2, 20, 3] })
+  const saves = r.events.filter((e) => e.t === 'save')
+  assert.equal(saves.length, 3)
+  assert.equal(saves.find((e) => e.id === 'g2').damage, 16)
+  assert.equal(r.state.units['hero-2'].hp, Math.max(0, friend.hp - 32), 'friends burn too')
+  assert.equal(r.state.units.hero.slots, 0)
+  assert.equal(r.state.over, 'win', 'both goblins burned')
+  // Thunderwave pushes a failed saver 10 ft away
+  const tw = hero({ id: 'hero', pos: { x: 3, y: 3 }, spells: [{ id: 'thunderwave', ...BOARD_SPELLS.thunderwave }], slots: 1, slotsBy: { 1: 1 }, spellDC: 15 })
+  let t = heroFirst([tw, { ...gob('g1', 4, 3), saves: { CON: 0 } }]) // (row 5 has the test board's tree)
+  const tr = apply(t, { t: 'cast', id: 'hero', spell: 'thunderwave', at: { x: 4, y: 3 }, faces: [1, 1, 2] })
+  assert.ok(tr.events.some((e) => e.t === 'pushed')); assert.equal(tr.state.units.g1.pos.x, 6)
+  // Spirit Guardians: a foe ending its turn in the aura saves (WIS) and takes radiant damage
+  const cl = hero({ id: 'hero', pos: { x: 3, y: 5 }, spells: [{ id: 'spirit-guardians', ...BOARD_SPELLS['spirit-guardians'] }], slots: 1, slotsBy: { 3: 1 }, spellDC: 14 })
+  let g = heroFirst([cl, { ...gob('g1', 4, 5), saves: { WIS: 0 } }])
+  g = apply(g, { t: 'cast', id: 'hero', spell: 'spirit-guardians' }).state
+  g = apply(g, { t: 'end', id: 'hero' }).state
+  const gEnd = apply(g, { t: 'end', id: current(g).id, faces: [2, 3, 3, 3] })
+  assert.ok(gEnd.events.some((e) => e.t === 'save' && e.spell === 'Spirit Guardians' && !e.saved && e.damage === 9))
+})

@@ -1,11 +1,14 @@
 // Bots play whole Training Runs (both sides by monster-ai, always the first road, events skipped):
 // node scripts/run-balance.mjs [runs=20] [party=ready|bryn|wren|mira]. Prints where each run ended and the levels.
+// party=wizard: Bryn, a level-1 wizard with area spells, Mira.
 import { newRun, choices, goTo, rest, takeTreasure, chooseEvent, startRunFight, afterFight, unitOf, fightXp, giveLoot } from '../src/run-core.js'
 import { READY_HEROES } from '../src/challenges.js'
+import { newCharacter } from '../src/engine/engine.js'
 import { apply } from '../src/rules-core.js'
 import { playMonsterTurn } from '../src/monster-ai.js'
 const N = Number(process.argv[2] || 20), who = process.argv[3] || 'ready'
-const heroes = () => (who === 'ready' ? ['bryn', 'wren', 'mira'] : [who]).map((k) => ({ ...READY_HEROES[k](), level: 1 }))
+const wizard = () => ({ ...newCharacter(), id: 'wiz', name: 'Ilsa', classId: 'wizard', level: 1, speciesId: 'human', scoreMethod: 'standard', scores: { STR: 8, DEX: 14, CON: 14, INT: 16, WIS: 12, CHA: 10 }, spells: { cantrips: ['fire-bolt', 'ray-of-frost'], prepared: ['burning-hands', 'thunderwave', 'shatter', 'fireball', 'magic-missile'] }, equipment: { weapons: ['dagger'] } })
+const heroes = () => (who === 'wizard' ? [{ ...READY_HEROES.bryn(), level: 1 }, wizard(), { ...READY_HEROES.mira(), level: 1 }] : (who === 'ready' ? ['bryn', 'wren', 'mira'] : [who]).map((k) => ({ ...READY_HEROES[k](), level: 1 })))
 const ends = [], fights = { won: 0, lost: 0 }
 for (let seed = 1; seed <= N; seed++) {
   let run = newRun({ seed: seed * 101, heroes: heroes() }), end = null
