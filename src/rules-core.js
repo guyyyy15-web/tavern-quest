@@ -10,7 +10,7 @@
 // spells (Sacred Flame, Guiding Bolt, Healing Word, Bless with concentration), a hurt beast runs off at the edge.
 
 import { rollDice, diceNeeded } from './dice.js'
-import { FT, key, same, distance, adjacent, reachable, path, pathCost, lineOfSight, hasCover, highGround, inBounds } from './board-core.js'
+import { FT, key, same, distance, adjacent, reachable, path, pathCost, lineOfSight, hasCover, highGround, inBounds, footprint, cellDistance, sightBetween, coverBetween } from './board-core.js'
 
 // --- seeded random (mulberry32): the state keeps the number, so a fight can be replayed from its seed ---
 export function rngFrom(state) {
@@ -42,20 +42,44 @@ export const BOARD_SPELLS = {
   'healing-word': { kind: 'heal', time: 'bonus', level: 1, range: 60, dice: '2d4', addMod: true, aim: 'friend' },
   'cure-wounds': { kind: 'heal', time: 'action', level: 1, range: 5, dice: '2d8', addMod: true, aim: 'friend' },
   bless: { kind: 'bless', time: 'action', level: 1, range: 30, targets: 3, dice: '1d4', conc: true, aim: 'self' },
+  // more casters (SRD 5.2): cantrips grow at levels 5, 11 and 17 (Eldritch Blast: more beams)
+  'eldritch-blast': { kind: 'attack', time: 'action', level: 0, range: 120, dice: '1d10', type: 'force', aim: 'foe', beams: true },
+  'ray-of-frost': { kind: 'attack', time: 'action', level: 0, range: 60, dice: '1d8', type: 'cold', aim: 'foe', slows: 10 },
+  'produce-flame': { kind: 'attack', time: 'action', level: 0, range: 60, dice: '1d8', type: 'fire', aim: 'foe' },
+  'shocking-grasp': { kind: 'attack', time: 'action', level: 0, range: 5, dice: '1d8', type: 'lightning', aim: 'foe', noReaction: true },
+  'vicious-mockery': { kind: 'save', time: 'action', level: 0, range: 60, save: 'WIS', dice: '1d6', type: 'psychic', aim: 'foe', mocks: true },
+  'chromatic-orb': { kind: 'attack', time: 'action', level: 1, range: 90, dice: '3d8', type: 'fire', aim: 'foe' },
+  'magic-missile': { kind: 'auto', time: 'action', level: 1, range: 120, dice: '3d4+3', type: 'force', aim: 'foe' },
+  'hunters-mark': { kind: 'mark', time: 'bonus', level: 1, range: 90, dice: '1d6', type: 'force', aim: 'foe', conc: true, weaponOnly: true },
+  hex: { kind: 'mark', time: 'bonus', level: 1, range: 90, dice: '1d6', type: 'necrotic', aim: 'foe', conc: true },
 }
+/** A damage cantrip at a character level: its dice grow at 5, 11 and 17 (Eldritch Blast fires more beams instead). */
+export function scaleCantrip(sp, level = 1) {
+  const tier = level >= 17 ? 4 : level >= 11 ? 3 : level >= 5 ? 2 : 1
+  if (sp.level !== 0 || !sp.dice || tier === 1) return { ...sp, beams: sp.beams ? 1 : undefined }
+  if (sp.beams) return { ...sp, beams: tier }
+  return { ...sp, dice: sp.dice.replace(/^(\d+)d/, (m, n) => `${Number(n) * tier}d`) }
+}
+const RAGE_DAMAGE = (level) => (level >= 16 ? 4 : level >= 9 ? 3 : 2)
 
 /** A hero on the board from a derived character sheet (derive()): the same numbers as the sheet. `ch` gives the spells. */
 export function heroUnit({ id, name, d, pos, icon = null, charId = null, ch = null }) {
   const sc = d.spellcasting
-  const slots = (d.resources || []).find((r) => r.id === 'slot-1')
+  // spell slots of any level (and a warlock's pact slots): the board's spells are level 1, so any slot casts them
+  const slotRes = (d.resources || []).filter((r) => /^slot-\d$/.test(r.id) || r.id === 'pact-slots')
+  const slots = slotRes.length ? { max: slotRes.reduce((t, r) => t + r.max, 0), used: slotRes.reduce((t, r) => t + (r.used || 0), 0) } : null
+  const res = (id) => (d.resources || []).find((r) => r.id === id)
+  const left = (id) => { const r = res(id); return r ? Math.max(0, r.max - (r.used || 0)) : 0 }
+  const cls = ch?.classId || d.cls?.id
+  const isAct = (id) => (d.actions || []).some((a) => a.id === id)
   const known = [...(ch?.spells?.cantrips || []), ...(ch?.spells?.prepared || [])]
   const sneak = (d.actions || []).find((a) => a.id === 'sneak-attack')?.roll?.expr
   return {
     id, name, side: 'hero', pos, hp: d.hp.value, maxHp: d.hp.value, ac: d.ac.value, speed: d.speed.value,
     init: d.initiative?.value ?? d.initiative ?? 0, charId, icon,
     saves: Object.fromEntries(Object.entries(d.saves || {}).map(([k, v]) => [k, v.value])),
-    attacks: d.attacks.filter((a) => a.id !== 'unarmed' || d.attacks.length === 1).map((a) => ({
-      id: a.id, name: a.name, toHit: a.toHit, damage: a.damage, type: a.type,
+    attacks: d.attacks.filter((a) => a.id !== 'unarmed' || d.attacks.length === 1 || isAct('ma-bonus')).map((a) => ({
+      id: a.id, name: a.name, toHit: a.toHit, damage: a.damage, type: a.type, weapon: true, unarmed: a.id === 'unarmed' || undefined,
       reach: (a.props || []).includes('reach') ? 10 : 5,
       melee: !a.range || (a.props || []).includes('thrown'),
       range: rangeOf(a.range),
@@ -70,7 +94,14 @@ export function heroUnit({ id, name, d, pos, icon = null, charId = null, ch = nu
     }),
     sneak: sneak || null,
     cunning: (d.actions || []).some((a) => a.id === 'cunning-action'),
-    spells: sc ? known.filter((sid) => BOARD_SPELLS[sid]).map((sid) => ({ id: sid, ...BOARD_SPELLS[sid] })) : [],
+    spells: sc ? [...new Set([...known, ...(cls === 'ranger' ? ['hunters-mark'] : [])])].filter((sid) => BOARD_SPELLS[sid]).map((sid) => scaleCantrip({ id: sid, ...BOARD_SPELLS[sid] }, d.level || 1)) : [],
+    level: d.level || 1, classId: cls,
+    // the turn's features: Extra Attack, Action Surge, Rage, the paladin's smite, the monk's bonus Unarmed Strike
+    perAction: d.attacksPerAction || 1,
+    surge: left('action-surge') || undefined,
+    rage: res('rage') ? { uses: left('rage'), bonus: RAGE_DAMAGE(d.level || 1) } : undefined,
+    smite: cls === 'paladin' && (d.level || 1) >= 2 || undefined,
+    martial: isAct('ma-bonus') || undefined,
     spellAttack: sc?.attack?.value ?? 0, spellDC: sc?.dc?.value ?? 10, spellMod: sc?.mod ?? 0,
     slots: slots ? Math.max(0, slots.max - (slots.used || 0)) : 0,
   }
@@ -89,8 +120,8 @@ export function monsterUnit(m, { id, name = m.name, pos, hp = m.hp, side = 'enem
     reach: a.reach || 5, melee: !!a.reach || !a.range, range: rangeOf(a.range),
   }))
   return {
-    id, name, side, ai: side === 'hero' ? true : ai, pos, hp, maxHp: hp, ac: m.ac, speed: speedFt(m.speed), init: m.init ?? 0,
-    monster: m.id, icon: m.icon || null, beast: m.type === 'beast', traits: TRAITS[m.id] || [],
+    id, name, side, ai: side === 'hero' ? true : ai, pos, hp, maxHp: hp, ac: m.ac, speed: speedFt(m.speed), init: m.init ?? 0, size: SIZES[m.size] || 1,
+    monster: m.id, icon: m.icon || null, beast: m.type === 'beast', type: m.type, traits: TRAITS[m.id] || [],
     // the creature data has no ability scores: its initiative bonus stands in for DEX saves (2024 stat blocks: init = DEX mod)
     saves: { DEX: m.init ?? 0 },
     // archers keep their distance (a ranged attack that's better than or as good as the melee one)
@@ -98,6 +129,14 @@ export function monsterUnit(m, { id, name = m.name, pos, hp = m.hp, side = 'enem
     attacks,
   }
 }
+
+// ---- creature size (SRD): Tiny/Small/Medium 1, Large 2, Huge 3, Gargantuan 4 squares across ----
+export const SIZES = { Tiny: 1, Small: 1, Medium: 1, Large: 2, Huge: 3, Gargantuan: 4 }
+export const sizeOf = (u) => u?.size || 1
+/** The cells a unit covers (standing at `at`). */
+export const cellsOf = (s, u, at = u.pos) => footprint(s.board, at, sizeOf(u))
+/** Cells between two units (u standing at `from`): 1 = next to each other. */
+export const gap = (s, u, v, from = u.pos) => cellDistance(s.board, cellsOf(s, u, from), cellsOf(s, v))
 
 /** A new fight: initiative rolled (d20 + bonus, ties: heroes first), the first turn begins. */
 export function newFight({ board, units, seed = 1, intro = null, heroesFirst = false }) {
@@ -117,7 +156,9 @@ export function newFight({ board, units, seed = 1, intro = null, heroesFirst = f
 function push(s, events) { for (const e of events) { e.n = ++s.seq; s.log.push(e) } if (s.log.length > 400) s.log = s.log.slice(-400) }
 function startTurn(s, events) {
   const u = current(s)
-  u.ft = u.speed; u.action = true; u.bonus = true; u.reaction = true; u.dashed = false; u.disengaged = false; u.sneakUsed = false
+  u.ft = Math.max(0, u.speed - (u.slowed || 0)); u.slowed = 0 // Ray of Frost: 10 ft less until then
+  u.action = true; u.bonus = true; u.reaction = true; u.dashed = false; u.disengaged = false; u.sneakUsed = false
+  u.attacksLeft = 0; u.surged = false; u.smiteArmed = false
   events.push({ t: 'turn', id: u.id, round: s.round })
 }
 function checkOver(s, events) {
@@ -131,29 +172,30 @@ function checkOver(s, events) {
 /** Cells the unit may not enter (living foes) and may cross but not stop in (living friends). */
 export function blockers(s, u) {
   return {
-    blocked: new Set(foes(s, u).map((o) => key(o.pos))),
-    noStop: new Set(friends(s, u).map((o) => key(o.pos))),
+    blocked: new Set(foes(s, u).flatMap((o) => cellsOf(s, o).map(key))),
+    noStop: new Set(friends(s, u).flatMap((o) => cellsOf(s, o).map(key))),
   }
 }
 /** Where the unit can still move this turn: Map key → feet. */
-export const moves = (s, id) => { const u = s.units[id]; return reachable(s.board, u.pos, u.ft, blockers(s, u)) }
+export const moves = (s, id) => { const u = s.units[id]; return reachable(s.board, u.pos, u.ft, { ...blockers(s, u), size: sizeOf(u) }) }
 
 /** Can `u` use attack `a` on `t` from where it stands? → { ok, mode, why, cover } (mode: normal | adv | dis). */
 export function canAttack(s, u, a, t, from = u.pos) {
   if (!alive(t) || t.side === u.side) return { ok: false, why: 'Not an enemy' }
-  const ft = distance(s.board, from, t.pos) * FT
+  const A = cellsOf(s, u, from), B = cellsOf(s, t)
+  const ft = cellDistance(s.board, A, B) * FT
   let mode = 'normal', ranged = false
   if (a.melee && ft <= a.reach) mode = 'normal'
   else if (a.range && ft <= a.range.long) {
     if (a.ammo === 0) return { ok: false, why: `No ${a.name.toLowerCase()}s left to throw` }
-    if (!lineOfSight(s.board, from, t.pos)) return { ok: false, why: 'No line of sight' }
+    if (!sightBetween(s.board, A, B)) return { ok: false, why: 'No line of sight' }
     ranged = true
-    if (ft > a.range.normal || foes(s, u).some((o) => adjacent(s.board, o.pos, from))) mode = 'dis'
+    if (ft > a.range.normal || foes(s, u).some((o) => gap(s, u, o, from) === 1)) mode = 'dis'
   } else return { ok: false, why: 'Out of reach' }
   let adv = 0
-  const dis = mode === 'dis'
+  const dis = mode === 'dis' || !!u.mocked // Vicious Mockery: disadvantage on its next attack roll
   // Pack Tactics (SRD): advantage when an ally of yours is within 5 ft of the target
-  if (u.traits?.includes('pack-tactics') && friends(s, u).some((f) => adjacent(s.board, f.pos, t.pos))) adv++
+  if (u.traits?.includes('pack-tactics') && friends(s, u).some((f) => gap(s, f, t) === 1)) adv++
   // Guiding Bolt's glow: the next attack against it has advantage
   if (t.marked) adv++
   // high ground (table rule, Guy 2026-12-01): a ranged attack against a lower target has advantage
@@ -161,15 +203,26 @@ export function canAttack(s, u, a, t, from = u.pos) {
   if (high) adv++
   // advantage and disadvantage cancel out (any number of each)
   mode = adv > 0 && dis ? 'normal' : adv > 0 ? 'adv' : dis ? 'dis' : 'normal'
-  const cover = ranged && hasCover(s.board, from, t.pos) ? 2 : 0
+  const cover = ranged && coverBetween(s.board, A, B) ? 2 : 0
   return { ok: true, mode, ranged, ft, cover, high }
 }
 
 /** Sneak Attack applies? (once a turn, finesse or ranged weapon, advantage or a friend next to the target, no disadvantage) */
 export function sneakApplies(s, u, a, t, mode) {
   if (!u.sneak || u.sneakUsed || !a.sneaky || mode === 'dis') return false
-  return mode === 'adv' || friends(s, u).some((f) => adjacent(s.board, f.pos, t.pos))
+  return mode === 'adv' || friends(s, u).some((f) => gap(s, f, t) === 1)
 }
+
+/** The damage dice of a hit: the weapon's, Sneak Attack, Hunter's Mark / Hex, Rage (flat), a ready Divine Smite. */
+export function damageExpr(u, a, t, sneak) {
+  let e = a.damage
+  if (sneak) e += `+${u.sneak}`
+  if (u.markTarget === t.id && u.conc && (!u.markWeaponOnly || a.weapon)) e += `+${u.markDice}`
+  if (u.raging && a.weapon && a.melee && !a.rangedUse) e += `+${u.rage.bonus}`
+  if (smiteReady(u, a)) e += `+${['undead', 'fiend'].includes(t.type) ? '3d8' : '2d8'}`
+  return e
+}
+const smiteReady = (u, a) => !!(u.smiteArmed && u.bonus && u.slots > 0 && a.weapon && a.melee && !a.rangedUse)
 
 /** What the phone needs to throw dice before the attack: the d20s (2 with advantage/disadvantage). */
 export function attackPlan(s, intent) {
@@ -178,7 +231,7 @@ export function attackPlan(s, intent) {
   const c = canAttack(s, u, a, t)
   if (!c.ok) return null
   const sneak = sneakApplies(s, u, a, t, c.mode)
-  return { mode: c.mode, d20s: c.mode === 'normal' ? [20] : [20, 20], toHit: a.toHit, ac: t.ac + c.cover, bless: u.blessed ? [4] : [], damage: sneak ? `${a.damage}+${u.sneak}` : a.damage, name: a.name, blessed: !!u.blessed, cover: c.cover, sneak }
+  return { mode: c.mode, d20s: c.mode === 'normal' ? [20] : [20, 20], toHit: a.toHit, ac: t.ac + c.cover, bless: u.blessed ? [4] : [], damage: damageExpr(u, { ...a, rangedUse: c.ranged }, t, sneak), name: a.name, blessed: !!u.blessed, cover: c.cover, sneak }
 }
 /** From the d20 faces: kept face, total, hit, crit. `bless` = the Bless d4 already rolled. */
 export function d20Outcome(plan, faces, bless = 0) {
@@ -196,12 +249,18 @@ function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak
   const ac = t.ac + cover
   const o = d20Outcome({ mode, toHit: a.toHit, ac }, faces, bless)
   if (t.marked && !opportunity) t.marked = false
+  if (u.mocked) u.mocked = false
   const e = { t: 'attack', id: u.id, target: t.id, attack: a.name, mode, d20: faces, kept: o.kept, toHit: a.toHit, bless: bless || undefined, total: o.total, ac, cover: cover || undefined, high: high || undefined, hit: o.hit, crit: o.crit, fumble: o.kept === 1, opportunity: opportunity || undefined }
   if (o.hit) {
-    const expr = sneak ? `${a.damage}+${u.sneak}` : a.damage
+    const smite = smiteReady(u, a)
+    const expr = damageExpr(u, a, t, sneak)
     const r = rollDice(expr, { crit: o.crit, rng: rnd, faces: take(q, expr, o.crit) })
     e.damage = Math.max(0, r.total); e.dmgFaces = r.rolls.flatMap((g) => g.faces); e.type = a.type
     if (sneak) { u.sneakUsed = true; e.sneak = true }
+    if (smite) { u.bonus = false; u.slots--; u.smiteArmed = false; e.smite = true }
+    if (u.raging && a.weapon && a.melee && !a.rangedUse) e.rage = true
+    // Rage: half damage from bludgeoning, piercing and slashing
+    if (t.raging && ['bludgeoning', 'piercing', 'slashing'].includes(a.type)) { e.damage = Math.floor(e.damage / 2); e.resisted = true }
     if (a.marks) t.marked = true
     events.push(e)
     hurt(s, t, e.damage, u, { face, events })
@@ -231,6 +290,7 @@ function endConcentration(s, u, events) {
   const was = u.conc
   u.conc = null
   for (const o of Object.values(s.units)) if (o.blessed === u.id) o.blessed = null
+  u.markTarget = null
   events.push({ t: 'conc-end', id: u.id, spell: was })
 }
 
@@ -243,7 +303,7 @@ function walk(s, u, cells, ctx) {
       for (const f of foes(s, u)) {
         const a = f.attacks.find((x) => x.melee)
         if (!a || !f.reaction || isFleeingCoward(f)) continue
-        if (distance(s.board, from, f.pos) * FT <= a.reach && distance(s.board, c, f.pos) * FT > a.reach) {
+        if (gap(s, u, f, from) * FT <= a.reach && gap(s, u, f, c) * FT > a.reach) {
           f.reaction = false
           ctx.events.push({ t: 'opportunity', id: f.id, target: u.id })
           strike(s, f, u, a, { mode: 'normal', ...ctx, opportunity: true })
@@ -272,13 +332,13 @@ export function apply(prev, intent) {
     const to = intent.to
     if (!to || !inBounds(s.board, to) || same(to, u.pos)) throw new Error('Pick a square')
     const b = blockers(s, u)
-    if (b.noStop.has(key(to))) throw new Error('Someone is there')
-    const p = path(s.board, u.pos, to, { blocked: b.blocked, maxCost: u.ft })
+    if (cellsOf(s, u, to).some((c) => b.noStop.has(key(c)))) throw new Error('Someone is there')
+    const p = path(s.board, u.pos, to, { blocked: b.blocked, maxCost: u.ft, size: sizeOf(u) })
     if (!p) throw new Error('Too far')
-    u.ft -= pathCost(s.board, p, u.pos)
+    u.ft -= pathCost(s.board, p, u.pos, sizeOf(u))
     const start = u.pos
     const went = walk(s, u, p, ctx)
-    events.splice(0, 0, { t: 'move', id: u.id, from: start, path: went, ft: pathCost(s.board, went, start), stopped: went.length < p.length || undefined })
+    events.splice(0, 0, { t: 'move', id: u.id, from: start, path: went, ft: pathCost(s.board, went, start, sizeOf(u)), stopped: went.length < p.length || undefined })
     // a fleeing animal that reaches the edge runs off the board
     if (alive(u) && u.fleeing && (u.pos.x === 0 || u.pos.y === 0 || u.pos.x === s.board.w - 1 || u.pos.y === s.board.h - 1)) {
       u.gone = true; events.push({ t: 'fled', id: u.id }); checkOver(s, events)
@@ -292,14 +352,34 @@ export function apply(prev, intent) {
     if (intent.t === 'dash') { u.dashed = true; u.ft += u.speed; events.push({ t: 'dash', id: u.id, ft: u.ft, bonus: asBonus || undefined }) }
     else { u.disengaged = true; events.push({ t: 'disengage', id: u.id, bonus: asBonus || undefined }) }
   } else if (intent.t === 'attack') {
-    if (!u.action) throw new Error('Action already used')
     const t = s.units[intent.target], a = u.attacks.find((x) => x.id === intent.attack)
     if (!t || !a) throw new Error('Pick a target')
+    const asBonus = !!intent.bonus
+    if (asBonus ? !(u.martial && a.unarmed && u.bonus) : !(u.action || u.attacksLeft > 0)) throw new Error(asBonus ? 'No bonus strike now' : 'Action already used')
     const c = canAttack(s, u, a, t)
     if (!c.ok) throw new Error(c.why)
-    u.action = false
+    // the Attack action: Extra Attack gives more swings in it (move between them); a monk's Unarmed Strike as a bonus action
+    if (asBonus) u.bonus = false
+    else if (u.action) { u.action = false; u.attacksLeft = (u.perAction || 1) - 1 } else u.attacksLeft--
     if (c.ranged && a.ammo != null) a.ammo--
-    strike(s, u, t, a, { mode: c.mode, cover: c.cover, high: c.high, sneak: sneakApplies(s, u, a, t, c.mode), ...ctx })
+    strike(s, u, t, { ...a, rangedUse: c.ranged }, { mode: c.mode, cover: c.cover, high: c.high, sneak: sneakApplies(s, u, a, t, c.mode), ...ctx })
+  } else if (intent.t === 'surge') {
+    // Action Surge: one more action this turn
+    if (!(u.surge > 0) || u.surged) throw new Error('No Action Surge left')
+    u.surge--; u.surged = true; u.action = true; u.attacksLeft = 0
+    events.push({ t: 'surge', id: u.id })
+  } else if (intent.t === 'rage') {
+    if (!u.rage || u.rage.uses < 1) throw new Error('No Rage left')
+    if (u.raging) throw new Error('Already raging')
+    if (!u.bonus) throw new Error('Bonus action already used')
+    u.bonus = false; u.rage.uses--; u.raging = true
+    events.push({ t: 'rage', id: u.id })
+  } else if (intent.t === 'smite') {
+    // Divine Smite ready: the next melee weapon hit this turn spends a slot and the bonus action (+2d8 radiant, +1d8 vs undead and fiends)
+    if (!u.smite) throw new Error('Only paladins smite')
+    if (!u.smiteArmed && (u.slots < 1 || !u.bonus)) throw new Error(u.slots < 1 ? 'No spell slots left' : 'Bonus action already used')
+    u.smiteArmed = !u.smiteArmed
+    events.push({ t: 'smite-ready', id: u.id, on: u.smiteArmed })
   } else if (intent.t === 'heal') {
     const h = (u.heals || []).find((x) => x.id === intent.heal)
     if (!h || h.uses < 1) throw new Error('None left')
@@ -320,9 +400,9 @@ export function apply(prev, intent) {
     if (!t) throw new Error('Pick a target')
     if (sp.aim === 'foe' && (t.side === u.side || !alive(t))) throw new Error('Pick an enemy')
     if (sp.aim === 'friend' && (t.side !== u.side || t.gone)) throw new Error('Pick a friend')
-    const ft = distance(s.board, u.pos, t.pos) * FT
+    const ft = gap(s, u, t) * FT
     if (ft > sp.range) throw new Error('Out of range')
-    if (sp.aim === 'foe' && !lineOfSight(s.board, u.pos, t.pos)) throw new Error('No line of sight')
+    if (sp.aim === 'foe' && !sightBetween(s.board, cellsOf(s, u), cellsOf(s, t))) throw new Error('No line of sight')
     u[part] = false
     if (sp.level > 0) u.slots--
     const name = sp.id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())
@@ -331,13 +411,27 @@ export function apply(prev, intent) {
       const roll = face(20), total = roll + (t.saves?.[sp.save] ?? 0)
       const saved = total >= u.spellDC
       const e = { t: 'save', id: t.id, by: u.id, spell: name, ability: sp.save, roll, total, dc: u.spellDC, saved }
-      if (!saved) { const r = rollDice(sp.dice, { rng: rnd, faces: take(q, sp.dice) }); e.damage = r.total; e.type = sp.type }
+      if (!saved) { const r = rollDice(sp.dice, { rng: rnd, faces: take(q, sp.dice) }); e.damage = r.total; e.type = sp.type; if (sp.mocks) { t.mocked = true; e.mocked = true } }
       events.push(e)
       if (!saved) hurt(s, t, e.damage, u, ctx)
     } else if (sp.kind === 'attack') {
-      const dis = foes(s, u).some((o) => adjacent(s.board, o.pos, u.pos)), high = highGround(s.board, u.pos, t.pos), adv = t.marked || high
-      const c = { mode: adv && dis ? 'normal' : dis ? 'dis' : adv ? 'adv' : 'normal', high, cover: sp.ignoresCover ? 0 : (hasCover(s.board, u.pos, t.pos) ? 2 : 0) }
-      strike(s, u, t, { name, toHit: u.spellAttack, damage: sp.dice, type: sp.type, marks: sp.marks }, { ...c, ...ctx })
+      const dis = foes(s, u).some((o) => gap(s, u, o) === 1), high = highGround(s.board, u.pos, t.pos), adv = t.marked || high
+      const c = { mode: adv && dis ? 'normal' : dis ? 'dis' : adv ? 'adv' : 'normal', high, cover: sp.ignoresCover ? 0 : (coverBetween(s.board, cellsOf(s, u), cellsOf(s, t)) ? 2 : 0) }
+      for (let beam = 0; beam < (sp.beams || 1) && alive(t); beam++) {
+        const hit = strike(s, u, t, { name, toHit: u.spellAttack, damage: sp.dice, type: sp.type, marks: sp.marks, melee: sp.range <= 5 }, { ...c, ...ctx })
+        if (hit && sp.slows) t.slowed = sp.slows
+        if (hit && sp.noReaction) t.reaction = false
+      }
+    } else if (sp.kind === 'auto') {
+      // Magic Missile: three darts that never miss
+      const r = rollDice(sp.dice, { rng: rnd, faces: take(q, sp.dice) })
+      events.push({ t: 'auto', id: u.id, target: t.id, name, damage: r.total, type: sp.type })
+      hurt(s, t, r.total, u, ctx)
+    } else if (sp.kind === 'mark') {
+      // Hunter's Mark / Hex: +1d6 on each hit against the marked creature while concentrating
+      if (u.conc) endConcentration(s, u, events)
+      u.conc = sp.id; u.markTarget = t.id; u.markDice = sp.dice; u.markWeaponOnly = !!sp.weaponOnly
+      events.push({ t: 'marked', id: u.id, target: t.id, name })
     } else if (sp.kind === 'heal') {
       const r = rollDice(`${sp.dice}${sp.addMod && u.spellMod ? `+${u.spellMod}` : ''}`, { rng: rnd, faces: take(q, sp.dice) })
       const before = t.hp
@@ -345,7 +439,7 @@ export function apply(prev, intent) {
       events.push({ t: 'heal', id: t.id, by: u.id, name, roll: r.total, amount: t.hp - before, up: before === 0 || undefined })
     } else if (sp.kind === 'bless') {
       if (u.conc) endConcentration(s, u, events)
-      const who = [u, ...friends(s, u)].filter((o) => distance(s.board, u.pos, o.pos) * FT <= sp.range)
+      const who = [u, ...friends(s, u)].filter((o) => gap(s, u, o) * FT <= sp.range)
         .sort((a, b) => (a.ai ? 1 : 0) - (b.ai ? 1 : 0)).slice(0, sp.targets)
       for (const o of who) o.blessed = u.id
       u.conc = sp.id
@@ -370,7 +464,7 @@ export function spellTargets(s, u, sp) {
   if (sp.aim === 'self') return [u.id]
   return Object.values(s.units).filter((t) => {
     if (sp.aim === 'foe' ? (t.side === u.side || !alive(t)) : (t.side !== u.side || t.gone)) return false
-    if (distance(s.board, u.pos, t.pos) * FT > sp.range) return false
-    return sp.aim !== 'foe' || lineOfSight(s.board, u.pos, t.pos)
+    if (gap(s, u, t) * FT > sp.range) return false
+    return sp.aim !== 'foe' || sightBetween(s.board, cellsOf(s, u), cellsOf(s, t))
   }).map((t) => t.id)
 }

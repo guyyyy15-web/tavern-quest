@@ -349,7 +349,7 @@ const hpColor = (u) => (u.hp <= u.maxHp / 4 ? '#e0533f' : u.hp <= u.maxHp / 2 ? 
 export function Sprite({ u, facing = 1, active, down, weapon }) {
   const look = u.look || { cls: (u.icon || '').replace('class.', '') }
   const sp = compile(look, faceFor(u), weapon || u.attacks?.[0]?.name)
-  const k = P * sp.scale
+  const k = P * ((u.size || 1) > 1 ? 1 : sp.scale) // a big creature's size comes from its squares on the board
   const side = u.side === 'hero' ? (u.ai ? 'helper' : 'hero') : 'enemy'
   const top = -sp.rows * k
   const frac = Math.max(0, u.hp) / u.maxHp

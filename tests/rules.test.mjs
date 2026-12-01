@@ -291,3 +291,68 @@ test('high ground (table rule): a ranged attack down at a lower target has advan
   const m = moves(up, 'w')
   assert.equal(m.get('2,1'), 15 + 5, 'three squares of ground and one 5 ft ledge')
 })
+
+test('sizes (SRD): Large covers 2×2, Huge 3×3; reach, blocking and moving count the whole body', async () => {
+  const { footprint, fits } = await import('../src/board-core.js')
+  const { SIZES, cellsOf, gap } = await import('../src/rules-core.js')
+  const b = makeBoard({ kind: 'square', w: 10, h: 10, walls: ['5,5'] })
+  assert.equal(footprint(b, { x: 2, y: 2 }, 2).length, 4); assert.equal(footprint(b, { x: 2, y: 2 }, 3).length, 9)
+  assert.equal(fits(b, { x: 4, y: 4 }, 2), false, 'the tree at 5,5 is in the way'); assert.equal(fits(b, { x: 9, y: 0 }, 2), false, 'off the board')
+  assert.equal(SIZES[monsterById('ogre').size], 2)
+  const ogre = monsterUnit(monsterById('ogre'), { id: 'o', pos: { x: 3, y: 1 } })
+  assert.equal(ogre.size, 2)
+  let s = heroFirst([hero({ pos: { x: 5, y: 1 } }), ogre])
+  assert.equal(cellsOf(s, s.units.o).length, 4)
+  assert.equal(gap(s, s.units.hero, s.units.o), 1, 'next to its right side (it covers 3–4)')
+  const sword = s.units.hero.attacks.find((a) => a.id === 'longsword')
+  assert.equal(canAttack(s, s.units.hero, sword, s.units.o).ok, true)
+  const m = moves(s, 'hero')
+  assert.ok(!m.has('4,2') && !m.has('3,1'), 'no walking into its body')
+  // the ogre moves as a whole: never onto the tree
+  s = { ...s, turn: s.order.indexOf('o') }; s.units.o.ft = 40; s.units.o.action = true
+  const om = moves(s, 'o')
+  for (const k of om.keys()) { const [x, y] = k.split(',').map(Number); assert.ok(fits(s.board, { x, y }, 2, new Set(['5,1'])), `${k} fits`) }
+})
+
+test('class features on the board: Extra Attack, Action Surge, Rage, Divine Smite, Hunter\'s Mark, Magic Missile, cantrips that grow', async () => {
+  const { heroUnit, scaleCantrip, BOARD_SPELLS } = await import('../src/rules-core.js')
+  const { newCharacter } = await import('../src/engine/engine.js')
+  const mk = (classId, level, extra = {}) => { const ch = { ...newCharacter(), name: classId, classId, level, speciesId: 'human', scoreMethod: 'standard', scores: { STR: 16, DEX: 14, CON: 14, INT: 10, WIS: 12, CHA: 14 }, equipment: { armor: 'chain-mail', shield: false, weapons: ['longsword'] }, ...extra }; return heroUnit({ id: 'hero', name: classId, d: derive(ch), pos: { x: 1, y: 1 }, ch }) }
+  const ogreAt = (x, y) => monsterUnit(monsterById('ogre'), { id: 'o', pos: { x, y } })
+  const fight = (u, foe) => { for (let seed = 1; ; seed++) { const s = newFight({ board: makeBoard({ w: 10, h: 10 }), units: [u, foe], seed }); if (current(s).id === 'hero') return s } }
+  // Extra Attack (fighter 5): two swings in one Attack action
+  let s = fight(mk('fighter', 5), ogreAt(2, 1))
+  assert.equal(s.units.hero.perAction, 2)
+  s = apply(s, { t: 'attack', id: 'hero', target: 'o', attack: 'longsword', faces: [2] }).state
+  assert.equal(s.units.hero.attacksLeft, 1)
+  s = apply(s, { t: 'attack', id: 'hero', target: 'o', attack: 'longsword', faces: [2] }).state
+  assert.throws(() => apply(s, { t: 'attack', id: 'hero', target: 'o', attack: 'longsword' }), /Action/)
+  // Action Surge: the action again, once
+  s = apply(s, { t: 'surge', id: 'hero' }).state
+  assert.equal(s.units.hero.action, true)
+  assert.throws(() => apply(s, { t: 'surge', id: 'hero' }), /Surge/)
+  // Rage: +2 damage on melee weapon hits, half damage from slashing
+  let r = fight(mk('barbarian', 1), ogreAt(2, 1))
+  r = apply(r, { t: 'rage', id: 'hero' }).state
+  const hit = apply(r, { t: 'attack', id: 'hero', target: 'o', attack: 'longsword', faces: [15, 4] }).events.find((e) => e.t === 'attack')
+  assert.ok(hit.rage && hit.damage === 4 + 3 + 2, `longsword 4 + STR 3 + rage 2 (${hit.damage})`)
+  // Divine Smite (paladin 2): ready it, the next melee hit spends a slot: +2d8
+  let p = fight(mk('paladin', 2), ogreAt(2, 1))
+  const slots = p.units.hero.slots
+  p = apply(p, { t: 'smite', id: 'hero' }).state
+  const sm = apply(p, { t: 'attack', id: 'hero', target: 'o', attack: 'longsword', faces: [15, 4, 5, 6] })
+  const se = sm.events.find((e) => e.t === 'attack')
+  assert.ok(se.smite && se.damage === 4 + 3 + 5 + 6, `${se.damage}`)
+  assert.equal(sm.state.units.hero.slots, slots - 1); assert.equal(sm.state.units.hero.bonus, false)
+  // Hunter's Mark (rangers have it): +1d6 on weapon hits against the marked foe
+  let g = fight(mk('ranger', 2, { equipment: { armor: 'leather', weapons: ['longbow'] } }), ogreAt(6, 1))
+  assert.ok(g.units.hero.spells.some((x) => x.id === 'hunters-mark'))
+  g = apply(g, { t: 'cast', id: 'hero', spell: 'hunters-mark', target: 'o' }).state
+  const bow = g.units.hero.attacks[0]
+  const mh = apply(g, { t: 'attack', id: 'hero', target: 'o', attack: bow.id, faces: [15, 5, 3] }).events.find((e) => e.t === 'attack')
+  assert.ok(mh.hit && mh.damage >= 5 + 3, 'the mark adds a d6')
+  // Magic Missile never misses; Eldritch Blast fires two beams at level 5; Fire Bolt rolls 2d10 at 5
+  assert.equal(scaleCantrip({ id: 'eldritch-blast', ...BOARD_SPELLS['eldritch-blast'] }, 5).beams, 2)
+  assert.equal(scaleCantrip({ id: 'fire-bolt', ...BOARD_SPELLS['fire-bolt'] }, 5).dice, '2d10')
+  assert.equal(scaleCantrip({ id: 'fire-bolt', ...BOARD_SPELLS['fire-bolt'] }, 4).dice, '1d10')
+})

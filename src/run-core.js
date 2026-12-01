@@ -4,10 +4,10 @@
 // The map: stages 1–20 bottom to top, 2–3 stops a stage, roads to the next stage's near stops; stop kinds fight,
 // elite, event, rest, treasure, and the boss at 20. Fights are built for the party: a budget of monster XP from the
 // heroes' levels, grown by stage and stop kind, spent on one theme's creatures (SRD 5.2) on a generated battle map.
-import { makeBoard, path, key, isBlocked } from './board-core.js'
+import { makeBoard, path, key, isBlocked, footprint, fits } from './board-core.js'
 import { monsterById } from './content/monsters.js'
 import { derive } from './engine/engine.js'
-import { heroUnit, monsterUnit, newFight } from './rules-core.js'
+import { heroUnit, monsterUnit, newFight, SIZES } from './rules-core.js'
 import { avatarLook } from './engine/avatar.js'
 import { recommend, recommendAsi } from './engine/advice.js'
 import { weaponById, armorById } from './content/basics.js'
@@ -231,7 +231,7 @@ const CR = (cr) => (typeof cr === 'string' && cr.includes('/') ? Number(cr.split
 export function encounterFor(run, node, r = seeded(run.seed + hashId(node.id) + 2)) {
   const levels = run.party.map((m) => m.ch.level)
   const avg = levels.reduce((a, b) => a + b, 0) / levels.length
-  const grow = 0.55 + 0.55 * (node.stage / STAGES) // later stages, harder fights
+  const grow = 0.58 + 0.62 * (node.stage / STAGES) // later stages, harder fights
   const kindMult = node.kind === 'elite' ? 1.5 : node.kind === 'boss' ? 1.9 : 1
   let budget = levels.reduce((t, l) => t + budgetFor(l), 0) * grow * kindMult
   const maxCount = Math.min(6, run.party.length + 1 + (node.kind === 'fight' ? 0 : 1)) // not too many: every extra creature is an extra turn
@@ -270,7 +270,7 @@ export function encounterFor(run, node, r = seeded(run.seed + hashId(node.id) + 
  * trees, brambles, logs and (sometimes) a rise; heroes along the near edge, foes along the far one; always a way
  * through. Returns { board (makeBoard input), heroAt: [cells], foeAt: [cells] }.
  */
-export function battleMap(run, node, theme, count, heroes) {
+export function battleMap(run, node, theme, count, heroes, sizes = []) {
   for (let tries = 0; tries < 30; tries++) {
     const r = seeded(run.seed + hashId(node.id) * 7 + tries)
     const hex = ['woods', 'goblins', 'kobolds'].includes(theme) && r() < 0.6
@@ -294,11 +294,21 @@ export function battleMap(run, node, theme, count, heroes) {
     }
     const spots = (rows) => { const out = []; for (const y of rows) for (let x = 0; x < w; x++) if (free(x, y)) out.push({ x, y }); return out.sort(() => r() - 0.5) }
     const heroAt = spots([h - 1, h - 2]).slice(0, heroes)
-    const foeAt = spots([0, 1, 2]).slice(0, count)
-    if (heroAt.length < heroes || foeAt.length < count) continue
     const board = { kind: hex ? 'hex' : 'square', w, h, walls, difficult, cover, height, stairs }
     const b = makeBoard(board)
-    if (!foeAt.every((f) => !isBlocked(b, f) && path(b, heroAt[0], f))) continue
+    // foes: the big ones first, each where its whole body fits (Large 2×2, Huge 3×3…), in the far rows
+    const taken = new Set(heroAt.map(key))
+    const foeAt = new Array(count)
+    const order = [...Array(count).keys()].sort((i, j) => (sizes[j] || 1) - (sizes[i] || 1))
+    for (const i of order) {
+      const sz = sizes[i] || 1
+      const spot = spots([0, 1, 2, 3]).find((c) => fits(b, c, sz, taken) && footprint(b, c, sz).every((x) => x.y <= 4))
+      if (!spot) break
+      foeAt[i] = spot
+      for (const x of footprint(b, spot, sz)) taken.add(key(x))
+    }
+    if (heroAt.length < heroes || foeAt.filter(Boolean).length < count) continue
+    if (!foeAt.every((f) => !isBlocked(b, f) && path(b, heroAt[0], f))) continue // (a hero can reach every foe's corner)
     return { board, heroAt, foeAt }
   }
   // a plain field if nothing else worked
@@ -341,7 +351,7 @@ export { key }
 export function startRunFight(run, node, { seed = run.seed + hashId(node.id) + 3, kind } = {}) {
   const at = kind ? { ...node, kind } : node
   const enc = encounterFor(run, at)
-  const m = battleMap(run, at, enc.theme, enc.creatures.length, run.party.length)
+  const m = battleMap(run, at, enc.theme, enc.creatures.length, run.party.length, enc.creatures.map((c) => SIZES[monsterById(c.monster).size] || 1))
   const units = run.party.map((mem, i) => {
     const d = derive(mem.ch)
     const u = heroUnit({ id: i ? `hero-${i + 1}` : 'hero', name: mem.ch.name || 'Hero', d, pos: m.heroAt[i], charId: mem.ch.id, ch: mem.ch, icon: `class.${mem.ch.classId}` })

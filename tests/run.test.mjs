@@ -150,3 +150,15 @@ test('loot: tough fights and treasure always drop, rarer later; items go through
   assert.equal(leaveLoot({ ...r, loot: [{ kind: 'potion' }] }, 0).loot.length, 0)
   assert.equal(run.party[0].ch.items?.length || 0, 0, 'the run before is untouched')
 })
+
+test('big creatures get room on the battle map', async () => {
+  const { battleMap } = await import('../src/run-core.js')
+  const { footprint } = await import('../src/board-core.js')
+  for (let seed = 1; seed <= 15; seed++) {
+    const run = newRun({ seed, heroes: party() })
+    const m = battleMap(run, { id: `b${seed}`, stage: 20, kind: 'boss' }, 'giants', 3, 3, [2, 1, 1])
+    const b = makeBoard(m.board)
+    const cells = m.foeAt.flatMap((p, i) => footprint(b, p, [2, 1, 1][i]).map((c) => `${c.x},${c.y}`))
+    assert.equal(new Set(cells).size, 6, `seed ${seed}: the ogre's 4 squares and 2 more, no overlap`)
+  }
+})

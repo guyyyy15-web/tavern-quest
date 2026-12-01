@@ -1,7 +1,7 @@
 // The odds of an attack or a spell, for the buttons and the targets on the board: the damage range of its dice and
 // the chance to hit (or that the target fails its save), in words: Low, Medium, High. Pure, no DOM.
-import { attackPlan, spellTargets, alive } from './rules-core.js'
-import { adjacent, hasCover, highGround, distance } from './board-core.js'
+import { attackPlan, spellTargets, alive, gap, cellsOf } from './rules-core.js'
+import { highGround, coverBetween } from './board-core.js'
 
 /** [lowest, highest] a dice expression can roll, e.g. '1d8+3' → [4, 11], '2d6+1d6-1' → [2, 17]. */
 export function diceRange(expr) {
@@ -24,7 +24,7 @@ export function hitChance({ toHit, ac, mode = 'normal', bless = false }) {
 }
 /** The chance a target fails a saving throw: d20 + its bonus < DC (no automatic fail or success on saves). */
 export const failChance = (dc, save = 0) => Math.max(0, Math.min(20, dc - 1 - save)) / 20
-export const chanceWord = (p) => (p >= 0.65 ? 'High' : p >= 0.4 ? 'Medium' : 'Low')
+export const chanceWord = (p) => (p >= 1 ? 'Sure' : p >= 0.65 ? 'High' : p >= 0.4 ? 'Medium' : 'Low')
 
 const result = (lo, hi, p) => ({ lo, hi, p, word: p == null ? null : chanceWord(p) })
 
@@ -41,12 +41,14 @@ export function spellOdds(s, u, sp, t) {
   if (!spellTargets(s, u, sp).includes(t.id)) return null
   const [lo, hi] = diceRange(`${sp.dice}${sp.addMod && u.spellMod ? `+${u.spellMod}` : ''}`)
   if (sp.kind === 'heal') return { ...result(lo, hi, null), heal: true }
+  if (sp.kind === 'auto') return { ...result(lo, hi, 1), word: 'Sure' }
+  if (sp.kind === 'mark') return { ...result(1, 6, null), mark: true }
   if (sp.kind === 'save') return result(lo, hi, failChance(u.spellDC, t.saves?.[sp.save] ?? 0))
   if (sp.kind === 'attack') {
-    const dis = Object.values(s.units).some((o) => alive(o) && o.side !== u.side && adjacent(s.board, o.pos, u.pos))
+    const dis = Object.values(s.units).some((o) => alive(o) && o.side !== u.side && gap(s, u, o) === 1)
     const adv = t.marked || highGround(s.board, u.pos, t.pos)
     const mode = adv && dis ? 'normal' : dis ? 'dis' : adv ? 'adv' : 'normal'
-    const cover = sp.ignoresCover ? 0 : hasCover(s.board, u.pos, t.pos) ? 2 : 0
+    const cover = sp.ignoresCover ? 0 : coverBetween(s.board, cellsOf(s, u), cellsOf(s, t)) ? 2 : 0
     return { ...result(lo, hi, hitChance({ toHit: u.spellAttack, ac: t.ac + cover, mode, bless: !!u.blessed })), mode, cover }
   }
   return null
@@ -62,7 +64,7 @@ export function bestOdds(s, u, odds, dice) {
     if (!alive(t) || t.side === u.side) continue
     const o = odds(t)
     if (!o) continue
-    const d = distance(s.board, u.pos, t.pos)
+    const d = gap(s, u, t)
     if (d < bd || (d === bd && o.p > best.p)) { best = { ...o, target: t.id }; bd = d }
   }
   if (best) return best

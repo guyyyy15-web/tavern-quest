@@ -977,7 +977,7 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .act-badge { position: absolute; top: 3px; right: 4px; font: 600 .58rem var(--mono); font-style: normal; color: var(--muted); }
 .action-bar .act.on .act-badge { color: var(--text); }
 .odds-line b { font-weight: 700; }
-.odds.high, .target-odds.high { color: #8fe07f; fill: #8fe07f; }
+.odds.high, .target-odds.high, .odds.sure, .target-odds.sure { color: #8fe07f; fill: #8fe07f; }
 .odds.medium, .target-odds.medium { color: #f0cf6e; fill: #f0cf6e; }
 .odds.low, .target-odds.low { color: #ff9a82; fill: #ff9a82; }
 .target-odds { font: 700 11px var(--mono); paint-order: stroke; stroke: #000; stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }

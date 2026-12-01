@@ -309,7 +309,11 @@ export function Mini({ u, facing = 1, active, down }) {
 export function weaponFx(name, ranged) {
   const n = (name || '').toLowerCase()
   if (/fire bolt/.test(n)) return 'fire'
-  if (/guiding bolt/.test(n)) return 'radiant'
+  if (/guiding bolt|chromatic orb/.test(n)) return 'radiant'
+  if (/eldritch blast/.test(n)) return 'eldritch'
+  if (/ray of frost/.test(n)) return 'frost'
+  if (/produce flame/.test(n)) return 'fire'
+  if (/shocking grasp/.test(n)) return 'smash'
   if (/bow|crossbow/.test(n)) return 'arrow'
   if (/sling/.test(n)) return 'stone'
   if (ranged) return /dagger|knife/.test(n) ? 'dagger' : 'javelin'
@@ -325,6 +329,9 @@ const PROJ = {
   dagger: <g><path d="M-6 0 H1" stroke={INK} strokeWidth="3.6" /><path d="M1 -2.5 L11 0 L1 2.5Z" fill="#dfe4ea" stroke={INK} strokeWidth="1.2" /></g>,
   stone: <circle r="3.5" fill="#9a9483" stroke={INK} strokeWidth="1.5" />,
   fire: <g><circle r="9" fill="rgba(255,140,50,.35)" /><path d="M-14 0 Q-6 -6 4 -5 Q9 0 4 5 Q-6 6 -14 0Z" fill="#ff8a2a" stroke={INK} strokeWidth="1.5" /><circle cx="3" r="3.5" fill="#ffe27a" /></g>,
+  eldritch: <g><circle r="9" fill="rgba(160,90,220,.35)" /><path d="M-16 0 Q-6 -5 6 0 Q-6 5 -16 0Z" fill="#b07ae0" stroke={INK} strokeWidth="1.3" /><circle cx="4" r="3.5" fill="#ecd6ff" /></g>,
+  frost: <g><path d="M-18 0 H6" stroke="#bfe8ff" strokeWidth="4" strokeLinecap="round" opacity=".6" /><path d="M0 -6 L2 -2 L6 0 L2 2 L0 6 L-2 2 L-6 0 L-2 -2Z" fill="#e6f7ff" stroke="#5aa8d8" strokeWidth="1.2" /></g>,
+  missile: <g><circle r="6" fill="rgba(195,166,247,.4)" /><path d="M-8 0 L4 -3 L8 0 L4 3Z" fill="#d7c2ff" stroke="#6a4aa8" strokeWidth="1" /></g>,
   radiant: <g><circle r="10" fill="rgba(255,240,170,.4)" /><path d="M0 -8 L2.5 -2.5 L8 0 L2.5 2.5 L0 8 L-2.5 2.5 L-8 0 L-2.5 -2.5Z" fill="#fff6c8" stroke="#c9a23a" strokeWidth="1.2" /><path d="M-18 0 H-8" stroke="#fff1a8" strokeWidth="3" strokeLinecap="round" opacity=".7" /></g>,
 }
 
@@ -394,6 +401,7 @@ export function Fx({ fx }) {
     )
   }
   if (kind === 'glow') return <g transform={T} className="fx"><ellipse className="fx-ring" style={style} cx="0" cy="-2" rx="16" ry="6" fill="none" stroke={fx.color || '#c3a6f7'} strokeWidth="2.4" /><circle className="fx-orb" style={style} cx="0" cy="-30" r="5" fill={fx.color || '#c3a6f7'} opacity=".8" /></g>
+  if (kind === 'mock') return <g transform={T} className="fx"><g className="fx-pow" style={style}><path d="M-12 -30 q4 -10 12 -6 q8 -6 12 4 q8 2 4 10 h-26 q-8 -2 -2 -8z" fill="#f3e7ff" stroke={INK} strokeWidth="1.4" /><text x="2" y="-22" textAnchor="middle" fontSize="10" fontWeight="700" fill="#6a2a8a">!#@</text></g></g>
   if (kind === 'dust') return <g transform={T} className="fx"><g className="fx-dust" style={style}>{[-10, 0, 10].map((x) => <circle key={x} cx={x} cy={-2 - Math.abs(x) / 4} r="5" fill="#b8a98a" stroke={INK} strokeWidth="1" />)}</g></g>
   if (kind === 'alert') return <g transform={T} className="fx"><g className="fx-pow" style={style}><circle cx="0" cy="0" r="8" fill="#ffd36a" stroke={INK} strokeWidth="1.5" /><path d="M0 -5 V1.5 M0 4 V4.5" stroke={INK} strokeWidth="2.4" strokeLinecap="round" /></g></g>
   if (kind === 'speed') return <g transform={T} className="fx"><g className="fx-whiff" style={style}>{[-6, 0, 6].map((y) => <path key={y} d={`M${-16 - Math.abs(y)} ${y - 14} h12`} stroke="#e8dcc6" strokeWidth="2" strokeLinecap="round" />)}</g></g>
