@@ -8,7 +8,7 @@ enabled = true
 
 [vars]
 # Only the app's own address may call the API from a browser.
-ALLOWED_ORIGINS = "https://tavern-quest.pages.dev"
+ALLOWED_ORIGINS = "https://tavern-quest.guyyyy15-web.workers.dev,https://tavern-quest.pages.dev"
 ALLOW_LOCALHOST = "0"
 
 [[d1_databases]]
