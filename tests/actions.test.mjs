@@ -162,3 +162,19 @@ test('turn actions: every class shows its features with costs; what is spent sho
   const so = fight([unit({ classId: 'sorcerer', level: 3 }, { x: 1, y: 1 }), foe('g', { x: 5, y: 1 })])
   assert.deepEqual(metaOptions(so.units.hero).map((m) => [m.id, m.cost]), [['quickened', 2], ['empowered', 1]])
 })
+
+test('Hide: only out of sight or behind cover, DC 15 Stealth; unseen attacks have advantage; attacking gives you away', async () => {
+  const { canHide } = await import('../src/rules-core.js')
+  let s = fight([unit({ classId: 'rogue', level: 3 }, { x: 1, y: 1 }), foe('g', { x: 8, y: 1 })], 'hero', board({ walls: ['2,1', '2,0', '2,2'] }))
+  assert.ok(canHide(s, s.units.hero), 'behind the trees')
+  let hid = null
+  for (let seed = 1; seed < 40 && !hid; seed++) { s.rng = seed; const r = apply(s, { t: 'hide', id: 'hero', bonus: true }); if (r.state.units.hero.hidden) hid = r.state }
+  assert.ok(hid, 'hidden on some roll'); assert.equal(hid.units.hero.action, true, 'Cunning Action: a bonus action')
+  const open = fight([unit({ classId: 'rogue', level: 3 }, { x: 1, y: 1 }), foe('g', { x: 4, y: 1 })])
+  assert.throws(() => apply(open, { t: 'hide', id: 'hero' }), /can see you/)
+  hid.units.g.pos = { x: 3, y: 1 }; hid.board = board(); hid.units.hero.pos = { x: 2, y: 1 }
+  const a = hid.units.hero.attacks.find((x) => x.melee)
+  assert.equal(canAttack(hid, hid.units.hero, a, hid.units.g).mode, 'adv')
+  const r = apply(hid, { t: 'attack', id: 'hero', target: 'g', attack: a.id })
+  assert.equal(r.state.units.hero.hidden, null); assert.ok(r.events.some((e) => e.t === 'seen'))
+})

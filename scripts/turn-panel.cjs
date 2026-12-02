@@ -39,8 +39,8 @@ const ok = (c, w) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${w}`); if (!c) faile
   }
   await p.screenshot({ path: path.join(ROOT, 'screenshots/turn-0-start.png') })
   const tipBtn = p.locator('.tip-bubble button'); for (let i = 0; i < 6 && await tipBtn.isVisible().catch(() => false); i++) await tipBtn.click()
-  ok(await p.locator('.act.cls').count() >= 6, `class and basic buttons: ${await p.locator('.act.cls span').allInnerTexts()}`)
-  ok(await p.isVisible('.act.cls:has-text("Flurry of Blows") .act-badge:has-text("bonus · 1 Focus")'), 'Flurry shows its cost')
+  ok(await p.locator('.act.cls').count() >= 2, `class and basic buttons: ${await p.locator('.act.cls span').allInnerTexts()}`)
+  ok(/bonus · 1 Focus/.test(await p.getAttribute('.act.cls:has(span:text-is("Flurry"))', 'title')), 'Flurry tells its cost')
   await p.screenshot({ path: path.join(ROOT, 'screenshots/turn-1-bar.png') })
   await p.click('.res-row'); await p.waitForSelector('.sheet:has-text("this turn")')
   ok(await p.isVisible('.res-list li:has-text("Focus Points")'), 'the resources sheet lists Focus Points')
@@ -50,10 +50,12 @@ const ok = (c, w) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${w}`); if (!c) faile
   ok(await p.isVisible('.pref-row:has-text("Deflect Attacks")'), 'reaction prefs: Deflect Attacks')
   await p.screenshot({ path: path.join(ROOT, 'screenshots/turn-3-reactions.png') })
   await p.click('.sheet-head button[aria-label="Close"]')
-  await p.click('.act.cls:has-text("Jump")')
+  if (await p.isVisible('.act.more') && !(await p.isVisible('#more-acts'))) await p.click('.act.more')
+  await p.click('.act.cls:has(span:text-is("Jump"))')
   ok(await p.locator('.jump-cell').count() > 0, `jump: ${await p.locator('.jump-cell').count()} landing squares lit`)
   await p.screenshot({ path: path.join(ROOT, 'screenshots/turn-4-jump.png') })
-  await p.click('.act.cls:has-text("Jump")') // off again
+  if (await p.isVisible('.act.more') && !(await p.isVisible('#more-acts'))) await p.click('.act.more')
+  await p.click('.act.cls:has(span:text-is("Jump"))') // off again
   // end the turn and let the goblins come; answer the reactions when asked
   await p.click('.act.end'); let asked = 0
   for (let i = 0; i < 60; i++) {

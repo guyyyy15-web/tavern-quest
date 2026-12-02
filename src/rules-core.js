@@ -191,6 +191,7 @@ export function heroUnit({ id, name, d, pos, icon = null, charId = null, ch = nu
     // basic actions: Shove and Grapple (DC 8 + STR + proficiency), Jump (STR score), escaping a grapple
     strMod: mod('STR'), strScore: d.scores?.STR?.total ?? 10, prof, escape: Math.max(d.skills?.find?.((k) => k.id === 'athletics')?.value ?? mod('STR'), d.skills?.find?.((k) => k.id === 'acrobatics')?.value ?? mod('DEX')),
     // reactions: Shield (if known), Uncanny Dodge, Deflect Attacks; prefs are set by the board (u.react)
+    stealth: d.skills?.find?.((k) => k.id === 'stealth')?.value ?? mod('DEX'), passive: d.passivePerception ?? 10,
     shieldSpell: known.includes('shield') || undefined,
     uncanny: !!act('uncanny-dodge') || undefined,
     deflect: act('deflect')?.roll?.expr || undefined,
@@ -367,6 +368,7 @@ function startTurn(s, events) {
     if (o.halfSpeed === u.id) o.halfSpeed = null
   }
   events.push({ t: 'turn', id: u.id, round: s.round })
+  for (const h of foes(s, u)) if (h.hidden && sightBetween(s.board, cellsOf(s, u), cellsOf(s, h)) && !coverBetween(s.board, cellsOf(s, u), cellsOf(s, h)) && passive(u) >= h.hidden.total) { h.hidden = null; events.push({ t: 'seen', id: h.id, by: u.id }) }
   // Prone: standing up costs half the speed. Restrained (a web): no moving. Paralyzed: no moving, no actions.
   if (u.prone && !u.paralyzed) { u.prone = false; u.ft = Math.floor(u.ft / 2); events.push({ t: 'stand', id: u.id }) }
   if (u.restrained) u.ft = 0
@@ -420,6 +422,8 @@ export function canAttack(s, u, a, t, from = u.pos) {
   if (u.reckless && a.melee && !ranged) adv++ // Reckless Attack: advantage on melee attacks this turn…
   if (t.reckless) adv++ // …and attacks against the barbarian have advantage until its next turn
   if (u.aimed) adv++ // Steady Aim
+  if (u.hidden) adv++ // an unseen attacker (Hide)
+  if (t.hidden) dis = true // attacking someone you can't see
   if (u.grappled && u.grappled.by !== t.id) dis = true // Grappled: disadvantage against anyone but the grappler
   if (u.traits?.includes('bloodied-fury') && u.hp <= u.maxHp / 2) adv++
   // Pack Tactics (SRD): advantage when an ally of yours is within 5 ft of the target
@@ -497,6 +501,7 @@ function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak
   let parried = false
   if (o.hit && !o.crit && t.traits?.includes('parry') && t.reaction && !helpless(t) && a.melee && !a.rangedUse && o.total < ac + 2) { o.hit = false; t.reaction = false; parried = true }
   if (t.marked && !opportunity) t.marked = false
+  if (u.hidden) { u.hidden = null; events.push({ t: 'seen', id: u.id, why: 'attack' }) }
   if (u.mocked) u.mocked = false
   const e = { t: 'attack', id: u.id, target: t.id, attack: a.name, mode, d20: faces, kept: o.kept, toHit: a.toHit, bless: bless || undefined, total: o.total, ac, cover: cover || undefined, high: high || undefined, hit: o.hit, crit: o.crit, fumble: o.kept === 1, opportunity: opportunity || undefined, parried: parried || undefined }
   if (o.hit) {
@@ -866,6 +871,7 @@ function applyIntent(prev, intent) {
     if (sp.level > 0 && !moving) { if (freeMark) u.freeMarks--; else { spendSlot(u, sp.level); u.slotUsed = true } }
     const name = sp.id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())
     events.push({ t: 'cast', id: u.id, spell: sp.id, name, target: t.id })
+    if (u.hidden && sp.aim === 'foe') { u.hidden = null; events.push({ t: 'seen', id: u.id, why: 'spell' }) }
     if (sp.kind === 'save') {
       const sv = saveVs(t, sp.save, dc, face, { events, dis: heightenOn === t.id })
       const saved = sv.saved
@@ -967,6 +973,13 @@ function useAttack(u) {
   else if (u.attacksLeft > 0) u.attacksLeft--
   else throw new Error('Action already used')
 }
+/** Passive Perception: heroes from the sheet, creatures 10 + WIS save (the data has no skills). */
+const passive = (u) => u.passive ?? 10 + (u.saves?.WIS ?? 0)
+/** Can it hide here? No foe sees it, or every foe that sees it has it behind cover (2024: heavily obscured or 3/4 cover). */
+export function canHide(s, u) {
+  return foes(s, u).every((f) => !sightBetween(s.board, cellsOf(s, f), cellsOf(s, u)) || coverBetween(s.board, cellsOf(s, f), cellsOf(s, u)) || isWallNear(s, u, f))
+}
+const isWallNear = (s, u, f) => { const l = lineCells(s.board, u.pos, f.pos); return l.slice(1, 3).some((c) => isWall(s.board, c)) } // a tree right next to you, between you and it
 const needBonus = (u) => { if (!u.bonus) throw new Error('Bonus action already used'); u.bonus = false }
 const needAction = (u) => { if (!u.action) throw new Error('Action already used'); u.action = false }
 const nameOf = (id) => id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())
@@ -998,6 +1011,14 @@ function grabCheck(s, u, t) {
 }
 const bestSave = (v) => ((v.saves?.STR ?? 0) >= (v.saves?.DEX ?? 0) ? 'STR' : 'DEX')
 const MORE = {
+  // Hide (2024): DC 15 Stealth, out of sight or behind cover; Invisible until you attack or a foe spots you
+  hide(s, u, it, { face, events }) {
+    if (it.bonus) { if (!u.cunning) throw new Error('Only with Cunning Action'); needBonus(u) } else needAction(u)
+    if (!canHide(s, u)) throw new Error('A foe can see you: get behind a tree or cover')
+    const roll = face(20), total = roll + (u.stealth ?? 0), ok = total >= 15
+    if (ok) u.hidden = { total }
+    events.push({ t: 'hidden', id: u.id, roll, total, ok })
+  },
   dodge(s, u, it, { events }) { needAction(u); u.dodging = true; events.push({ t: 'dodge', id: u.id }) },
   shove(s, u, it, ctx) {
     const t = s.units[it.target]; grabCheck(s, u, t); useAttack(u)
