@@ -4,6 +4,8 @@
 import React, { useState, useRef } from 'react'
 import { derive } from '../engine/engine.js'
 import { sheetChanges } from '../fight-sheet.js'
+import { CHALLENGES } from '../challenges.js'
+import { getSetting, setSetting } from './store.js'
 
 export function LiveEnd({ s, live, ended, chars, onSaveChar, onDmPatch, onExit }) {
   const [saved, setSaved] = useState({})
@@ -21,6 +23,11 @@ export function LiveEnd({ s, live, ended, chars, onSaveChar, onDmPatch, onExit }
   })
   const away = live.info?.role === 'dm' ? heroes.filter((u) => !myChars.has(u.charId) && !live.online.has(u.charId)) : []
   const title = s.over === 'win' ? 'Victory!' : s.over === 'lose' ? 'Defeated' : 'Fight over'
+  // a quest played together: everyone's phone keeps the stars (and the next quest opens)
+  const quest = live.info?.mode === 'quest' && CHALLENGES.find((q) => q.id === s.intro)
+  const stars = quest && s.over === 'win' ? quest.stars(s) : 0
+  const kept = useRef(false)
+  if (quest && stars && !kept.current) { kept.current = true; const best = getSetting('quest', {}); if ((best[quest.id] || 0) < stars) setSetting('quest', { ...best, [quest.id]: stars }) }
   const save = async (x) => {
     try { await onSaveChar({ ...x.ch, state: { ...x.ch.state, ...x.patch } }); setSaved({ ...saved, [x.u.id]: true }) } catch (e) { setErr(e.message) }
   }
@@ -30,6 +37,7 @@ export function LiveEnd({ s, live, ended, chars, onSaveChar, onDmPatch, onExit }
   return (
     <div className="board-over live-end" role="dialog" aria-label={title}>
       <h2>{title}</h2>
+      {quest && <p className="quest-stars big" aria-label={`${stars} of 3 stars`}>{[1, 2, 3].map((n) => <span key={n} className={n <= stars ? 'on' : ''}>★</span>)}</p>}
       {!s.over && <p className="muted">The DM ended the fight.</p>}
       {mine.length > 0 && <h3 className="res-h">Your sheet</h3>}
       {mine.map((x) => (

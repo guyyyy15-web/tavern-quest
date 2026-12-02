@@ -143,3 +143,34 @@ test('the DM takes over a creature: the room stops playing it, the DM plays it, 
   assert.equal(r.state.units.g.dm, undefined)
   assert.ok(toAll(back).length >= 2 && current(r.state).id !== 'g', 'the room finished the goblin\'s turn')
 })
+
+test('the DM plays the creatures by default; "computer plays this turn" and "computer plays all"', () => {
+  let r = null
+  for (let seed = 1; seed < 800 && !r; seed++) {
+    const s = newFight({ board: makeBoard({ kind: 'square', w: 10, h: 10 }), seed, units: [hero('ann', 'c-ann', { classId: 'rogue', level: 5 }, { x: 1, y: 1 }), foe('g', { x: 6, y: 6 }), foe('h', { x: 7, y: 7 })] })
+    if (current(s).id === 'ann') r = openRoom(s, { dmCreatures: true })
+  }
+  assert.equal(r.state.units.g.dm, true)
+  handle(r, ANN, { t: 'intent', intent: { t: 'end' } }, { online: both })
+  assert.ok(['g', 'h'].includes(current(r.state).id), 'a creature\'s turn: the room waits for the DM')
+  assert.deepEqual(errors(handle(r, ANN, { t: 'auto' }, { online: both })), ["It isn't your turn"])
+  const first = current(r.state).id
+  const a = handle(r, DM, { t: 'auto' }, { online: both })
+  assert.equal(errors(a).length, 0); assert.notEqual(current(r.state).id, first, 'the computer played that turn')
+  handle(r, DM, { t: 'takeAll', on: false }, { online: both })
+  assert.ok(!r.state.units.g.dm && !r.state.units.h.dm)
+})
+
+test('a quest together: no DM, anyone plays a hero whose player is away, reactions for them are a Yes, anyone may skip', () => {
+  let r = null
+  for (let seed = 1; seed < 800 && !r; seed++) {
+    const s = newFight({ board: makeBoard({ kind: 'square', w: 10, h: 10 }), seed, units: [hero('ann', 'c-ann', { classId: 'rogue', level: 5 }, { x: 1, y: 1 }), hero('ben', 'c-ben', { classId: 'fighter', level: 5 }, { x: 1, y: 3 }), foe('g', { x: 8, y: 8 })] })
+    if (current(s).id === 'ben') r = openRoom(s, { mode: 'quest', dmCreatures: true })
+  }
+  assert.equal(r.mode, 'quest'); assert.ok(!r.state.units.g.dm, 'no DM: the creatures are the computer\'s')
+  const onlyAnn = new Set(['c-ann'])
+  assert.equal(errors(handle(r, ANN, { t: 'intent', intent: { t: 'dash' } }, { online: onlyAnn })).length, 0, "Ann plays Ben's hero while Ben is away")
+  assert.deepEqual(errors(handle(r, ANN, { t: 'intent', intent: { t: 'end' } }, { online: both })), ["It isn't your turn"], 'not once Ben is here')
+  assert.equal(errors(handle(r, ANN, { t: 'skip' }, { online: both })).length, 0, 'anyone may skip in a quest')
+  assert.equal(handle(r, ANN, { t: 'hello' }, { online: onlyAnn }).out[0].msg.mode, 'quest')
+})

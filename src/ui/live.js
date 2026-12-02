@@ -4,15 +4,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, apiBase, runKey, fetchRoom } from './sync.js'
 import { buildFight } from '../forge-core.js'
+import { startChallenge } from '../challenges.js'
 import { reactPrefs } from './turn-panel.jsx'
 
 const keyFor = (r) => runKey(r) || r.playerKey
-export const openLive = (r, state, name) => api(`/rooms/${r.id}/live`, { method: 'POST', key: runKey(r), body: { state, name } })
+export const openLive = (r, state, name, opts = {}) => api(`/rooms/${r.id}/live`, { method: 'POST', key: runKey(r) || r.playerKey, body: { state, name, ...opts } })
 export const liveStatus = (r) => api(`/rooms/${r.id}/live`, { key: keyFor(r) })
-export const endLive = (r) => api(`/rooms/${r.id}/live`, { method: 'DELETE', key: runKey(r) })
+export const endLive = (r) => api(`/rooms/${r.id}/live`, { method: 'DELETE', key: runKey(r) || r.playerKey })
 
 /** Is this unit mine to play? (my character, or the DM's for heroes whose player isn't here) */
-export const mineFn = (info, online) => (u) => !!u && (u.dm ? info?.role === 'dm' : u.side === 'hero' && !u.ai && (!!(u.charId && info?.chars?.includes(u.charId)) || (info?.role === 'dm' && !(u.charId && online.has(u.charId)))))
+export const mineFn = (info, online) => (u) => !!u && (u.dm ? info?.role === 'dm' : u.side === 'hero' && !u.ai && (!!(u.charId && info?.chars?.includes(u.charId)) || ((info?.role === 'dm' || info?.mode === 'quest') && !(u.charId && online.has(u.charId)))))
 
 /**
  * A live connection to the group's board fight. Returns { status, info (the welcome), online, send, listen }.
@@ -91,12 +92,22 @@ export function useLiveStatus(r, ms = 15000) {
  * The DM starts a board fight for the table: the party's characters (as saved in the group) and these creatures on
  * this map; every player then joins from their own phone. Opens the board on this phone.
  */
-export async function startTableFight(r, { mapId, creatures }) {
+export async function startTableFight(r, { mapId, creatures, dmCreatures = true }) {
   const j = await fetchRoom(r, 'run')
   const heroes = (j.characters || []).filter((c) => c.data && !c.data.draft && c.data.classId).map((c) => ({ ch: { ...c.data, id: c.id } }))
   if (!heroes.length) throw new Error('No heroes at this table yet: players bring their characters first')
   if (!creatures?.length) throw new Error('Add at least one creature')
   const state = buildFight({ mapId, heroes, creatures })
-  await openLive(r, state, r.name)
+  await openLive(r, state, r.name, { dmCreatures })
+  location.hash = `#/live/${r.id}`
+}
+
+/** The table plays a quest together (no DM): the table's heroes take the quest's hero spots; anyone may start it. */
+export async function startQuestTogether(r, c) {
+  const j = runKey(r) ? await fetchRoom(r, 'run') : await fetchRoom(r, false, { sheets: true })
+  const chs = (j.characters || []).filter((x) => x.data && !x.data.draft && x.data.classId).map((x) => ({ ...x.data, id: x.id }))
+  if (!chs.length) throw new Error('No heroes at this table yet: bring a character first')
+  const state = startChallenge(c, { chs })
+  await openLive(r, state, `${c.title}`, { mode: 'quest' })
   location.hash = `#/live/${r.id}`
 }

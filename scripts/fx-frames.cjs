@@ -9,7 +9,7 @@ const path = require('path')
   const p = await ctx.newPage()
   await p.goto('http://127.0.0.1:8782/#/quest')
   const q = process.argv[2] || '1'
-  await p.click(`.stop-btn[aria-label^="Quest ${q}:"]`); await p.click('.sheet button:has-text("Play")'); await p.waitForSelector('svg.board')
+  await p.click(`.stop-btn[aria-label^="Quest ${q}:"]`); await p.click('.sheet button.primary:has-text("Play")'); await p.waitForSelector('svg.board')
   for (let i = 0; i < 6 && await p.isVisible('.tip-inline button'); i++) await p.click('.tip-inline button')
   const board = p.locator('.board-wrap')
   const weapon = process.argv[3] || 'Javelin'

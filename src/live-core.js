@@ -5,6 +5,9 @@
 // player isn't connected, and the DM tools; monsters and helpers are played by the room (monster-ai), one action at a
 // time, each sent as its own message so every phone animates it. A reaction (Shield, Uncanny Dodge, an opportunity
 // attack set to Ask) pauses the room: the question goes to that hero's phone; no answer in ASK_MS, or nobody there → Yes.
+// 2026-12-02 (Guy): by default the DM plays every creature (`dmCreatures`; "computer plays this turn" or "computer
+// plays all" hand them back), and a quest can be played together (`mode: 'quest'`): no DM, the creatures are the
+// computer's, and a hero whose player isn't here can be played by anyone at the table.
 import { apply, current, isAI } from './rules-core.js'
 import { nextIntent } from './monster-ai.js'
 
@@ -13,8 +16,9 @@ export const LOG_KEEP = 40 // events kept in the state sent to phones (the board
 const MAX_AI_STEPS = 200
 
 /** A new room from a fight state the DM built on their phone. */
-export function openRoom(state, { now = Date.now(), name = '' } = {}) {
-  return { v: 1, name, state, seq: 0, pending: null, openedAt: now, over: !!state.over }
+export function openRoom(state, { now = Date.now(), name = '', mode = 'dm', dmCreatures = false } = {}) {
+  if (mode !== 'quest' && dmCreatures) for (const u of Object.values(state.units)) if (isAI(u)) u.dm = true
+  return { v: 1, name, mode: mode === 'quest' ? 'quest' : 'dm', state, seq: 0, pending: null, openedAt: now, over: !!state.over }
 }
 
 /** The state phones get: the board's log trimmed. */
@@ -26,7 +30,9 @@ export function controls(room, who, u, online = new Set()) {
   if (u.dm) return who.role === 'dm' // a creature the DM took over
   if (isAI(u)) return false
   if (u.charId && (who.chars || []).includes(u.charId)) return true
-  return who.role === 'dm' && !(u.charId && online.has(u.charId))
+  const away = !(u.charId && online.has(u.charId))
+  if (room.mode === 'quest') return away // a quest together: anyone plays a hero whose player isn't here
+  return who.role === 'dm' && away
 }
 
 /** The phones that answer for this unit: its player if connected, else the DM. */
@@ -66,9 +72,26 @@ export function handle(room, who, msg, { online = new Set(), now = Date.now(), e
     room.pending = null
     return step(room, p.intent, { ...p.react, [p.ask.key]: !!msg.yes }, { online, now, out, ai: p.ai })
   }
-  if (msg.t === 'skip') {
-    // the DM ends the turn of someone who isn't there or takes too long
+  if (msg.t === 'auto') {
+    // the computer plays this turn for the one whose turn it is (a creature the DM plays, a hero nobody is playing)
+    if (room.pending) return err('Waiting for a reaction')
+    const cur = current(room.state)
+    if (!controls(room, who, cur, online)) return err("It isn't your turn")
+    for (let i = 0; i < 30 && !room.over && !room.pending && current(room.state).id === cur.id; i++) step1(room, nextIntent(room.state), { online, now, out })
+    return runAI(room, { online, now, out })
+  }
+  if (msg.t === 'takeAll') {
+    // the DM plays every creature (on) or hands them all to the computer (off)
     if (who.role !== 'dm') return err('DM only')
+    for (const u of Object.values(room.state.units)) if (isAI(u)) { if (msg.on) u.dm = true; else delete u.dm }
+    room.seq++
+    out.push({ to: 'all', msg: { t: 'events', seq: room.seq, events: [{ t: 'dm', id: current(room.state).id, text: msg.on ? 'DM: the DM plays the creatures' : 'DM: the computer plays the creatures' }], state: slim(room.state) } })
+    if (!room.pending && !room.over) runAI(room, { online, now, out })
+    return { out }
+  }
+  if (msg.t === 'skip') {
+    // the DM (or, in a quest together, anyone) ends the turn of someone who isn't there or takes too long
+    if (who.role !== 'dm' && room.mode !== 'quest') return err('DM only')
     if (room.pending) return err('Waiting for a reaction')
     const cur = current(room.state)
     if (roomPlays(cur)) return err('The monsters play by themselves')
@@ -108,7 +131,7 @@ export function tick(room, { online = new Set(), now = Date.now() } = {}) {
 
 export function welcome(room, who, online = new Set()) {
   const mine = Object.values(room.state.units).filter((u) => controls(room, who, u, online)).map((u) => u.id)
-  return { t: 'welcome', seq: room.seq, state: slim(room.state), mine, role: who.role, chars: who.chars || [], online: [...online], name: room.name, pending: room.pending ? { ask: room.pending.ask, until: room.pending.until } : null }
+  return { t: 'welcome', seq: room.seq, state: slim(room.state), mine, role: who.role, mode: room.mode || 'dm', chars: who.chars || [], online: [...online], name: room.name, pending: room.pending ? { ask: room.pending.ask, until: room.pending.until } : null }
 }
 
 // apply an intent; a reaction set to Ask pauses the room (unless nobody can answer: then Yes); then the room plays AI turns
@@ -120,6 +143,7 @@ function step(room, intent, react, { online, now, out, ai = false }) {
     }
     if (r.ask) {
       const u = room.state.units[r.ask.id], to = answerer(u, online)
+      if (to === 'dm' && room.mode === 'quest') { react = { ...react, [r.ask.key]: true }; continue }
       room.pending = { intent, react, ask: r.ask, until: now + ASK_MS, ai }
       out.push({ to, msg: { t: 'ask', ask: r.ask, until: room.pending.until } })
       out.push({ to: 'all', msg: { t: 'waiting', id: r.ask.id, until: room.pending.until } })
@@ -147,6 +171,7 @@ function step1(room, intent, { online, now, out }) {
     try { r = apply(room.state, { ...intent, react }) } catch { r = apply(room.state, { t: 'end', id: current(room.state).id }) }
     if (r.ask) {
       const u = room.state.units[r.ask.id]
+      if (answerer(u, online) === 'dm' && room.mode === 'quest') { react = { ...react, [r.ask.key]: true }; continue }
       room.pending = { intent, react, ask: r.ask, until: now + ASK_MS, ai: true }
       out.push({ to: answerer(u, online), msg: { t: 'ask', ask: r.ask, until: room.pending.until } })
       out.push({ to: 'all', msg: { t: 'waiting', id: r.ask.id, until: room.pending.until } })

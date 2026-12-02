@@ -7,7 +7,7 @@ import { findCreatures } from '../forge-core.js'
 import { monsterById } from '../content/monsters.js'
 import { getSetting } from './store.js'
 import { listRooms } from './sync.js'
-import { useLiveStatus, startTableFight } from './live.js'
+import { useLiveStatus, startTableFight, startQuestTogether } from './live.js'
 import { MapPicker } from './map-picker.jsx'
 
 /** A table's live board fight: Join when one is on; for the DM, Start one. */
@@ -33,10 +33,11 @@ export function StartBoardFight({ room, onClose }) {
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(null)
+  const [dmPlays, setDmPlays] = useState(true) // who plays the creatures
   const add = (id) => setCreatures(creatures.some((c) => c.id === id) ? creatures.map((c) => (c.id === id ? { ...c, count: Math.min(12, c.count + 1) } : c)) : [...creatures, { id, count: 1 }])
   const go = async (plan) => {
     setBusy(true); setErr(null)
-    try { await startTableFight(room, plan); onClose() } catch (e) { setErr(e.status === 0 ? 'No connection' : e.message) } finally { setBusy(false) }
+    try { await startTableFight(room, { ...plan, dmCreatures: dmPlays }); onClose() } catch (e) { setErr(e.status === 0 ? 'No connection' : e.message) } finally { setBusy(false) }
   }
   const results = q.trim().length >= 2 ? findCreatures(q, 8) : []
   return (
@@ -64,6 +65,7 @@ export function StartBoardFight({ room, onClose }) {
       </ul>
       <input className="input" placeholder="Add a creature (2+ letters)…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search creatures" />
       <ul className="forge-results">{results.map((m) => <li key={m.id}><button className="btn ghost wide" onClick={() => { add(m.id); setQ('') }}>+ {m.name} <small className="muted">CR {m.cr} · {m.hp} HP</small></button></li>)}</ul>
+      <CreatureControl value={dmPlays} onChange={setDmPlays} />
       {err && <p className="warn-line" role="alert">{err}</p>}
       <button className="btn primary wide" disabled={busy || !creatures.length} onClick={() => go({ mapId, creatures })}>{busy ? 'Starting…' : '▦ Start the board fight'}</button>
     </Sheet>
@@ -76,14 +78,42 @@ export const tablesIRun = () => listRooms().filter((r) => r.dmKey || r.initKey)
 /** Pick one of the tables you run, then start this fight live there. */
 export function LiveWithTable({ plan, onClose }) {
   const tables = tablesIRun()
+  const [dmPlays, setDmPlays] = useState(true)
   const [busy, setBusy] = useState(null)
   const [err, setErr] = useState(null)
-  const go = async (r) => { setBusy(r.id); setErr(null); try { await startTableFight(r, plan); onClose() } catch (e) { setErr(e.status === 0 ? 'No connection' : e.message) } finally { setBusy(null) } }
+  const go = async (r) => { setBusy(r.id); setErr(null); try { await startTableFight(r, { ...plan, dmCreatures: dmPlays }); onClose() } catch (e) { setErr(e.status === 0 ? 'No connection' : e.message) } finally { setBusy(null) } }
   return (
     <Sheet title="Play it live with a table" onClose={onClose}>
+      <CreatureControl value={dmPlays} onChange={setDmPlays} />
       <p className="muted small">This fight's map and creatures, with the table's own heroes (not the ones picked here). Every player joins from their phone.</p>
       {tables.length ? <div className="opt-list">{tables.map((r) => <button key={r.id} className="btn wide" disabled={!!busy} onClick={() => go(r)}>{busy === r.id ? 'Starting…' : r.name}</button>)}</div>
         : <p className="muted">You don't run a table yet. Make one under Tables on the home screen (you become its DM), share the invite, and the players bring their heroes.</p>}
+      {err && <p className="warn-line" role="alert">{err}</p>}
+    </Sheet>
+  )
+}
+
+/** Who plays the creatures in a live fight: the DM (default) or the computer. */
+export function CreatureControl({ value, onChange }) {
+  return (
+    <div className="seg creature-control" role="radiogroup" aria-label="Who plays the creatures">
+      <button role="radio" aria-checked={value} aria-pressed={value} onClick={() => onChange(true)}>🎮 I play the creatures</button>
+      <button role="radio" aria-checked={!value} aria-pressed={!value} onClick={() => onChange(false)}>🤖 The computer does</button>
+    </div>
+  )
+}
+
+/** Play a quest together with one of your tables: everyone joins from their phone with their own hero. */
+export function QuestTogether({ quest, onClose }) {
+  const tables = listRooms()
+  const [busy, setBusy] = useState(null)
+  const [err, setErr] = useState(null)
+  const go = async (r) => { setBusy(r.id); setErr(null); try { await startQuestTogether(r, quest); onClose() } catch (e) { setErr(e.status === 409 ? 'A fight is already on at that table: join it from the table card' : e.status === 0 ? 'No connection' : e.message) } finally { setBusy(null) } }
+  return (
+    <Sheet title={`Together: ${quest.title}`} onClose={onClose}>
+      <p className="muted small">Your table's heroes take the quest's places; each player joins from their own phone (a Join button on the table card). No DM: the computer plays the creatures, and anyone can play a hero whose player isn't there.</p>
+      {tables.length ? <div className="opt-list">{tables.map((r) => <button key={r.id} className="btn wide" disabled={!!busy} onClick={() => go(r)}>{busy === r.id ? 'Starting…' : r.name}</button>)}</div>
+        : <p className="muted">You're not at a table yet. Make one under Tables on the home screen (or open a friend's invite), and bring your hero.</p>}
       {err && <p className="warn-line" role="alert">{err}</p>}
     </Sheet>
   )
