@@ -116,3 +116,30 @@ test('DM tools only for the DM; prefs only for your own heroes', () => {
   handle(r, BEN, { t: 'prefs', react: { shield: 'always', oa: 'bogus' } }, { online: both })
   assert.deepEqual(r.state.units.ben.react, { shield: 'always' }); assert.equal(r.state.units.ann.react, undefined)
 })
+
+test('the DM skips a turn; players cannot', () => {
+  const r = room('ann')
+  assert.deepEqual(errors(handle(r, ANN, { t: 'skip' }, { online: both })), ['DM only'])
+  const res = handle(r, DM, { t: 'skip' }, { online: both })
+  assert.equal(errors(res).length, 0)
+  assert.ok(toAll(res)[0].events.some((e) => e.t === 'end' && e.id === 'ann'), "Ann's turn ended")
+})
+
+test('the DM takes over a creature: the room stops playing it, the DM plays it, then gives it back', () => {
+  const r = room('ann')
+  assert.deepEqual(errors(handle(r, BEN, { t: 'take', id: 'g', on: true }, { online: both })), ['DM only'])
+  assert.deepEqual(errors(handle(r, DM, { t: 'take', id: 'ann', on: true }, { online: both })), ['Only creatures and helpers'])
+  handle(r, DM, { t: 'take', id: 'g', on: true }, { online: both })
+  assert.equal(r.state.units.g.dm, true)
+  // play on until it's the goblin's turn: the room waits for the DM
+  for (let i = 0; i < 4 && current(r.state).id !== 'g'; i++) handle(r, current(r.state).id === 'ann' ? ANN : BEN, { t: 'intent', intent: { t: 'end' } }, { online: both })
+  assert.equal(current(r.state).id, 'g', "the goblin's turn waits")
+  assert.deepEqual(errors(handle(r, ANN, { t: 'intent', intent: { t: 'end' } }, { online: both })), ["It isn't your turn"])
+  const seq = r.seq
+  const dash = handle(r, DM, { t: 'intent', intent: { t: 'dash' } }, { online: both })
+  assert.equal(errors(dash).length, 0); assert.ok(r.seq > seq)
+  // given back on its own turn: the room plays it at once
+  const back = handle(r, DM, { t: 'take', id: 'g', on: false }, { online: both })
+  assert.equal(r.state.units.g.dm, undefined)
+  assert.ok(toAll(back).length >= 2 && current(r.state).id !== 'g', 'the room finished the goblin\'s turn')
+})
