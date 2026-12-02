@@ -56,6 +56,8 @@ async function playQuest(p, label, n, title) {
     for (const w of [...names, ...spells]) {
       const b = p.locator(`.action-bar .act:has(span:text-is("${w}"))`)
       if (!(await enabled(b))) continue
+      if (!(await b.isVisible()) && await p.isVisible('.act.more')) await p.click('.act.more') // a button behind More
+      if (!(await b.isVisible())) { console.log(`     (${w}: not on screen)`); await p.screenshot({ path: path.join(ROOT, 'screenshots/quest-hidden-button.png') }); continue }
       await b.click()
       const t = p.locator('.token.target:not(.friend)')
       if (await t.count()) { await t.first().click({ force: true }); if (spells.includes(w)) seen.cast++; else seen.attack++; await settle(p); return true }
