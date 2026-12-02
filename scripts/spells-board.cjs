@@ -11,7 +11,7 @@ const ok = (c, w) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${w}`); if (!c) faile
 ;(async () => {
   const { newCharacter } = await import('../src/engine/engine.js')
   const monk = { ...newCharacter(), id: 'cl1', name: 'Seraphine', classId: 'cleric', level: 5, speciesId: 'human', backgroundId: 'acolyte',
-    scores: { STR: 12, DEX: 10, CON: 14, INT: 10, WIS: 16, CHA: 12 }, spells: { cantrips: ['light', 'sacred-flame', 'guidance'], prepared: ['bless', 'hold-person', 'spiritual-weapon', 'prayer-of-healing', 'spirit-guardians', 'shield-of-faith'] } }
+    scores: { STR: 12, DEX: 10, CON: 14, INT: 10, WIS: 16, CHA: 12 }, spells: { cantrips: ['light', 'sacred-flame', 'guidance'], prepared: ['bless', 'hold-person', 'spiritual-weapon', 'prayer-of-healing', 'spirit-guardians', 'shield-of-faith', 'calm-emotions'] } }
   const server = http.createServer((req, res) => {
     let p = decodeURIComponent(req.url.split('?')[0]); if (p.endsWith('/')) p += 'index.html'
     fs.readFile(path.join(ROOT, p), (err, b) => { if (err) { res.writeHead(404); return res.end() } res.writeHead(200, { 'content-type': types[path.extname(p)] || 'application/octet-stream' }); res.end(b) })
@@ -40,21 +40,22 @@ const ok = (c, w) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${w}`); if (!c) faile
   await p.click('.act:has(span:text-is("Spells"))'); await p.waitForSelector('.sheet:has-text("spells")')
   await p.screenshot({ path: path.join(ROOT, 'screenshots/spells-1-sheet.png') })
   const names = await p.locator('.spell-row b').allInnerTexts()
-  ok(names.includes('Hold Person') && names.includes('Spiritual Weapon') && names.includes('Bless'), `the sheet lists the fight spells: ${names.join(', ')}`)
+  ok(names.includes('Hold Person') && names.includes('Calm Emotions') && names.includes('Spiritual Weapon') && names.includes('Bless'), `the sheet lists the fight spells: ${names.join(', ')}`)
   ok(!names.includes('Light') && !names.includes('Guidance') && !names.includes('Prayer of Healing'), 'Light, Guidance and Prayer of Healing stay off the board')
-  ok(await p.isVisible('.spell-row:has(b:text-is("Hold Person")) .dm-tag'), 'Hold Person: DM decides')
+  ok(await p.isVisible('.spell-row:has(b:text-is("Calm Emotions")) .dm-tag'), 'Calm Emotions: DM decides')
+  ok(!(await p.isVisible('.spell-row:has(b:text-is("Hold Person")) .dm-tag')) && !(await p.isVisible('.spell-row:has(b:text-is("Shield of Faith")) .dm-tag')), 'Hold Person and Shield of Faith play on the board')
   ok(await p.locator('.spell-row:has(b:text-is("Bless")) .slot-seg button').count() >= 2, 'Bless can take a higher slot')
   await p.click('.spell-row:has(b:text-is("Bless")) .slot-seg button:text-is("L2")')
   ok(await p.isVisible('.spell-row:has(b:text-is("Bless")) button:has-text("Cast at L2")'), 'the Cast button says the slot')
-  await p.click('.spell-row:has(b:text-is("Hold Person")) button:has-text("Cast")')
-  await p.waitForSelector('.pick-bar:has-text("Hold Person")')
+  await p.click('.spell-row:has(b:text-is("Calm Emotions")) button:has-text("Cast")')
+  await p.waitForSelector('.pick-bar:has-text("Calm Emotions")')
   await p.screenshot({ path: path.join(ROOT, 'screenshots/spells-2-aim.png') })
   ok(await p.locator('.token.target.enemy').count() > 0, 'goblins in range are ringed')
   await p.locator('.token.target.enemy').first().dispatchEvent('click')
   await p.waitForTimeout(1500)
   const log = await p.locator('.board-log, .log-line, .one-log').first().innerText().catch(() => '')
   const all = await p.evaluate(() => document.body.innerText)
-  ok(/Hold Person.*DM decides/.test(all) || /Hold Person.*DM decides/.test(log), `the log says DM decides`)
+  ok(/Calm Emotions.*DM decides/.test(all) || /Calm Emotions.*DM decides/.test(log), `the log says DM decides`)
   await p.screenshot({ path: path.join(ROOT, 'screenshots/spells-3-cast.png') })
   ok(errors.length === 0, `no page errors ${errors.join(' | ').slice(0, 500)}`)
   await b.close(); server.close()

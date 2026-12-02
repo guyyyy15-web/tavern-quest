@@ -39,6 +39,7 @@ export function weaponOdds(s, u, a, t) {
 /** A spell against (or for) one target, or null when it can't reach it now. Heals give their range only. */
 export function spellOdds(s, u, sp, t) {
   if (!spellTargets(s, u, sp).includes(t.id)) return null
+  if (!sp.dice) return sp.kind === 'save' ? { ...result(0, 0, failChance(u.spellDC, t.saves?.[sp.save] ?? 0)), noDamage: true } : null
   const [lo, hi] = diceRange(`${sp.dice}${sp.addMod && u.spellMod ? `+${u.spellMod}` : ''}`)
   if (sp.kind === 'heal') return { ...result(lo, hi, null), heal: true }
   if (sp.kind === 'auto') return { ...result(lo * (sp.darts || 1), hi * (sp.darts || 1), 1), word: 'Sure' } // all the darts on one creature

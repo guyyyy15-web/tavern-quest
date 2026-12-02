@@ -4,7 +4,7 @@
 // pick an attack or a spell and tap a ringed target. Dice are thrown on screen when 3D dice are on.
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { CHALLENGES, startChallenge } from '../challenges.js'
-import { apply, current, moves, canAttack, attackPlan, d20Outcome, damageSides, alive, blockers, isAI, spellTargets, gap, hasSlot, areaCells, caughtIn, opportunityRisk, upcast } from '../rules-core.js'
+import { apply, current, moves, canAttack, attackPlan, d20Outcome, damageSides, alive, blockers, isAI, spellTargets, gap, hasSlot, areaCells, caughtIn, opportunityRisk, upcast, condName } from '../rules-core.js'
 import { nextIntent } from '../monster-ai.js'
 import { footprint, key, same, path, pathCost, distance, level, isStairs, isWall, isDifficult, isWater, isCover, FT } from '../board-core.js'
 import { makeView, pts, INK, TERRAIN, groundFill, GroundMarks, Prop, Fx, weaponFx } from './board-art.jsx'
@@ -181,6 +181,17 @@ function Conditions({ u, markedBy }) {
       {u.inspired > 0 && <g className="inspired-note" transform="translate(12 -46)"><ellipse cx="0" cy="3" rx="2.6" ry="2" /><path d="M2.4 3 V-5 q3 1 4 4" /></g>}
       {u.reckless && <ellipse className="rage-glow reckless" cx="0" cy="-20" rx="15" ry="22" />}
       {u.temp > 0 && <circle className="temp-dot" cx="-14" cy="-44" r="3" />}
+      {u.blinded && <rect className="blind-band" x="-9" y="-41" width="18" height="4" rx="2" />}
+      {u.poisoned && <g className="poison-bubbles" transform="translate(-13 -40)"><circle r="2.4" /><circle cx="4" cy="-6" r="1.8" /><circle cx="-1" cy="-11" r="1.3" /></g>}
+      {u.paralyzed && <ellipse className="held-ring" cx="0" cy="-20" rx="16" ry="24" />}
+      {u.restrained?.spell && <path className="vine-wrap" d="M-11 -6 q11 -8 22 0 M-11 -15 q11 -8 22 0" />}
+      {(u.incap || u.unconscious) && <text className="zzz" x="10" y="-50">z</text>}
+      {u.charmed && <path className="charm-heart" transform="translate(0 -58)" d="M0 3 L-4 -1 A2.2 2.2 0 0 1 0 -3.5 A2.2 2.2 0 0 1 4 -1Z" />}
+      {u.frightened && <text className="fear-mark" x="-15" y="-46">!</text>}
+      {u.outlined && <ellipse className="faerie-glow" cx="0" cy="-20" rx="16" ry="24" />}
+      {u.images > 0 && <g className="mirror-ghosts">{Array.from({ length: u.images }, (_, i) => <ellipse key={i} cx={(i - 1) * 10} cy="-20" rx="9" ry="21" />)}</g>}
+      {u.blur && <ellipse className="dodge-ghost blur" cx="5" cy="-20" rx="12" ry="22" />}
+      {(u.buffs || []).some((b) => b.ac || b.acMin) && <path className="faith-shield" transform="translate(14 -30)" d="M0 -6 L5 -4 L5 0 Q5 4 0 6 Q-5 4 -5 0 L-5 -4Z" />}
       {u.prone && <g className="dizzy" transform="translate(-4 -20)">{[0, 1, 2].map((i) => <path key={i} d="M0 -3 L.9 -.9 L3 0 L.9 .9 L0 3 L-.9 .9 L-3 0 L-.9 -.9Z" transform={`rotate(${i * 120}) translate(9 0)`} />)}</g>}
     </g>
   )
@@ -247,6 +258,15 @@ function describe(e, s) {
   if (e.t === 'inspired') return `${n(e.id)}: Inspiration +${e.roll} on the ${e.what}`
   if (e.t === 'turn-undead') return `${n(e.id)}: Turn Undead!`
   if (e.t === 'unturned') return `${n(e.id)} is hurt: stops fleeing`
+  if (e.t === 'cond-on') return `${n(e.id)} is ${e.name}${e.spell ? ` (${spellName(e.spell)})` : ''}`
+  if (e.t === 'cond-off') return `${n(e.id)} is no longer ${e.name}${e.why === 'cured' ? ' (cured)' : e.why === 'escape' ? ' (broke free)' : ''}`
+  if (e.t === 'buff') return `${n(e.id)}: ${e.name}${e.ac ? ` +${e.ac} AC` : ''}${e.maxHp ? ` +${e.maxHp} HP max` : ''}${e.temp ? `, ${e.temp} temp HP` : ''}`
+  if (e.t === 'buff-end') return `${n(e.id)}: ${e.name} ends`
+  if (e.t === 'teleport') return `${n(e.id)}: ${e.name}`
+  if (e.t === 'image') return `${n(e.by)} hits a mirror image of ${n(e.id)} (${e.left} left)`
+  if (e.t === 'deathward') return `${n(e.id)}: Death Ward, stays at 1 HP`
+  if (e.t === 'incap-turn') return `${n(e.id)} is ${e.cond === 'unconscious' ? 'asleep' : 'Incapacitated'}: loses the turn`
+  if (e.t === 'resist') return `${n(e.id)} resists ${e.type}: only ${e.damage}`
   if (e.t === 'shape') return e.form ? `${n(e.id)} becomes a ${e.name}` : `${n(e.id)} is back in their own shape`
   if (e.t === 'grappled') return `${n(e.by)} grapples ${n(e.id)}: speed 0`
   if (e.t === 'ungrappled') return `${n(e.id)} is free`
@@ -267,7 +287,10 @@ function describe(e, s) {
 
 const parseKey = (k) => { const [x, y] = k.split(',').map(Number); return { x, y } }
 /** How many separate shots a spell has (Magic Missile's darts, Eldritch Blast's beams). */
-const shotsOf = (sp) => (sp ? sp.darts || (sp.beams > 1 ? sp.beams : 0) : 0)
+const shotsOf = (sp) => (sp ? sp.darts || (sp.beams > 1 ? sp.beams : 0) || (sp.multi && sp.targets > 1 ? sp.targets : 0) : 0)
+/** A short line for a spell without damage dice (Hold Person: Paralyzed; Shield of Faith: +2 AC; Misty Step: 30 ft). */
+const spellLine = (sp) => sp.kind === 'teleport' ? `${sp.range} ft` : sp.kind === 'cure' ? 'cures' : sp.kind === 'buff' ? (sp.buff.ac ? `+${sp.buff.ac} AC` : sp.buff.acMin ? `AC ${sp.buff.acMin}` : sp.buff.maxHp ? `+${sp.buff.maxHp} HP` : sp.buff.images ? '3 images' : sp.buff.invisible ? 'invisible' : sp.buff.resist ? 'resist' : sp.buff.temp ? `${sp.buff.temp} temp` : sp.buff.weapon ? '+1 weapon' : sp.buff.favor ? `+${sp.buff.favor}` : 'buff') : sp.cond && !sp.dice ? condName(sp.cond.id) : null
+const aimsSquare = (sp) => sp?.kind === 'area' || sp?.kind === 'teleport'
 const STEP = 190 // ms a square when walking (matches .token's transition in style.css)
 
 /** The kind of ground of a square, for drawing. */
@@ -617,6 +640,22 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
         if (e.t === 'hidden' && e.ok) show(e.id, { hidden: { total: e.total } }); if (e.t === 'seen') show(e.id, { hidden: null })
         pop(e.id, e.t === 'seen' ? 'Spotted!' : e.ok ? `Hidden (${e.total})` : `Seen (${e.total})`, e.t === 'seen' || !e.ok ? 'miss' : 'spell')
         await wait(fast ? 100 : 380)
+      } else if (e.t === 'teleport') {
+        const A = at(e.id)
+        feel('spell'); if (!fast) { spawn({ kind: 'puff', at: A.foot, k: A.k, dur: 560 }); await wait(200) }
+        show(e.id, { pos: e.to })
+        if (!fast) { const B = at(e.id); spawn({ kind: 'puff', at: B.foot, k: B.k, dur: 560 }) }
+        pop(e.id, e.name, 'spell')
+        await wait(fast ? 120 : 420)
+      } else if (['cond-on', 'cond-off', 'buff', 'buff-end', 'image', 'deathward', 'incap-turn', 'resist'].includes(e.t)) {
+        const T = at(e.id)
+        const words = { 'cond-on': e.name, 'cond-off': `No longer ${e.name}`, buff: e.name, 'buff-end': `${e.name} ends`, image: 'Mirror image!', deathward: 'Death Ward!', 'incap-turn': e.cond === 'unconscious' ? 'Asleep' : 'Incapacitated', resist: 'Resisted' }
+        if (e.t === 'cond-on') { feel('zap'); show(e.id, { [e.cond]: e.cond === 'charmed' || e.cond === 'frightened' ? { by: e.by } : e.cond === 'restrained' ? { spell: e.spell } : true }) }
+        if (e.t === 'cond-off') show(e.id, { [e.cond]: e.cond === 'charmed' || e.cond === 'frightened' || e.cond === 'restrained' ? null : false })
+        if (e.t === 'buff') { feel('spell'); if (!fast) spawn({ kind: 'glow', at: T.foot, k: T.k, color: '#9fd8ff', dur: 520 }) }
+        if (e.t === 'image' && !fast) spawn({ kind: 'afterimage', at: T.foot, k: T.k, dur: 520 })
+        pop(e.id, words[e.t], e.t === 'cond-on' || e.t === 'incap-turn' ? 'hit' : e.t === 'buff-end' || e.t === 'cond-off' ? 'miss' : 'spell')
+        await wait(fast ? 80 : 300)
       } else if (e.t === 'shape') {
         const T = at(e.id)
         feel('roar'); if (!fast) { spawn({ kind: 'puff', at: T.foot, k: T.k * 1.2, dur: 640 }); await wait(220) }
@@ -779,7 +818,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
     if (dmMove) { doDm({ op: 'move', id: dmMove, to: cell }); setDmMove(null); return }
     if (myTurn && cls?.aim === 'square') { if (jumpCells.some((j) => same(j, cell))) { act({ ...clsPick.patch, to: cell }); setMode('move'); setClsPick(null) } else setMsg('Pick a lit square to land on'); return }
     // an area spell: the first tap shows the template, a second tap on the same spot casts it
-    if (myTurn && spell?.kind === 'area') { if (aimAt && same(aimAt, cell)) { act({ t: 'cast', spell: spell.id, at: cell }); setAimAt(null); setMode('move') } else setAimAt(cell); return }
+    if (myTurn && aimsSquare(spell)) { if (aimAt && same(aimAt, cell)) { act({ t: 'cast', spell: spell.id, at: cell }); setAimAt(null); setMode('move') } else setAimAt(cell); return }
     const walk = myTurn && mode === 'move' && reach.has(key(cell)) && !same(cell, cur.pos)
     setTerrainAt(walk ? null : cell)
     if (walk) {
@@ -790,7 +829,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
   const tapUnit = async (u) => {
     setMoreOpen(false)
     if (dmOn) { setDmCard(u.id); return }
-    if (myTurn && spell?.kind === 'area') { tapCell(u.pos); return }
+    if (myTurn && aimsSquare(spell)) { tapCell(u.pos); return }
     if (myTurn && mode === 'potion' && targets.includes(u.id)) { act({ t: 'potion', target: u.id }); setMode('move'); return }
     if (myTurn && cls && clsTargets.includes(u.id)) {
       if ((cls.shots || 1) > 1) {
@@ -877,7 +916,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
     if (xray) return <g key={`x${k}`}>{body}</g>
     return (
       <g key={k} className={`cell ${kind}${lit ? ' lit' : ''}${pathKeys.has(k) ? ' on-path' : ''}${preview && same(preview, cell) ? ' chosen' : ''}`}
-        onClick={() => tapCell(cell)} {...(lit ? { role: 'button', tabIndex: 0, 'aria-label': `Move to ${where(cell)}, ${reach.get(k)} ft${z ? `, level ${z}` : ''}`, onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tapCell(cell) } } } : {})}>
+        data-cell={k} onClick={() => tapCell(cell)} {...(lit ? { role: 'button', tabIndex: 0, 'aria-label': `Move to ${where(cell)}, ${reach.get(k)} ft${z ? `, level ${z}` : ''}`, onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tapCell(cell) } } } : {})}>
         {body}
         {lit && <polygon className="lit-fill" points={pts(T)} />}
         {pathKeys.has(k) && (() => { const m = v.mid(cell); return <circle className="step-dot" cx={m.x} cy={m.y} r={2.6 * v.scale(cell)} /> })()}
@@ -929,9 +968,9 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
   const tokens = unitsShown.sort((a, b) => depth(a) - depth(b) || (alive(a) ? 1 : 0) - (alive(b) ? 1 : 0) || a.id.localeCompare(b.id)).map((u) => {
     const m = midOf(u), sc = scaleOf(u), an = anim[u.id] || {}
     const isTarget = ringed.has(u.id)
-    const label = `${u.name}${!isAI(u) ? ' (hero)' : u.ai ? ' (helper)' : ''}, ${u.hp} of ${u.maxHp} HP, AC ${u.ac}${lvl(u.pos) ? `, on level ${lvl(u.pos)}` : ''}${u.prone ? ', prone' : ''}${u.paralyzed ? ', paralyzed' : ''}${u.restrained ? ', caught in a web' : ''}${u.blessed ? ', blessed' : ''}${u.marked ? ', lit by Guiding Bolt' : ''}${isTarget ? `, tap to target${(() => { const o = attack ? weaponOdds(s, cur, attack, s.units[u.id]) : spell ? spellOdds(s, cur, spell, s.units[u.id]) : null; return o ? `: ${o.lo} to ${o.hi}${o.word ? `, ${o.word.toLowerCase()} chance` : ''}` : '' })()}` : ''}`
+    const label = `${u.name}${!isAI(u) ? ' (hero)' : u.ai ? ' (helper)' : ''}, ${u.hp} of ${u.maxHp} HP, AC ${u.ac}${lvl(u.pos) ? `, on level ${lvl(u.pos)}` : ''}${u.prone ? ', prone' : ''}${u.paralyzed ? ', paralyzed' : ''}${u.blinded ? ', blinded' : ''}${u.poisoned ? ', poisoned' : ''}${u.charmed ? ', charmed' : ''}${u.frightened ? ', frightened' : ''}${u.incap ? ', incapacitated' : ''}${u.unconscious ? ', unconscious' : ''}${u.outlined ? ', outlined' : ''}${u.invisible ? ', invisible' : ''}${u.restrained ? ', caught in a web' : ''}${u.blessed ? ', blessed' : ''}${u.marked ? ', lit by Guiding Bolt' : ''}${isTarget ? `, tap to target${(() => { const o = attack ? weaponOdds(s, cur, attack, s.units[u.id]) : spell ? spellOdds(s, cur, spell, s.units[u.id]) : null; return o ? `: ${o.lo} to ${o.hi}${o.word ? `, ${o.word.toLowerCase()} chance` : ''}` : '' })()}` : ''}`
     return (
-      <g key={u.id} className={`token ${u.side}${u.ai && u.side === 'hero' ? ' helper' : ''}${alive(u) ? '' : ' down'}${an.walk ? ' walking' : ''}${an.hop ? ' jumping' : ''}${u.stunned ? ' stunned' : ''}${u.hidden ? ' unseen' : ''}${an.lunge ? ' lunging' : ''}${u.prone ? ' prone' : ''}${u.paralyzed ? ' paralyzed' : ''}${u.restrained ? ' webbed' : ''}${an.hurt ? ' hurt' : ''}${an.fade ? ' fading' : ''}${isTarget ? ((spell && spell.aim !== 'foe') || mode === 'potion' || (cls && /friend/.test(cls.aim)) || (cls?.aim === 'any' && u.side === cur.side) ? ' target friend' : ' target') : ''}${u.id === curV.id && !V.over ? ' active' : ''}`}
+      <g key={u.id} className={`token ${u.side}${u.ai && u.side === 'hero' ? ' helper' : ''}${alive(u) ? '' : ' down'}${an.walk ? ' walking' : ''}${an.hop ? ' jumping' : ''}${u.stunned ? ' stunned' : ''}${u.hidden || u.invisible ? ' unseen' : ''}${an.lunge ? ' lunging' : ''}${u.prone ? ' prone' : ''}${u.paralyzed ? ' paralyzed' : ''}${u.restrained ? ' webbed' : ''}${an.hurt ? ' hurt' : ''}${an.fade ? ' fading' : ''}${isTarget ? ((spell && spell.aim !== 'foe') || mode === 'potion' || (cls && /friend/.test(cls.aim)) || (cls?.aim === 'any' && u.side === cur.side) ? ' target friend' : ' target') : ''}${u.id === curV.id && !V.over ? ' active' : ''}`}
         style={{ transform: `translate(${m.x.toFixed(1)}px, ${m.y.toFixed(1)}px)` }} onClick={() => tapUnit(s.units[u.id])} role="button" tabIndex={0} aria-label={label}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tapUnit(s.units[u.id]) } }} data-unit={u.id} data-x={u.pos.x} data-y={u.pos.y}>
         <g className="token-scale" style={{ transform: `scale(${sc.toFixed(3)})` }}>
@@ -980,11 +1019,12 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
     <Act key="spells" className="spell" info="All your fight spells: what each costs, slots left, cast with a higher slot" onInfo={tell} onTap={() => setSpellsOpen(true)}>
       <GameIcon id="board.spells" size={22} /><span>Spells</span><small>{me.spells.length} · {Object.values(cur.slotsBy || me.slotsBy || {}).reduce((a, b) => a + b, 0)} slots</small>
     </Act>) })
-  for (const sp of (me.spells || []).filter((x) => x.kind !== 'dm')) {
+  // the first six the board plays (cantrips first); every spell is in the Spells sheet
+  for (const sp of (me.spells || []).filter((x) => x.kind !== 'dm').slice(0, 6)) {
     const part = sp.time === 'bonus' ? cur.bonus : cur.action
     const off = !myTurn || !part || (sp.level > 0 && !hasSlot(me, sp.level))
     const on = mode === `spell:${sp.id}`
-    const what = sp.kind === 'bless' ? '+1d4 to hit and saves, 3 allies (concentration)' : sp.kind === 'mark' ? `+${sp.dice} on each hit (concentration)` : sp.darts ? `${sp.darts} darts of ${sp.dice}, never miss` : sp.kind === 'area' ? `${sp.dice}, ${sp.size}-ft ${sp.shape}` : sp.kind === 'aura' ? `${sp.dice} to foes near you each turn` : sp.kind === 'heal' ? `heals ${sp.dice}${sp.addMod && me.spellMod ? `+${me.spellMod}` : ''}` : sp.dice ? `${sp.dice}` : ''
+    const what = sp.kind === 'bless' ? '+1d4 to hit and saves, 3 allies (concentration)' : sp.kind === 'mark' ? `+${sp.dice} on each hit (concentration)` : sp.darts ? `${sp.darts} darts of ${sp.dice}, never miss` : sp.kind === 'area' ? `${sp.dice}, ${sp.size}-ft ${sp.shape}` : sp.kind === 'aura' ? `${sp.dice} to foes near you each turn` : sp.kind === 'heal' ? `heals ${sp.dice}${sp.addMod && me.spellMod ? `+${me.spellMod}` : ''}` : sp.dice ? `${sp.dice}` : spellLine(sp) || ''
     acts.push({ key: `spell:${sp.id}`, on, node: (
       <Act key={sp.id} className={`spell${on ? ' on' : ''}`} aria-pressed={on} aria-disabled={off} onInfo={tell}
         info={`${spellName(sp.id)}: ${what}${sp.range ? ` · ${sp.range} ft` : ''} · ${sp.time === 'bonus' ? 'bonus action' : 'action'}${sp.level ? ', a slot' : ''}`}
@@ -994,7 +1034,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
           if (sp.aim === 'self') { act({ t: 'cast', spell: sp.id }); setMode('move'); return }
           setMode(on ? 'move' : `spell:${sp.id}`); setPreview(null)
         }}>
-        <GameIcon id={`spell.${sp.id}`} size={22} /><span>{spellName(sp.id)}</span>{sp.kind === 'bless' ? <small className="odds-line">+1d4 · 3 allies</small> : sp.kind === 'mark' ? <small className="odds-line">+{sp.dice} a hit</small> : sp.darts ? <small className="odds-line">{sp.darts}×{sp.dice} · <b className="odds sure">Sure</b></small> : sp.kind === 'area' || sp.kind === 'aura' ? <small className="odds-line">{diceRange(sp.dice).join('–')} · {sp.kind === 'aura' ? 'aura' : sp.shape}</small> : sp.kind === 'heal' ? <OddsLine heal o={(() => { const [lo, hi] = diceRange(`${sp.dice}${sp.addMod && me.spellMod ? `+${me.spellMod}` : ''}`); return { lo, hi } })()} /> : <OddsLine o={bestOdds(s, me, (tg) => spellOdds(s, me, sp, tg), sp.dice)} />}<i className="act-badge">{sp.time === 'bonus' ? 'bonus' : sp.level ? 'slot' : 'free'}</i>
+        <GameIcon id={`spell.${sp.id}`} size={22} /><span>{spellName(sp.id)}</span>{spellLine(sp) ? <small className="odds-line">{spellLine(sp)}</small> : sp.kind === 'bless' ? <small className="odds-line">+1d4 · 3 allies</small> : sp.kind === 'mark' ? <small className="odds-line">+{sp.dice} a hit</small> : sp.darts ? <small className="odds-line">{sp.darts}×{sp.dice} · <b className="odds sure">Sure</b></small> : sp.kind === 'area' || sp.kind === 'aura' ? <small className="odds-line">{diceRange(sp.dice).join('–')} · {sp.kind === 'aura' ? 'aura' : sp.shape}</small> : sp.kind === 'heal' ? <OddsLine heal o={(() => { const [lo, hi] = diceRange(`${sp.dice}${sp.addMod && me.spellMod ? `+${me.spellMod}` : ''}`); return { lo, hi } })()} /> : <OddsLine o={bestOdds(s, me, (tg) => spellOdds(s, me, sp, tg), sp.dice)} />}<i className="act-badge">{sp.time === 'bonus' ? 'bonus' : sp.level ? 'slot' : 'free'}</i>
       </Act>) })
   }
   for (const h of me.heals || []) acts.push({ key: `heal-${h.id}`, node: (
@@ -1052,6 +1092,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
     : cls ? { text: cls.aim === 'square' ? (jumpCells.length ? `${cls.name}: tap a blue square` : `${cls.name}: nowhere to land`) : clsTargets.length ? `${cls.name}: tap a ring${(cls.shots || 1) > 1 ? ` (${picks.length + 1}/${cls.shots})` : ''}` : `${cls.name}: nobody in reach` }
     : attack ? { text: targets.length ? `${attack.name}: tap a red ring` : attack.ammo === 0 && !Object.values(s.units).some((t) => t.side !== cur.side && alive(t) && canAttack(s, cur, attack, t).ok) ? `No ${attack.name.toLowerCase()}s left` : Object.values(s.units).some((t) => t.side !== cur.side && alive(t) && canAttack(s, cur, attack, t).why === 'No line of sight') ? `${attack.name}: no line of sight` : `${attack.name}: nobody in reach, move closer` }
     : mode === 'potion' ? { text: 'Potion: tap a green ring' }
+    : spell?.kind === 'teleport' ? { text: aimAt ? `${spellName(spell.id)}: tap again to go there` : `${spellName(spell.id)}: tap where to go (up to ${spell.range} ft)` }
     : spell?.kind === 'area' ? { text: aimAt ? (() => { const who = caughtIn(s, cur, spell, areaCells(s, cur, spell, aimAt)); const mine = who.filter((x) => x.side === cur.side); return `Hits: ${who.length ? who.map((x) => x.name).join(', ') : 'nobody'}${mine.length ? ' (friends too!)' : ''} · tap again to cast` })() : `${spellName(spell.id)}: tap a square (${spell.shape === 'sphere' ? `${spell.size}-ft radius, ${spell.range} ft` : `${spell.size}-ft ${spell.shape}`})` }
     : spell && spell.kind !== 'dm' && !(shotsOf(spell) > 1 && targets.length > 0) ? { text: targets.length ? `${spellName(spell.id)}: tap a ${spell.aim === 'foe' ? 'red' : 'green'} ring` : `${spellName(spell.id)}: nobody in range (${spell.range} ft)` }
     : null
@@ -1095,10 +1136,10 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
             const tg = s.units[id], m = midOf(tg), k = scaleOf(tg)
             const o = attack ? weaponOdds(s, cur, attack, tg) : spell && spell.kind !== 'dm' ? spellOdds(s, cur, spell, tg) : null
             if (!o) return null
-            const label = `${o.heal ? '+' : ''}${o.lo}–${o.hi}${o.word ? ` · ${o.word}` : ''}`
+            const label = o.noDamage ? `${o.word || ''}` : `${o.heal ? '+' : ''}${o.lo}–${o.hi}${o.word ? ` · ${o.word}` : ''}`
             return <text key={`odds-${id}`} x={m.x} y={m.y - 60 * k} className={`target-odds ${(o.word || 'heal').toLowerCase()}`} textAnchor="middle" aria-hidden="true">{label}</text>
           })}
-          {spell?.kind === 'area' && aimAt && myTurn && areaCells(s, cur, spell, aimAt).map((c) => <polygon key={`aim-${key(c)}`} className="aim-cell" points={pts(v.tile(c))} />)}
+          {aimsSquare(spell) && aimAt && myTurn && (spell.kind === 'teleport' ? [aimAt] : areaCells(s, cur, spell, aimAt)).map((c) => <polygon key={`aim-${key(c)}`} className="aim-cell" points={pts(v.tile(c))} />)}
           {fx.map((f) => <Fx key={f.k} fx={f} />)}
           {pops.map((p) => { const u = V.units[p.id]; if (!u) return null; const m = midOf(u), k = scaleOf(u); return <text key={p.k} x={m.x} y={m.y - 54 * k - p.lane * 15} className={`pop ${p.kind}`} textAnchor="middle">{p.text}</text> })}
         </svg>
