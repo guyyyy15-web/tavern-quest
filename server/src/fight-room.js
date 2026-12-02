@@ -29,8 +29,8 @@ export class FightRoom extends DurableObject {
     const url = new URL(req.url)
     const p = url.pathname
     if (p === '/open' && req.method === 'POST') {
-      const { state, name } = await req.json()
-      this.room = openRoom(state, { name })
+      const { state, name, mode, dmCreatures } = await req.json()
+      this.room = openRoom(state, { name, mode, dmCreatures })
       await this.save()
       // phones of an older fight in this group: tell them it ended
       for (const ws of this.ctx.getWebSockets()) { try { ws.send(JSON.stringify({ t: 'closed', why: 'new fight' })); ws.close(4000, 'new fight') } catch { /* gone */ } }
@@ -38,7 +38,7 @@ export class FightRoom extends DurableObject {
     }
     if (p === '/status') {
       const r = await this.load()
-      return Response.json(r ? { open: true, over: !!r.over, round: r.state.round, seq: r.seq, name: r.name, online: [...this.online()], dm: this.dmOnline() } : { open: false })
+      return Response.json(r ? { open: true, over: !!r.over, round: r.state.round, seq: r.seq, name: r.name, mode: r.mode || 'dm', online: [...this.online()], dm: this.dmOnline() } : { open: false })
     }
     if (p === '/close' && req.method === 'POST') {
       this.room = null

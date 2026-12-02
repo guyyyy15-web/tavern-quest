@@ -91,6 +91,42 @@ const call = async (p, { method = 'GET', k, owner, body } = {}) => {
     ok(await DM.p.waitForSelector('svg.board', { timeout: 20000 }).then(() => true).catch(() => false), 'builder → live with the table')
     ok((await call(`/rooms/${room.id}/live`, { k: g.playerKey })).open, 'the table has a live fight')
     await call(`/rooms/${room.id}/live`, { method: 'DELETE', k: g.dmKey })
+    // the DM plays the creatures (the default): on a creature's turn the DM's End turn is live, and the computer can take that turn
+    const seqNow = async () => (await call(`/rooms/${room.id}/live`, { k: g.dmKey })).seq
+    await DM.p.goto(`http://localhost:${PORT}/`); await DM.p.waitForSelector('.room .live-start')
+    await DM.p.click('.room .live-start'); await DM.p.waitForSelector('.sheet:has-text("Board fight")')
+    ok(await DM.p.isVisible('.creature-control button[aria-checked="true"]:has-text("I play the creatures")'), 'DM plays the creatures by default')
+    await DM.p.click('.sheet button:has-text("Wolves at dusk")'); await DM.p.waitForSelector('svg.board', { timeout: 20000 })
+    let creatureTurn = false
+    for (let i = 0; i < 12 && !creatureTurn; i++) {
+      await until(async () => (await DM.p.locator('.act.end').getAttribute('aria-disabled')) !== 'true', 10000)
+      if (/Wolf/.test(await DM.p.textContent('.board-title small'))) { creatureTurn = true; break }
+      const seq0 = await seqNow()
+      await DM.p.click('.act.end'); await until(async () => (await seqNow()) > seq0, 8000)
+    }
+    ok(creatureTurn, `a wolf's turn waits for the DM: ${await DM.p.textContent('.board-title small')}`)
+    await DM.p.screenshot({ path: path.join(shots, 'entry-8-dm-wolf.png') })
+    if (creatureTurn) {
+      const seq0 = await seqNow()
+      await DM.p.click('.skip-btn:has-text("Computer plays this turn")')
+      ok(await until(async () => (await seqNow()) > seq0, 8000), "the computer played the wolf's turn")
+    }
+    await call(`/rooms/${room.id}/live`, { method: 'DELETE', k: g.dmKey })
+    // a quest together: the player starts it from the quest card; the table sees Join
+    await A.p.goto(`http://localhost:${PORT}/#/quest`); await A.p.waitForSelector('.journey')
+    await A.p.click('.stop-btn[aria-label^="Quest 1:"]'); await A.p.click('.sheet button:has-text("Play together")')
+    await A.p.waitForSelector('.sheet:has-text("Together")'); await A.p.click('.sheet .opt-list button:has-text("Thursday table")')
+    ok(await A.p.waitForSelector('svg.board', { timeout: 20000 }).then(() => true).catch(() => false), 'the player started a quest together')
+    const st = await call(`/rooms/${room.id}/live`, { k: g.playerKey })
+    ok(st.open && st.mode === 'quest', `the table has a quest on: ${st.mode}`)
+    ok(/Two wolves/i.test(await A.p.textContent('.board-title h1')), 'the board shows the quest')
+    await A.p.screenshot({ path: path.join(shots, 'entry-9-quest-together.png') })
+    await DM.p.goto(`http://localhost:${PORT}/`); await DM.p.waitForSelector('.room')
+    ok(await until(() => DM.p.isVisible('.room .live-join'), 20000), 'the others see Join on the table card')
+    let refused = false; try { await call(`/rooms/${room.id}/live`, { method: 'POST', k: g.playerKey, body: { state: { units: {}, board: {} }, mode: 'quest' } }) } catch { refused = true }
+    ok(refused, "a second quest can't replace the one that is on")
+    await call(`/rooms/${room.id}/live`, { method: 'DELETE', k: g.playerKey })
+    ok(!(await call(`/rooms/${room.id}/live`, { k: g.playerKey })).open, 'a player can end a quest')
     for (const x of [DM, A]) ok(x.errors.length === 0, `${x.name}: no page errors ${x.errors.join(' | ').slice(0, 300)}`)
   } catch (e) { ok(false, e.stack || e.message) } finally { try { await b?.close() } catch {} stop() }
   console.log(fails ? `\n${fails} failed` : '\nlive entry: all passed'); process.exit(fails ? 1 : 0)

@@ -84,6 +84,7 @@ const LATER = [
 export function QuestView({ chars, throwOn, onBack, startRun = false, startForge = false }) {
   const [play, setPlay] = useState(null) // { c, ch, n }
   const [open, setOpen] = useState(null) // a quest's card
+  const [together, setTogether] = useState(null) // a quest to play together with a table (live)
   const [best, setBest] = useState(() => getSetting('quest', {}))
   const [inRun, setInRun] = useState(startRun)
   const [inForge, setInForge] = useState(startForge)
@@ -144,6 +145,7 @@ export function QuestView({ chars, throwOn, onBack, startRun = false, startForge
           <button className="btn primary wide" onClick={() => { setOpen(null); setPlay({ c: open, ch: null, n: 1 }) }}>
             Play{open.heroes.length > 1 ? ' with the ready heroes' : ''}
           </button>
+          <button className="btn wide quest-together" onClick={() => { setTogether(open); setOpen(null) }}>👥 Play together with your table</button>
           {heroes.length > 0 && open.heroes.length === 1 && (
             <label className="field quest-bring"><span className="muted small">Or bring your hero</span>
               <select className="input" value="" onChange={(e) => { const ch = heroes.find((h) => h.id === e.target.value); if (ch) { setOpen(null); setPlay({ c: open, ch, n: 1 }) } }} aria-label="Bring your hero">
@@ -153,6 +155,9 @@ export function QuestView({ chars, throwOn, onBack, startRun = false, startForge
             </label>
           )}
         </Sheet>
+      )}
+      {together && (
+        <QuestTogether quest={together} onClose={() => setTogether(null)} />
       )}
     </main>
   )
@@ -316,6 +321,7 @@ import { ReactionAsk, ResourceRow, ResourceSheet, ReactionPrefs, OptionSheet, Me
 import { turnActions, costText } from '../turn-actions.js'
 import { SpellSheet } from './spell-sheet.jsx'
 import { mineFn } from './live.js'
+import { QuestTogether } from './live-ui.jsx'
 import { LiveEnd } from './live-end.jsx'
 
 /** A fight on the board. `start`: a ready fight state (the training run builds its own); `run`: the end screen only goes back, with the final state. */
@@ -1138,7 +1144,8 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
 
       {live && <p className={`live-bar${live.status === 'open' ? '' : ' off'}`} role="status" aria-label="Who is connected"><span className="live-dot" aria-hidden />{live.status === 'open' ? 'Live' : live.status === 'ended' ? 'Ended' : 'Reconnecting…'}{!s.over && !ended && (() => { const sec = Math.floor((Date.now() - turnAt) / 1000); return <span className={`turn-clock${sec >= 90 ? ' slow' : ''}`} aria-label={`This turn: ${sec} seconds`}> ⏱ {Math.floor(sec / 60)}:{String(sec % 60).padStart(2, '0')}</span> })()} · {[...players(s).filter((u) => u.charId && live.online.has(u.charId)).map((u) => u.name), ...(live.info?.role === 'dm' ? ['you (DM)'] : [])].join(', ') || 'just you'}
         {!s.over && !ended && !myTurn && <span className="live-who"> · {isAI(cur) && !cur.dm ? 'the monsters move' : cur.charId && live.online.has(cur.charId) ? `${cur.name}'s player is playing` : cur.side === 'hero' || cur.dm ? `the DM plays ${cur.name}` : ''}</span>}
-        {live.info?.role === 'dm' && !s.over && !ended && !myTurn && !(isAI(cur) && !cur.dm) && <button className="btn ghost small skip-btn" onClick={() => { if (confirm(`End ${cur.name}'s turn?`)) live.send({ t: 'skip' }) }}>Skip {cur.name}'s turn</button>}</p>}
+        {myTurn && (cur.dm || (live.info?.mode === 'quest' && !(cur.charId && live.info?.chars?.includes(cur.charId)))) && <button className="btn ghost small skip-btn" onClick={() => live.send({ t: 'auto' })}>🤖 Computer plays this turn</button>}
+        {(live.info?.role === 'dm' || live.info?.mode === 'quest') && !s.over && !ended && !myTurn && !(isAI(cur) && !cur.dm) && <button className="btn ghost small skip-btn" onClick={() => { if (confirm(`End ${cur.name}'s turn?`)) live.send({ t: 'skip' }) }}>Skip {cur.name}'s turn</button>}</p>}
       <ol className="fight-order" aria-label="Fight order" tabIndex={0}>
         {order.map((u) => (
           <li key={u.id} className={`${u.side}${u.ai ? ' helper' : ''}${u.id === curV.id && !V.over ? ' now' : ''}${alive(u) ? '' : ' down'}`}>
@@ -1187,7 +1194,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
         {log[0] && <li><button className="log-last" onClick={() => setLogOpen(true)} aria-haspopup="dialog" title="The whole fight log">{log[0]}<span className="log-more" aria-hidden="true"> ›</span></button></li>}
       </ol>
       {msg && <p className="board-msg" role="alert">{msg}</p>}
-      {dmOn && <p className="board-msg dm-bar">{dmMove ? 'DM: tap a square.' : 'DM: tap a creature.'} <button className="btn ghost" onClick={() => setDmAdd(true)}>+ Add a creature</button></p>}
+      {dmOn && <p className="board-msg dm-bar">{dmMove ? 'DM: tap a square.' : 'DM: tap a creature.'} <button className="btn ghost" onClick={() => setDmAdd(true)}>+ Add a creature</button>{live && (() => { const mineAll = Object.values(s.units).some((u) => isAI(u) && alive(u) && u.dm); return <button className="btn ghost" onClick={() => live.send({ t: 'takeAll', on: !mineAll })}>{mineAll ? '🤖 Computer plays the creatures' : '🎮 I play the creatures'}</button> })()}</p>}
       {hint && <p className={`board-msg${hint.ok ? ' ok' : ''}`}>{hint.text}</p>}
       {spell?.kind === 'dm' && myTurn && (
         <p className="board-msg pick-bar">{spellName(spell.id)}{castAt?.id === spell.id ? ` (L${castAt.level})` : ''}: tap who it's on{targets.length ? '' : ' (nobody in range)'}, or

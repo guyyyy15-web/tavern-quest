@@ -377,12 +377,23 @@ export const CHALLENGES = [
 export const challengeById = (id) => CHALLENGES.find((c) => c.id === id) || null
 
 /** A fresh fight for a quest. `ch` = a character of yours instead of the first ready hero (optional). */
-export function startChallenge(c, { seed = (Date.now() >>> 0) || 1, ch = null } = {}) {
+/** Where n heroes start in a quest: its hero spots, then the nearest open squares around them. */
+function questSpots(c, n) {
+  const b = makeBoard(c.board), taken = new Set([...c.enemies, ...(c.helpers || [])].map((e) => `${e.at.x},${e.at.y}`))
+  const out = c.heroes.map((h) => h.at).slice(0, n)
+  const blocked = (p) => p.x < 0 || p.y < 0 || p.x >= b.w || p.y >= b.h || (b.walls || []).includes(`${p.x},${p.y}`) || (b.water || []).includes(`${p.x},${p.y}`) || taken.has(`${p.x},${p.y}`) || out.some((o) => o.x === p.x && o.y === p.y)
+  for (let r = 1; out.length < n && r < 6; r++) for (const h of c.heroes) for (let dy = -r; dy <= r && out.length < n; dy++) for (let dx = -r; dx <= r && out.length < n; dx++) { const p = { x: h.at.x + dx, y: h.at.y + dy }; if (!blocked(p)) out.push(p) }
+  return out
+}
+export function startChallenge(c, { seed = (Date.now() >>> 0) || 1, ch = null, chs = null } = {}) {
   const units = []
-  c.heroes.forEach((h, i) => {
-    const hero = i === 0 && ch ? ch : h.level ? readyAt(h.ready, h.level) : READY_HEROES[h.ready]()
+  // played together (live, 2026-12-02): the table's own heroes take the quest's hero spots; more heroes than spots
+  // stand on free squares next to them
+  const spots = chs ? questSpots(c, chs.length) : c.heroes.map((h) => h.at)
+  ;(chs ? chs.map((x, i) => ({ own: x, at: spots[i] })) : c.heroes).forEach((h, i) => {
+    const hero = h.own || (i === 0 && ch ? ch : h.level ? readyAt(h.ready, h.level) : READY_HEROES[h.ready]())
     const d = derive(hero)
-    const u = heroUnit({ id: i === 0 ? 'hero' : `hero-${i + 1}`, name: hero.name, d, pos: h.at, charId: hero.id, ch: hero, icon: `class.${hero.classId}` })
+    const u = heroUnit({ id: i === 0 ? 'hero' : `hero-${i + 1}`, name: hero.name, d, pos: h.at || spots[i], charId: hero.id, ch: hero, icon: `class.${hero.classId}` })
     const l = avatarLook(hero) // the board's pixel hero wears the avatar's skin and hair
     u.look = { cls: hero.classId, skin: `#${l.skin}`, hair: `#${l.hairColor}`, long: l.hair.startsWith('long') }
     units.push(u)

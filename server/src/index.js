@@ -529,15 +529,19 @@ async function live(req, env, roomId, sub, m, url) {
     return stub.fetch(new Request('https://room/ticket', { method: 'POST', body: JSON.stringify({ role: dm ? 'dm' : 'player', chars }) }))
   }
   if (sub === '' && m === 'GET') return stub.fetch(new Request('https://room/status'))
-  if (!dm) fail(403, 'DM only')
+  // a player may open a quest for the table (played together, no DM) when no fight is on, and end a quest
+  const status = dm ? null : await (await stub.fetch(new Request('https://room/status'))).json()
   if (sub === '' && m === 'POST') {
     await limit(env, req, 'live', 30, 3600e3)
     const body = await readJson(req, LIMITS.liveBytes)
+    if (!dm && body?.mode !== 'quest') fail(403, 'DM only')
+    if (!dm && status?.open && !status.over) fail(409, 'A fight is already on at this table')
     const s = body?.state
     if (!s || typeof s !== 'object' || !s.units || typeof s.units !== 'object' || !s.board || Object.keys(s.units).length > 60) fail(400, 'bad fight')
     await count(env, 'live_fight')
-    return stub.fetch(new Request('https://room/open', { method: 'POST', body: JSON.stringify({ state: s, name: String(body.name || room.name || '').slice(0, 60) }) }))
+    return stub.fetch(new Request('https://room/open', { method: 'POST', body: JSON.stringify({ state: s, name: String(body.name || room.name || '').slice(0, 60), mode: body.mode === 'quest' ? 'quest' : 'dm', dmCreatures: dm && body.dmCreatures !== false }) }))
   }
+  if (sub === '' && m === 'DELETE' && !dm && status?.mode !== 'quest') fail(403, 'DM only')
   if (sub === '' && m === 'DELETE') return stub.fetch(new Request('https://room/close', { method: 'POST' }))
   fail(405, 'method not allowed')
 }

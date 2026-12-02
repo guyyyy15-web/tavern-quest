@@ -23,7 +23,7 @@ const enabled = async (loc) => (await loc.count()) > 0 && (await loc.first().get
   await shot(p, '1-quests')
   await p.click('.stop-btn[aria-label^="Quest 1:"]'); await p.waitForTimeout(300)
   await shot(p, '2-quest-card')
-  await p.click('.sheet button:has-text("Play")'); await p.waitForSelector('svg.board'); await p.waitForTimeout(500)
+  await p.click('.sheet button.primary:has-text("Play")'); await p.waitForSelector('svg.board'); await p.waitForTimeout(500)
   await shot(p, '3-quest-fight-start')
   for (let i = 0; i < 6 && await p.isVisible('.tip-inline button'); i++) await p.click('.tip-inline button')
   await p.click('.action-bar .act:has-text("Javelin")'); await p.locator('.token.target').first().click({ force: true }); await settle(p); await p.waitForTimeout(300)

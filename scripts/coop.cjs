@@ -52,7 +52,7 @@ const call = async (p, { method = 'GET', k, owner, body } = {}) => {
     const fight = buildFight({ mapId: 'wolves', heroes: [{ ch: aria }, { ch: wren }], creatures: [{ id: 'goblin-warrior', count: 2 }] }, { seed: 7 })
     let refused = false; try { await call(`/rooms/${room.id}/live`, { method: 'POST', k: g.playerKey, body: { state: fight } }) } catch { refused = true }
     ok(refused, 'a player cannot open a board fight')
-    await call(`/rooms/${room.id}/live`, { method: 'POST', k: g.dmKey, body: { state: fight, name: room.name } })
+    await call(`/rooms/${room.id}/live`, { method: 'POST', k: g.dmKey, body: { state: fight, name: room.name, dmCreatures: false } })
     ok((await call(`/rooms/${room.id}/live`, { k: g.playerKey })).open, 'the group has a live fight')
 
     b = await chromium.launch({ channel: process.env.PW_CHANNEL })

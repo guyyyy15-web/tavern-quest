@@ -61,10 +61,10 @@ async function scan(p, name) {
     await p.click('.wiz-top button, button[aria-label="Cancel"]').catch(() => {})
   await p.goto('http://localhost:8772/#/quest'); await p.waitForSelector('.journey'); await scan(p, 'quests map')
   await p.click('.stop-btn[aria-label^="Quest 1:"]'); await scan(p, 'quest card')
-  await p.click('.sheet button:has-text("Play")'); await p.waitForSelector('svg.board'); await scan(p, 'quest board')
+  await p.click('.sheet button.primary:has-text("Play")'); await p.waitForSelector('svg.board'); await scan(p, 'quest board')
   await p.click('.action-bar .act:has-text("Javelin")'); await scan(p, 'quest board, attack picked'); await p.click('.action-bar .act.more'); await scan(p, 'quest board, more actions'); await p.click('.action-bar .act.more')
   await p.evaluate(() => localStorage.setItem('tq.quest', JSON.stringify({ wolves: 1, goblins: 1 })))
-  await p.click('button[aria-label="Leave the quest"]'); await p.click('button[aria-label="Back to the Tavern"]'); await p.click('button:has-text("Quests")'); await p.click('.stop-btn[aria-label^="Quest 3:"]'); await p.click('.sheet button:has-text("Play")'); await p.waitForSelector('svg.board')
+  await p.click('button[aria-label="Leave the quest"]'); await p.click('button[aria-label="Back to the Tavern"]'); await p.click('button:has-text("Quests")'); await p.click('.stop-btn[aria-label^="Quest 3:"]'); await p.click('.sheet button.primary:has-text("Play")'); await p.waitForSelector('svg.board')
   await p.click('.action-bar .act:has-text("Healing Word")').catch(() => {}); await scan(p, 'quest 3 board, spells')
   // the training run and the DM's fight builder
   await p.goto('http://localhost:8772/#/quest'); await p.waitForSelector('.journey')

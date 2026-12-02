@@ -1277,3 +1277,8 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .map-preview { display: flex; gap: 12px; align-items: flex-start; margin: 4px 0 12px; }
 .map-preview .map-thumb { flex: none; border-radius: 8px; background: #1b1512; max-width: 55%; height: auto; }
 .map-preview p { margin: 0; }
+.creature-control { display: flex; margin: 8px 0; }
+.creature-control button { flex: 1; min-height: 40px; }
+.quest-together { margin-top: 8px; }
+.live-bar { flex-wrap: wrap; }
+.live-bar .skip-btn { flex: 1 0 100%; margin: 4px 0 0; }

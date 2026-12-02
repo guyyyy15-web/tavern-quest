@@ -16,6 +16,8 @@ import { setLook, endFight, logHitPc, log as logFight, setMods, setSide } from '
 import { monsterById } from '../content/monsters.js'
 import { Board } from './quest.jsx'
 import { openLive, endLive, useLive } from './live.js'
+import { CreatureControl } from './live-ui.jsx'
+import { CHALLENGES } from '../challenges.js'
 import { buildFight } from '../forge-core.js'
 import { MapPicker } from './map-picker.jsx'
 import { creatureById, loadBooks } from './bestiary.js'
@@ -41,7 +43,8 @@ function pcView(c) {
 export function InitiativeView({ room, onBack }) {
   const [onBoard, setOnBoard] = useState(null) // a fight on the board: { state, key, mapId }
   const [mapPick, setMapPick] = useState('map:clearing') // the map for the board fight
-  const [liveMode, setLiveMode] = useState(true) // the board fight: everyone on their own phone (live) or this screen only
+  const [liveMode, setLiveMode] = useState(true)
+  const [dmPlays, setDmPlays] = useState(true) // the DM plays the creatures (or the computer) // the board fight: everyone on their own phone (live) or this screen only
   const [pickMap, setPickMap] = useState(false)
   const [roomSettings, setRoomSettings] = useState(null) // fresh from the server (the DM may change them)
   const [enc, setEnc] = useState(null) // { rev, data }
@@ -122,7 +125,7 @@ export function InitiativeView({ room, onBack }) {
       setPickMap(false); setErr(null)
       if (!liveMode) { setOnBoard({ state, key: Date.now(), mapId }); return }
       // live: the room runs the fight; every player's phone gets a Join button on the fight banner
-      openLive(room, state, room.name).then(() => change((e) => ({ ...e, live: true }))).then(() => { location.hash = `#/live/${room.id}` }).catch((e) => setErr(`Couldn't open the board fight: ${e.message}`))
+      openLive(room, state, room.name, { dmCreatures: dmPlays }).then(() => change((e) => ({ ...e, live: true }))).then(() => { location.hash = `#/live/${room.id}` }).catch((e) => setErr(`Couldn't open the board fight: ${e.message}`))
     } catch (e) { setErr(e.message); setPickMap(false) }
   }
   const pcSel = (id) => { const c = (party || []).find((x) => x.id === id); return c && { c, ...pcs.get(id) } }
@@ -167,6 +170,7 @@ export function InitiativeView({ room, onBack }) {
               <label className="row toggle small"><input type="checkbox" checked={liveMode} onChange={(e) => setLiveMode(e.target.checked)} /><span><b>Everyone plays from their own phone</b> (live). Off: only on this screen.</span></label>
               <p className="muted small">The party and this fight's SRD creatures go on the board. You keep the DM tools (🛠) and play heroes whose player isn't connected. HP there doesn't change the sheets yet.</p>
               <MapPicker value={mapPick} onChange={setMapPick} />
+              {liveMode && <CreatureControl value={dmPlays} onChange={setDmPlays} />}
               <button className="btn primary wide" onClick={() => toBoard(mapPick)}>▦ Start on this map</button>
             </Sheet>
           )}
@@ -547,7 +551,8 @@ function StatBlock({ m, c, targets, hit }) {
 /** A live board fight (co-op): joins the group's room and shows the board when the room says hello. */
 export function LiveBoard({ room, chars, onSaveChar, onExit }) {
   const live = useLive(room)
-  const c = { id: 'table', n: 0, title: room.name || "The table's fight", blurb: '', teaches: [], heroes: [], tips: [], starRules: ['Win'], stars: (s) => (s.over === 'win' ? 1 : 0), noRecord: true }
+  const quest = live.info?.mode === 'quest' && CHALLENGES.find((q) => q.id === live.info.state?.intro)
+  const c = quest ? { ...quest, tips: [], noRecord: true } : { id: 'table', n: 0, title: room.name || "The table's fight", blurb: '', teaches: [], heroes: [], tips: [], starRules: ['Win'], stars: (s) => (s.over === 'win' ? 1 : 0), noRecord: true }
   if (live.status === 'error' || !live.info) return (
     <main className="init-page live-wait">
       <header className="char-top"><button className="icon-btn" onClick={onExit} aria-label="Back">‹</button><div className="grow"><h1>The board fight</h1><p className="muted small">{room.name}</p></div></header>
