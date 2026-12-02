@@ -61,7 +61,7 @@ async function playQuest(p, label, n, title) {
       await b.click()
       const t = p.locator('.token.target:not(.friend)')
       if (await t.count()) { await t.first().click({ force: true }); if (spells.includes(w)) seen.cast++; else seen.attack++; await settle(p); return true }
-      await b.click()
+      if (await b.isVisible()) await b.click() // a mode toggles off; an action (Tear web) is gone once done
     }
     return false
   }
