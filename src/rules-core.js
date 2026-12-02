@@ -960,7 +960,7 @@ function applyIntent(prev, intent) {
   return { state: s, events }
 }
 
-const META_COST = { careful: 1, distant: 1, empowered: 1, heightened: 2, quickened: 2, seeking: 1 }
+export const META_COST = { careful: 1, distant: 1, empowered: 1, heightened: 2, quickened: 2, seeking: 1 }
 /** Uses one attack of the Attack action (Shove and Grapple replace an attack, so Extra Attack counts them). */
 function useAttack(u) {
   if (u.action) { u.action = false; u.tookAttack = true; u.attacksLeft = (u.perAction || 1) - 1 }

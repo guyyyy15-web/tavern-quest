@@ -148,3 +148,17 @@ test('Shove (push or prone), Grapple (speed 0, dragged along), Jump (STR feet, o
   const dodge = apply(s, { t: 'dodge', id: 'hero' }).state
   assert.equal(dodge.units.hero.dodging, true); assert.equal(dodge.units.hero.action, false)
 })
+
+test('turn actions: every class shows its features with costs; what is spent shows why', async () => {
+  const { turnActions, costText, metaOptions } = await import('../src/turn-actions.js')
+  const ids = (cls, lvl = 5, o = {}) => { const s = fight([unit({ classId: cls, level: lvl, ...o }, { x: 1, y: 1 }), foe('g', { x: 2, y: 1 }, 'zombie')]); return turnActions(s, s.units.hero) }
+  const has = (list, ...want) => want.every((w) => list.some((x) => x.id === w))
+  assert.ok(has(ids('monk', 7, { subclassId: 'open-hand' }), 'flurry', 'patient', 'step', 'stun', 'shove', 'grapple', 'jump', 'dodge'))
+  assert.ok(has(ids('bard'), 'inspire')); assert.ok(has(ids('cleric'), 'spark', 'turn')); assert.ok(has(ids('paladin'), 'layhands'))
+  assert.ok(has(ids('druid', 4), 'wildshape')); assert.ok(has(ids('sorcerer', 3), 'innate', 'font')); assert.ok(has(ids('barbarian'), 'reckless')); assert.ok(has(ids('rogue'), 'aim'))
+  const flurry = ids('monk', 7).find((x) => x.id === 'flurry')
+  assert.equal(flurry.ok, false); assert.match(flurry.why, /Attack action first/); assert.equal(costText(flurry.cost), 'bonus · 1 Focus')
+  assert.equal(ids('cleric').find((x) => x.id === 'turn').ok, true, 'a zombie in reach')
+  const so = fight([unit({ classId: 'sorcerer', level: 3 }, { x: 1, y: 1 }), foe('g', { x: 5, y: 1 })])
+  assert.deepEqual(metaOptions(so.units.hero).map((m) => [m.id, m.cost]), [['quickened', 2], ['empowered', 1]])
+})

@@ -4,7 +4,7 @@
 // pick an attack or a spell and tap a ringed target. Dice are thrown on screen when 3D dice are on.
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { CHALLENGES, startChallenge } from '../challenges.js'
-import { apply, current, moves, canAttack, attackPlan, d20Outcome, damageSides, alive, blockers, isAI, spellTargets, gap, hasSlot, areaCells, caughtIn } from '../rules-core.js'
+import { apply, current, moves, canAttack, attackPlan, d20Outcome, damageSides, alive, blockers, isAI, spellTargets, gap, hasSlot, areaCells, caughtIn, opportunityRisk } from '../rules-core.js'
 import { nextIntent } from '../monster-ai.js'
 import { footprint, key, same, path, pathCost, distance, level, isStairs, isWall, isDifficult, isWater, isCover, FT } from '../board-core.js'
 import { makeView, pts, INK, TERRAIN, groundFill, GroundMarks, Prop, Fx, weaponFx } from './board-art.jsx'
@@ -138,6 +138,14 @@ function Conditions({ u, markedBy }) {
       {u.conc && <g className="conc-orbit"><circle cx="16" cy="-44" r="2.6" /></g>}
       {u.mocked && <g className="mock-cloud" transform="translate(0 -52)"><path d="M-9 0 q2 -6 8 -4 q5 -4 9 1 q5 1 2 6 h-17 q-4 -1 -2 -3z" /></g>}
       {u.smiteArmed && <circle className="smite-glow" cx="13" cy="-18" r="6" />}
+      {u.stunned && <g className="stun-stars" transform="translate(0 -56)">{[0, 1, 2].map((i) => <path key={i} d="M0 -3 L.9 -.9 L3 0 L.9 .9 L0 3 L-.9 .9 L-3 0 L-.9 -.9Z" transform={`rotate(${i * 120}) translate(8 0)`} />)}</g>}
+      {u.grappled && <g className="grab-mark" transform="translate(-12 -14)"><path d="M0 0 q-3 -6 1 -8 q2 -1 3 2 q1 -4 3 -3 q3 1 1 5 q3 -1 3 2 q0 3 -5 6 q-4 2 -6 -4z" /></g>}
+      {u.dodging && <ellipse className="dodge-ghost" cx="-5" cy="-20" rx="12" ry="22" />}
+      {u.shielded && <path className="shield-dome" d="M0 -54 L15 -46 L15 -26 Q15 -10 0 -2 Q-15 -10 -15 -26 L-15 -46Z" />}
+      {u.turned && <g className="turned-mark" transform="translate(0 -56)"><circle r="5" /><path d="M-8 0 h-4 M8 0 h4 M0 -8 v-4" /></g>}
+      {u.inspired > 0 && <g className="inspired-note" transform="translate(12 -46)"><ellipse cx="0" cy="3" rx="2.6" ry="2" /><path d="M2.4 3 V-5 q3 1 4 4" /></g>}
+      {u.reckless && <ellipse className="rage-glow reckless" cx="0" cy="-20" rx="15" ry="22" />}
+      {u.temp > 0 && <circle className="temp-dot" cx="-14" cy="-44" r="3" />}
       {u.prone && <g className="dizzy" transform="translate(-4 -20)">{[0, 1, 2].map((i) => <path key={i} d="M0 -3 L.9 -.9 L3 0 L.9 .9 L0 3 L-.9 .9 L-3 0 L-.9 -.9Z" transform={`rotate(${i * 120}) translate(9 0)`} />)}</g>}
     </g>
   )
@@ -188,6 +196,32 @@ function describe(e, s) {
   if (e.t === 'smite-ready') return e.on ? `${n(e.id)} readies Divine Smite for the next hit.` : `${n(e.id)} holds the smite.`
   if (e.t === 'auto') return `${n(e.id)} · ${e.name} → ${n(e.target)}: ${e.darts > 1 ? `${e.darts} darts, ` : e.darts === 1 ? '1 dart, ' : ''}${e.damage} ${e.type} (darts never miss).`
   if (e.t === 'leap') return `${n(e.id)}'s ${e.name} leaps from ${n(e.from)} to ${n(e.target)} (matching dice)!`
+  if (e.t === 'reaction') return e.kind === 'shield' ? `${n(e.id)} casts Shield (reaction): +5 AC, the attack misses.` : e.kind === 'uncanny' ? `${n(e.id)} uses Uncanny Dodge: only ${e.damage} damage.` : `${n(e.id)} deflects ${e.cut} damage (Deflect Attacks)${e.damage ? `: ${e.damage} gets through` : ''}.`
+  if (e.t === 'jump') return `${n(e.id)} jumps ${e.ft} ft.`
+  if (e.t === 'fall') return `${n(e.id)} falls ${e.ft} ft: ${e.damage} bludgeoning, Prone.`
+  if (e.t === 'flurry') return `${n(e.id)}: Flurry of Blows (1 Focus).`
+  if (e.t === 'patient') return `${n(e.id)}: Patient Defense, disengages${e.focus ? ' and dodges (1 Focus)' : ''}.`
+  if (e.t === 'step') return `${n(e.id)}: Step of the Wind, ${e.ft} ft to move${e.focus ? ', disengaged, jumps twice as far (1 Focus)' : ''}.`
+  if (e.t === 'stun-ready') return e.on ? `${n(e.id)} readies Stunning Strike for the next hit.` : `${n(e.id)} holds the Stunning Strike.`
+  if (e.t === 'stunned-turn') return `${n(e.id)} is Stunned and loses the turn.`
+  if (e.t === 'unstunned') return `${n(e.id)} is no longer Stunned.`
+  if (e.t === 'inspire') return `${n(e.id)} inspires ${n(e.target)}: d${e.die} for a failed attack or save.`
+  if (e.t === 'inspired') return `${n(e.id)} uses Bardic Inspiration: +${e.roll} on the ${e.what}.`
+  if (e.t === 'turn-undead') return `${n(e.id)} presents a holy symbol: Turn Undead!`
+  if (e.t === 'unturned') return `${n(e.id)} is hurt and stops fleeing.`
+  if (e.t === 'shape') return e.form ? `${n(e.id)} takes the shape of a ${e.name}.` : `${n(e.id)} returns to their own shape.`
+  if (e.t === 'grappled') return `${n(e.by)} grapples ${n(e.id)}: speed 0.`
+  if (e.t === 'ungrappled') return `${n(e.id)} is free of the grapple.`
+  if (e.t === 'dragged') return `${n(e.by)} drags ${n(e.id)} along.`
+  if (e.t === 'escape') return `${n(e.id)} tries to break free: ${e.total} vs DC ${e.dc}, ${e.ok ? 'free!' : 'still held'}.`
+  if (e.t === 'temp') return `${n(e.id)}'s temporary HP soak ${e.soak}.`
+  if (e.t === 'shift') return `${n(e.id)}: Tactical Shift, half speed with no opportunity attacks.`
+  if (e.t === 'dodge') return `${n(e.id)} dodges: attacks against them have disadvantage.`
+  if (e.t === 'reckless') return `${n(e.id)} attacks recklessly: advantage, and foes get advantage too.`
+  if (e.t === 'aim') return `${n(e.id)} takes Steady Aim: advantage on the next attack.`
+  if (e.t === 'innate') return `${n(e.id)}: Innate Sorcery, spell DC +1 and advantage on spell attacks.`
+  if (e.t === 'font') return `${n(e.id)} turns ${e.cost} Sorcery Points into a level ${e.level} slot.`
+  if (e.t === 'meta') return `${n(e.id)}: ${e.roll ? `Seeking Spell rerolls the miss (${e.roll})` : `Metamagic (${e.meta})`}.`
   if (e.t === 'marked') return e.moved ? `${n(e.id)} moves ${e.name} to ${n(e.target)} (no new slot).` : `${n(e.id)} casts ${e.name} on ${n(e.target)}: +1d6 on each hit.`
   return null
 }
@@ -207,6 +241,9 @@ function kindOf(b, cell, bridge) {
   return 'grass'
 }
 
+import { ReactionAsk, ResourceRow, ResourceSheet, ReactionPrefs, ClassActions, OptionSheet, MetaBar, withPrefs } from './turn-panel.jsx'
+import { turnActions } from '../turn-actions.js'
+
 /** A fight on the board. `start`: a ready fight state (the training run builds its own); `run`: the end screen only goes back, with the final state. */
 export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext }) {
   const [s, setS] = useState(() => start || startChallenge(c, { ch })) // the rules' state (always up to date)
@@ -224,6 +261,12 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
   const [info, setInfo] = useState(null)
   const [rolling, setRolling] = useState(false)
   const [terrainAt, setTerrainAt] = useState(null) // a tapped cell: what it is shows under the board
+  const [clsPick, setClsPick] = useState(null) // a class feature or basic action being aimed: { x, patch }
+  const [optFor, setOptFor] = useState(null) // the action whose options sheet is open
+  const [ask, setAsk] = useState(null) // a reaction question: { ask, res }
+  const [resOpen, setResOpen] = useState(false)
+  const [prefsOpen, setPrefsOpen] = useState(false)
+  const [meta, setMeta] = useState([]) // Metamagic for the next spell
   const [fast, setFast] = useState(() => reduced())
   const [sound, setSound] = useState(() => soundsOn())
   const [aimAt, setAimAt] = useState(null) // an area spell's spot
@@ -438,7 +481,8 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
         await wait(fast ? 150 : 380)
       } else if (e.t === 'cond' || e.t === 'prone' || e.t === 'exposed' || e.t === 'drained' || e.t === 'fortitude' || e.t === 'rampage' || e.t === 'stand' || e.t === 'paralyzed' || e.t === 'recharge' || e.t === 'unparalyzed') {
         const words = { prone: 'Prone!', exposed: 'Exposed', drained: `Max HP −${e.amount}`, fortitude: 'Won\'t stay down!', rampage: 'Rampage!', stand: 'Stands up', paralyzed: 'Paralyzed', recharge: `${e.what} ready`, unparalyzed: 'Can move again' }
-        if (e.t === 'cond' && !e.saved) show(e.id, { [e.cond]: true })
+        if (e.t === 'cond' && !e.saved) show(e.id, { [e.cond]: e.cond === 'stunned' ? { by: e.by } : true })
+        if (e.t === 'cond' && !e.saved && e.cond === 'stunned' && !fast) { const T = at(e.id); spawn({ kind: 'stars', at: { x: T.foot.x, y: T.foot.y - 56 * T.k }, k: T.k, dur: 800 }) }
         if (e.t === 'prone') show(e.id, { prone: true })
         if (e.t === 'stand') show(e.id, { prone: false })
         if (e.t === 'unparalyzed') show(e.id, { paralyzed: false })
@@ -454,6 +498,69 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
         feel(e.t === 'rage' ? 'roar' : 'chime')
         pop(e.id, e.t === 'surge' ? 'Action Surge!' : e.t === 'rage' ? 'RAGE!' : e.on ? 'Smite ready' : 'Smite off', e.t === 'rage' ? 'hit' : 'spell')
         await wait(fast ? 100 : 380)
+      } else if (e.t === 'reaction') {
+        const T = at(e.id)
+        feel(e.kind === 'shield' ? 'chime' : 'swing')
+        if (!fast) spawn({ kind: e.kind === 'shield' ? 'shield' : e.kind === 'deflect' ? 'deflect' : 'afterimage', at: T.foot, k: T.k, dur: 620 })
+        if (e.kind === 'shield') show(e.id, { shielded: true, reaction: false }); else show(e.id, { reaction: false })
+        pop(e.id, e.kind === 'shield' ? 'Shield! +5 AC' : e.kind === 'uncanny' ? 'Uncanny Dodge' : `Deflect −${e.cut}`, 'spell')
+        await wait(fast ? 120 : 420)
+      } else if (e.t === 'jump') {
+        // a hop: the token lifts along an arc while it moves across
+        const from = e.from, to = e.to, u0 = sh.units[e.id]
+        const sx = midOf(u0, to).x - midOf(u0, from).x
+        if (Math.abs(sx) > 1) flag(e.id, { face: sx > 0 ? 1 : -1 })
+        feel('swing')
+        if (!fast) { flag(e.id, { hop: true }); await wait(120) }
+        show(e.id, { pos: to })
+        if (!fast) { await wait(260); flag(e.id, { hop: false }); const T = at(e.id); spawn({ kind: 'dust', at: T.foot, k: T.k * 0.8, dur: 380 }) }
+        pop(e.id, `Jump ${e.ft} ft`, 'spell')
+        await wait(fast ? 80 : 200)
+      } else if (e.t === 'fall') {
+        const T = at(e.id)
+        feel('thud'); if (!fast) spawn({ kind: 'dust', at: T.foot, k: T.k * 1.3, dur: 520 })
+        show(e.id, { hp: Math.max(0, sh.units[e.id].hp - e.damage), prone: true }); flag(e.id, { hurt: true }); setTimeout(() => mounted.current && flag(e.id, { hurt: false }), 380)
+        pop(e.id, `Fall −${e.damage}`, 'hit')
+        await wait(fast ? 150 : 460)
+      } else if (e.t === 'flurry' || e.t === 'stun-ready' || e.t === 'patient' || e.t === 'step' || e.t === 'dodge' || e.t === 'reckless' || e.t === 'aim' || e.t === 'innate' || e.t === 'font' || e.t === 'shift' || e.t === 'meta') {
+        const A = at(e.id)
+        const fx2 = { flurry: 'fist', 'stun-ready': 'stars', patient: 'afterimage', step: 'speed', dodge: 'afterimage', reckless: 'glow', aim: 'glow', innate: 'glow', font: 'glow', shift: 'speed', meta: 'glow' }[e.t]
+        if (!fast) spawn({ kind: fx2, at: A.foot, k: A.k, dir: (anim[e.id]?.face || 1), color: e.t === 'reckless' ? '#e0533f' : e.t === 'aim' ? '#f2c94c' : '#c3a6f7', dur: 520 })
+        const words = { flurry: 'Flurry!', 'stun-ready': e.on ? 'Stun ready' : 'Stun off', patient: e.focus ? 'Disengage + Dodge' : 'Disengage', step: e.focus ? 'Wind step!' : 'Dash!', dodge: 'Dodge', reckless: 'Reckless!', aim: 'Steady Aim', innate: 'Innate Sorcery', font: `+Level ${e.level} slot`, shift: 'Tactical Shift', meta: e.roll ? 'Seeking!' : 'Metamagic' }
+        if (e.t === 'dodge' || (e.t === 'patient' && e.focus)) show(e.id, { dodging: true })
+        if (e.t === 'reckless') show(e.id, { reckless: true })
+        feel(e.t === 'reckless' ? 'roar' : e.t === 'flurry' ? 'swing' : 'chime')
+        pop(e.id, words[e.t], 'spell')
+        await wait(fast ? 100 : 340)
+      } else if (e.t === 'inspire' || e.t === 'inspired') {
+        const T = at(e.t === 'inspire' ? e.target : e.id)
+        feel('chime')
+        if (!fast) { if (e.t === 'inspire') await spawn({ kind: 'missile', from: at(e.id).chest, to: T.chest, dur: 380 }); spawn({ kind: 'notes', at: T.foot, k: T.k, dur: 900 }) }
+        if (e.t === 'inspire') show(e.target, { inspired: e.die }); else show(e.id, { inspired: 0 })
+        pop(e.t === 'inspire' ? e.target : e.id, e.t === 'inspire' ? `d${e.die} Inspired` : `+${e.roll} Inspiration`, 'spell')
+        await wait(fast ? 120 : 480)
+      } else if (e.t === 'turn-undead') {
+        const A = at(e.id)
+        feel('spell'); if (!fast) spawn({ kind: 'sunburst', at: A.foot, k: A.k * 2.2, dur: 900 })
+        pop(e.id, 'Turn Undead!', 'spell')
+        await wait(fast ? 120 : 520)
+      } else if (e.t === 'stunned-turn' || e.t === 'unstunned' || e.t === 'unturned' || e.t === 'grappled' || e.t === 'ungrappled' || e.t === 'escape' || e.t === 'dragged' || e.t === 'temp') {
+        const T = at(e.id)
+        if (e.t === 'grappled') { feel('thud'); if (!fast) spawn({ kind: 'grab', at: T.foot, k: T.k, dur: 520 }); show(e.id, { grappled: { by: e.by } }) }
+        if (e.t === 'ungrappled' || (e.t === 'escape' && e.ok)) show(e.id, { grappled: null })
+        if (e.t === 'unstunned') show(e.id, { stunned: null })
+        if (e.t === 'unturned') show(e.id, { turned: null })
+        if (e.t === 'dragged') show(e.id, { pos: e.to })
+        if (e.t === 'stunned-turn' && !fast) spawn({ kind: 'stars', at: { x: T.foot.x, y: T.foot.y - 56 * T.k }, k: T.k, dur: 700 })
+        const words = { 'stunned-turn': 'Stunned', unstunned: 'Not stunned', unturned: 'Stops fleeing', grappled: 'Grappled!', ungrappled: 'Free', escape: e.ok ? 'Broke free!' : 'Still held', dragged: 'Dragged', temp: `Temp −${e.soak}` }
+        pop(e.id, words[e.t], ['grappled', 'stunned-turn'].includes(e.t) ? 'hit' : 'spell')
+        await wait(fast ? 80 : 300)
+      } else if (e.t === 'shape') {
+        const T = at(e.id)
+        feel('roar'); if (!fast) { spawn({ kind: 'puff', at: T.foot, k: T.k * 1.2, dur: 640 }); await wait(220) }
+        show(e.id, { look: { ...(sh.units[e.id].look || {}), kind: e.form || undefined }, shape: e.form ? { form: e.form } : null })
+        pop(e.id, e.form ? e.name : 'Back to self', 'spell')
+        await wait(fast ? 120 : 460)
       } else if (e.t === 'auto') {
         const A = at(e.id), T = at(e.target)
         if (!fast) { for (let d = 0; d < 3; d++) { spawn({ kind: 'missile', from: { x: A.chest.x + (d - 1) * 6, y: A.chest.y - 4 }, to: T.chest, dur: 380 + d * 60 }) } await wait(460); spawn({ kind: 'impact', at: T.chest, k: T.k, color: '#c3a6f7', dur: 360 }) }
@@ -494,9 +601,20 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
     if (busy || isAI(cur)) { setMsg('Wait until the monsters finish their turn'); return }
     try { const r = dmEdit(s, op); setS(r.state); enqueue(r.events, r.state); setMsg(null); if (close) setDmCard(null) } catch (e) { setMsg(e.message) }
   }
-  const act = (intent) => {
+  const askUser = (q) => new Promise((res) => setAsk({ ask: q, res }))
+  const applyAsking = async (st, intent) => {
+    let react = {}
+    for (let k = 0; k < 8; k++) {
+      const r = apply(withPrefs(st), { ...intent, react })
+      if (!r.ask) return r
+      react = { ...react, [r.ask.key]: await askUser(r.ask) }
+    }
+    return apply(st, intent)
+  }
+  const act = async (intent) => {
     try {
-      const r = apply(s, { ...intent, id: cur.id })
+      if (intent.t === 'cast' && meta.length) { intent = { ...intent, meta }; setMeta([]) }
+      const r = await applyAsking(s, { ...intent, id: cur.id })
       record(r.state)
       setS(r.state)
       enqueue(r.events, r.state)
@@ -518,7 +636,8 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
         if (stop) return
         const intent = nextIntent(st)
         let r
-        try { r = apply(st, intent) } catch { r = apply(st, { t: 'end', id: current(st).id }) }
+        try { r = await applyAsking(st, intent) } catch { r = apply(st, { t: 'end', id: current(st).id }) }
+        if (stop) return
         st = r.state
         record(st)
         setS(st)
@@ -529,7 +648,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
     return () => { stop = true }
   }, [turnKey])
   // a new turn: back to moving
-  useEffect(() => { setMode('move'); setPreview(null); setAimAt(null); setPicks([]) }, [turnKey])
+  useEffect(() => { setMode('move'); setPreview(null); setAimAt(null); setPicks([]); setClsPick(null); setMeta([]) }, [turnKey])
   useEffect(() => { setPicks([]) }, [mode])
   // the end screen waits until the last blow has landed and its numbers have floated away
   useEffect(() => {
@@ -548,10 +667,38 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
     if (mode === 'potion') return Object.values(s.units).filter((f) => f.side === cur.side && !f.gone && (f.id === cur.id || gap(s, cur, f) <= 1)).map((f) => f.id)
     return []
   }, [s, mode, myTurn])
+  const cls = mode.startsWith('cls:') && clsPick ? clsPick.x : null
+  const clsTargets = useMemo(() => {
+    if (!myTurn || !cls) return []
+    const all = Object.values(s.units).filter((x) => alive(x) && !x.gone)
+    if (cls.aim === 'foe') { const a = cur.attacks.find((x) => x.unarmed) || cur.attacks.find((x) => x.melee); return all.filter((x) => x.side !== cur.side && a && canAttack(s, cur, a, x).ok).map((x) => x.id) }
+    if (cls.aim === 'adjacent-foe') return all.filter((x) => x.side !== cur.side && gap(s, cur, x) === 1).map((x) => x.id)
+    if (cls.aim === 'friend-far') return all.filter((x) => x.side === cur.side && x.id !== cur.id && gap(s, cur, x) <= 12).map((x) => x.id)
+    if (cls.aim === 'friend-touch') return Object.values(s.units).filter((x) => x.side === cur.side && !x.gone && (x.id === cur.id || gap(s, cur, x) <= 1)).map((x) => x.id)
+    if (cls.aim === 'any') return all.filter((x) => gap(s, cur, x) <= 6).map((x) => x.id)
+    return []
+  }, [s, mode, clsPick, myTurn])
+  const jumpCells = useMemo(() => {
+    if (!myTurn || cls?.aim !== 'square') return []
+    const out = []
+    for (let y = 0; y < s.board.h; y++) for (let x = 0; x < s.board.w; x++) { const c2 = { x, y }; if (same(c2, cur.pos) || distance(s.board, cur.pos, c2) * 5 > (cls.range || 0)) continue; try { apply(s, { t: 'jump', id: cur.id, to: c2 }); out.push(c2) } catch { /* not a landing spot */ } }
+    return out
+  }, [s, mode, clsPick, myTurn])
+  /** Pick a class feature or basic action from the bar: options first, then aim (or do it at once). */
+  const pickCls = (x, patch = null) => {
+    if (!myTurn) return
+    if (!x.ok) { setMsg(x.why); return }
+    if (x.options && !patch) { setOptFor(x); return }
+    const full = { ...x.intent, ...(patch || {}) }
+    if (x.aim === 'none') { act(full); setMode('move'); setClsPick(null); return }
+    if (mode === `cls:${x.id}` && !patch) { setMode('move'); setClsPick(null); return }
+    setClsPick({ x, patch: full }); setMode(`cls:${x.id}`); setPreview(null); setPicks([])
+  }
   const previewPath = useMemo(() => (preview && myTurn ? path(s.board, cur.pos, preview, { blocked: blockers(s, cur).blocked, maxCost: cur.ft }) : null), [preview, s])
 
   const tapCell = (cell) => {
     if (dmMove) { doDm({ op: 'move', id: dmMove, to: cell }); setDmMove(null); return }
+    if (myTurn && cls?.aim === 'square') { if (jumpCells.some((j) => same(j, cell))) { act({ ...clsPick.patch, to: cell }); setMode('move'); setClsPick(null) } else setMsg('Pick a lit square to land on'); return }
     // an area spell: the first tap shows the template, a second tap on the same spot casts it
     if (myTurn && spell?.kind === 'area') { if (aimAt && same(aimAt, cell)) { act({ t: 'cast', spell: spell.id, at: cell }); setAimAt(null); setMode('move') } else setAimAt(cell); return }
     const walk = myTurn && mode === 'move' && reach.has(key(cell)) && !same(cell, cur.pos)
@@ -565,6 +712,13 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
     if (dmOn) { setDmCard(u.id); return }
     if (myTurn && spell?.kind === 'area') { tapCell(u.pos); return }
     if (myTurn && mode === 'potion' && targets.includes(u.id)) { act({ t: 'potion', target: u.id }); setMode('move'); return }
+    if (myTurn && cls && clsTargets.includes(u.id)) {
+      if ((cls.shots || 1) > 1) {
+        const next = [...picks, u.id]
+        if (next.length >= cls.shots) { act({ ...clsPick.patch, target: next[0], targets: next }); setPicks([]); setMode('move'); setClsPick(null) } else setPicks(next)
+      } else { act({ ...clsPick.patch, target: u.id }); setMode('move'); setClsPick(null) }
+      return
+    }
     if (myTurn && (attack || spell) && targets.includes(u.id)) {
       if (attack) await doAttack(u)
       else if (shotsOf(spell) > 1) {
@@ -596,7 +750,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
       } catch { faces = undefined }
       setRolling(false)
     }
-    const r = act({ ...intent, faces })
+    const r = await act({ ...intent, faces })
     setMode(r && r.state.units[cur.id].attacksLeft > 0 && !r.state.over ? attack.id : 'move')
   }
 
@@ -606,6 +760,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
   const cells = []
   for (let y = 0; y < s.board.h; y++) for (let x = 0; x < s.board.w; x++) cells.push({ x, y })
   const pathKeys = new Set((previewPath || []).map(key))
+  const oaRisk = previewPath && myTurn ? opportunityRisk(s, cur, previewPath) : []
   const stars = s.over ? c.stars(s) : 0
   const canBonusMove = me.cunning
   const order = V.order.map((id) => V.units[id]).filter((u) => !u.gone)
@@ -620,6 +775,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
   const bonusLeft = cur.bonus && (canBonusMove || (me.spells || []).some((sp) => sp.time === 'bonus' && (!sp.level || hasSlot(me, sp.level))) || (me.heals || []).some((h) => h.kind === 'bonus' && h.uses > 0))
   const turnSpent = myTurn && !cur.action && !(cur.attacksLeft > 0) && !bonusLeft && reach.size <= 1
   const unitsShown = Object.values(V.units).filter((u) => !u.gone)
+  const ringed = new Set([...targets, ...clsTargets])
   const lvl = (cell) => level(s.board, cell)
 
   // one cell: its cliff faces, its top, what lies on it, the light when you can walk there
@@ -692,10 +848,10 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
   const depth = (u) => (anim[u.id]?.walkY ?? nearOf(u))
   const tokens = unitsShown.sort((a, b) => depth(a) - depth(b) || (alive(a) ? 1 : 0) - (alive(b) ? 1 : 0) || a.id.localeCompare(b.id)).map((u) => {
     const m = midOf(u), sc = scaleOf(u), an = anim[u.id] || {}
-    const isTarget = targets.includes(u.id)
+    const isTarget = ringed.has(u.id)
     const label = `${u.name}${!isAI(u) ? ' (hero)' : u.ai ? ' (helper)' : ''}, ${u.hp} of ${u.maxHp} HP, AC ${u.ac}${lvl(u.pos) ? `, on level ${lvl(u.pos)}` : ''}${u.prone ? ', prone' : ''}${u.paralyzed ? ', paralyzed' : ''}${u.restrained ? ', caught in a web' : ''}${u.blessed ? ', blessed' : ''}${u.marked ? ', lit by Guiding Bolt' : ''}${isTarget ? `, tap to target${(() => { const o = attack ? weaponOdds(s, cur, attack, s.units[u.id]) : spell ? spellOdds(s, cur, spell, s.units[u.id]) : null; return o ? `: ${o.lo} to ${o.hi}${o.word ? `, ${o.word.toLowerCase()} chance` : ''}` : '' })()}` : ''}`
     return (
-      <g key={u.id} className={`token ${u.side}${u.ai && u.side === 'hero' ? ' helper' : ''}${alive(u) ? '' : ' down'}${an.walk ? ' walking' : ''}${an.lunge ? ' lunging' : ''}${u.prone ? ' prone' : ''}${u.paralyzed ? ' paralyzed' : ''}${u.restrained ? ' webbed' : ''}${an.hurt ? ' hurt' : ''}${an.fade ? ' fading' : ''}${isTarget ? ((spell && spell.aim !== 'foe') || mode === 'potion' ? ' target friend' : ' target') : ''}${u.id === curV.id && !V.over ? ' active' : ''}`}
+      <g key={u.id} className={`token ${u.side}${u.ai && u.side === 'hero' ? ' helper' : ''}${alive(u) ? '' : ' down'}${an.walk ? ' walking' : ''}${an.hop ? ' jumping' : ''}${u.stunned ? ' stunned' : ''}${an.lunge ? ' lunging' : ''}${u.prone ? ' prone' : ''}${u.paralyzed ? ' paralyzed' : ''}${u.restrained ? ' webbed' : ''}${an.hurt ? ' hurt' : ''}${an.fade ? ' fading' : ''}${isTarget ? ((spell && spell.aim !== 'foe') || mode === 'potion' || (cls && /friend/.test(cls.aim)) || (cls?.aim === 'any' && u.side === cur.side) ? ' target friend' : ' target') : ''}${u.id === curV.id && !V.over ? ' active' : ''}`}
         style={{ transform: `translate(${m.x.toFixed(1)}px, ${m.y.toFixed(1)}px)` }} onClick={() => tapUnit(s.units[u.id])} role="button" tabIndex={0} aria-label={label}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tapUnit(s.units[u.id]) } }} data-unit={u.id} data-x={u.pos.x} data-y={u.pos.y}>
         <g className="token-scale" style={{ transform: `scale(${sc.toFixed(3)})` }}>
@@ -743,7 +899,13 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
           <ellipse cx={v.W / 2} cy={v.floor.y + 2} rx={v.W * 0.47} ry={v.S * 0.32} fill="rgba(0,0,0,.45)" />
           {ground}
           {preview && (() => { const m = v.mid(preview), k = v.scale(preview); return <g className="prop" transform={`translate(${m.x} ${m.y}) scale(${k})`}><path className="goal-flag" d="M0 0 V-22 L11 -18 L0 -13" fill="#f2c94c" stroke={INK} strokeWidth="1.8" strokeLinejoin="round" /></g> })()}
+          {jumpCells.map((c2) => <polygon key={`jump-${key(c2)}`} className="aim-cell jump-cell" points={pts(v.tile(c2))} />)}
           {tokens}
+          {oaRisk.map((r2) => { const f2 = s.units[r2.id], m = midOf(f2), k = scaleOf(f2), cell = previewPath[r2.at], mc = v.mid(cell); return (
+            <g key={`oa-${r2.id}`} className="oa-mark" aria-hidden="true">
+              <line x1={m.x} y1={m.y - 30 * k} x2={mc.x} y2={mc.y - 8} />
+              <g transform={`translate(${m.x} ${m.y - 66 * k})`}><circle r="9" /><path d="M-4 -4 L4 4 M4 -4 L-4 4" /></g>
+            </g>) })}
           <g className="xray">{xrayCells.map((cell) => <g key={key(cell)}>{lvl(cell) > 0 && drawCell(cell, true)}{drawProps(cell, 'x')}</g>)}</g>
           {targets.map((id) => {
             const tg = s.units[id], m = midOf(tg), k = scaleOf(tg)
@@ -768,13 +930,14 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
 
       <div className="board-hud" aria-live="polite">
         <span className="hud-hero"><strong>{meV.name}</strong> {meV.hp}/{meV.maxHp} HP · AC {meV.ac}{me.spells?.length ? ` · ${me.slots} slot${me.slots === 1 ? '' : 's'}` : ''}{meV.conc ? ` · ${spellName(meV.conc)}` : ''}</span>
-        {myTurn && <span className="hud-turn"><span className={cur.action || cur.attacksLeft > 0 ? 'turn-pip on' : 'turn-pip'}>{cur.attacksLeft > 0 ? `Attacks ${cur.attacksLeft}` : 'Action'}</span><span className={cur.bonus ? 'turn-pip on' : 'turn-pip'}>Bonus</span><span className="turn-pip on">Move {cur.ft} ft</span></span>}
+        <ResourceRow s={s} u={myTurn ? cur : s.units[me.id]} myTurn={myTurn} onOpen={() => setResOpen(true)} />
       </div>
       {dmOn && <p className="board-msg dm-bar">{dmMove ? 'DM: tap a square to put it there.' : 'DM mode: tap any creature to change it.'} <button className="btn ghost" onClick={() => setDmAdd(true)}>+ Add a creature</button></p>}
       {msg && <p className="board-msg" role="alert">{msg}</p>}
       {myTurn && cur.paralyzed && <p className="board-msg">{cur.name} is paralyzed: no moving or acting this turn. End the turn.</p>}
       {myTurn && cur.restrained && <p className="board-msg">{cur.name} is caught in a web: no moving; attacks on it have advantage. Tear the web (your action).</p>}
-      {preview && previewPath && <p className="board-msg ok">Tap the square again to walk there ({pathCost(s.board, previewPath, cur.pos)} ft).</p>}
+      {preview && previewPath && <p className={`board-msg ${oaRisk.length ? 'warn' : 'ok'}`}>{oaRisk.length ? <>⚔ {oaRisk.map((r2) => s.units[r2.id].name).join(', ')} get{oaRisk.length === 1 ? 's' : ''} an opportunity attack. {cur.disengaged ? '' : 'Disengage first to walk away safely. '}</> : null}Tap again to walk ({pathCost(s.board, previewPath, cur.pos)} ft).</p>}
+      {cls && myTurn && <p className="board-msg">{cls.name}: {cls.aim === 'square' ? (jumpCells.length ? 'tap a lit square to land.' : 'nowhere to land from here.') : clsTargets.length ? `tap a ringed ${/friend/.test(cls.aim) ? 'friend' : cls.aim === 'any' ? 'creature' : 'enemy'}${(cls.shots || 1) > 1 ? ` (strike ${picks.length + 1} of ${cls.shots})` : ''}.` : 'nobody in reach.'}</p>}
       {attack && myTurn && <p className="board-msg">{targets.length ? `${attack.name}: tap a red-ringed enemy.` : attack.ammo === 0 && !Object.values(s.units).some((t) => t.side !== cur.side && alive(t) && canAttack(s, cur, attack, t).ok) ? `No ${attack.name.toLowerCase()}s left to throw.` : Object.values(s.units).some((t) => t.side !== cur.side && alive(t) && canAttack(s, cur, attack, t).why === 'No line of sight') ? `${attack.name}: trees block your view. Step out, or wait for them to come.` : `${attack.name}: no enemy in reach. Move closer first.`}</p>}
       {mode === 'potion' && myTurn && <p className="board-msg">{s.bag?.[0]?.name}: tap yourself, or a friend next to you (green ring).</p>}
       {spell?.kind === 'area' && myTurn && <p className="board-msg">{aimAt ? (() => { const who = caughtIn(s, cur, spell, areaCells(s, cur, spell, aimAt)); const mine = who.filter((x) => x.side === cur.side); return `${spellName(spell.id)} catches ${who.length ? who.map((x) => x.name).join(', ') : 'nobody'}${mine.length ? ' (friends too!)' : ''}. Tap the same square again to cast.` })() : `${spellName(spell.id)}: tap a square to aim (${spell.shape === 'sphere' ? `${spell.size}-ft radius, up to ${spell.range} ft away` : `${spell.size}-ft ${spell.shape} from you`}).`}</p>}
@@ -785,6 +948,11 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
       )}
       {spell && spell.kind !== 'area' && !(shotsOf(spell) > 1 && targets.length > 0) && myTurn && <p className="board-msg">{targets.length ? `${spellName(spell.id)}: tap a ${spell.aim === 'foe' ? 'red' : 'green'}-ringed ${spell.aim === 'foe' ? 'enemy' : 'friend'} (${spell.range} ft).` : `${spellName(spell.id)}: nobody in range (${spell.range} ft).`}</p>}
 
+      {myTurn && cur.sorcery && (me.spells || []).length > 0 && <MetaBar u={cur} picked={meta} onToggle={(m) => setMeta(meta.includes(m) ? meta.filter((x) => x !== m) : [...meta, m])} />}
+      {ask && <ReactionAsk ask={ask.ask} s={s} onAnswer={(yes) => { const res = ask.res; setAsk(null); res(yes) }} />}
+      {resOpen && <ResourceSheet s={s} u={myTurn ? cur : s.units[me.id]} onClose={() => setResOpen(false)} onPrefs={() => { setResOpen(false); setPrefsOpen(true) }} />}
+      {prefsOpen && <ReactionPrefs u={s.units[me.id]} onClose={() => setPrefsOpen(false)} />}
+      {optFor && <OptionSheet x={optFor} onClose={() => setOptFor(null)} onPick={(o) => { const x = optFor; setOptFor(null); pickCls(x, o.patch) }} />}
       <nav className="action-bar" aria-label="Your turn">
         {me.attacks.map((a) => (
           <button key={a.id} className={`act${mode === a.id ? ' on' : ''}`} aria-pressed={mode === a.id} aria-disabled={!myTurn || !canSwing(a)}
@@ -843,6 +1011,8 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
             <GameIcon id="spell.guiding-bolt" size={22} /><span>Divine Smite</span><small>{cur.smiteArmed ? 'on your next hit' : '+2d8 on a hit'}</small><i className="act-badge">bonus</i>
           </button>
         )}
+        <ClassActions s={s} u={cur.side === 'hero' && !isAI(cur) ? cur : s.units[me.id]} myTurn={myTurn} mode={mode} group="class" onPick={(x) => pickCls(x)} />
+        <ClassActions s={s} u={cur.side === 'hero' && !isAI(cur) ? cur : s.units[me.id]} myTurn={myTurn} mode={mode} group="basic" onPick={(x) => pickCls(x)} />
         <button className="act" aria-disabled={moveBtnOff} onClick={() => myTurn && act({ t: 'dash', bonus: canBonusMove && cur.bonus })}>
           <GameIcon id="board.dash" size={22} /><span>Dash</span><small>+{me.speed} ft{canBonusMove ? ' · bonus' : ''}</small>
         </button>
