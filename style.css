@@ -1228,3 +1228,11 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .slot-seg button { min-width: 40px; min-height: 36px; }
 .btn.small { min-height: 36px; padding: 4px 14px; }
 .pick-bar .btn.ghost + .btn.ghost { margin-left: 4px; }
+
+/* live board fights (co-op, 2026-12-02): who is connected, the join banner */
+.live-bar { display: flex; align-items: center; gap: 6px; margin: 4px 12px 0; font-size: .8rem; color: var(--muted, #b9ad98); }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: #6fd17a; box-shadow: 0 0 6px #6fd17a; flex: none; }
+.live-bar.off .live-dot { background: #e0b04a; box-shadow: none; }
+.fight-banner.live { text-decoration: none; color: inherit; }
+.live-go { gap: 8px; margin: 8px 0; }
+.live-go a.btn { text-decoration: none; text-align: center; }

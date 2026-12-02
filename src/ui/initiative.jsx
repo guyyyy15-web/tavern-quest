@@ -15,6 +15,7 @@ import { fetchRoom, fetchEncounter, putEncounter, runnerPatch, sendInitiative, s
 import { setLook, endFight, logHitPc, log as logFight, setMods, setSide } from '../encounter-core.js'
 import { monsterById } from '../content/monsters.js'
 import { Board } from './quest.jsx'
+import { openLive, endLive, useLive } from './live.js'
 import { buildFight, MAPS } from '../forge-core.js'
 import { creatureById, loadBooks } from './bestiary.js'
 import { withMods } from '../creature-core.js'
@@ -38,6 +39,7 @@ function pcView(c) {
 
 export function InitiativeView({ room, onBack }) {
   const [onBoard, setOnBoard] = useState(null) // a fight on the board: { state, key, mapId }
+  const [liveMode, setLiveMode] = useState(true) // the board fight: everyone on their own phone (live) or this screen only
   const [pickMap, setPickMap] = useState(false)
   const [roomSettings, setRoomSettings] = useState(null) // fresh from the server (the DM may change them)
   const [enc, setEnc] = useState(null) // { rev, data }
@@ -114,7 +116,11 @@ export function InitiativeView({ room, onBack }) {
     try {
       if (!heroes.length) throw new Error('No heroes in this fight yet')
       if (!creatures.length) throw new Error("Add SRD creatures to the fight first (the table's own creatures can't go on the board yet)")
-      setOnBoard({ state: buildFight({ mapId, heroes, creatures }), key: Date.now(), mapId }); setPickMap(false); setErr(null)
+      const state = buildFight({ mapId, heroes, creatures })
+      setPickMap(false); setErr(null)
+      if (!liveMode) { setOnBoard({ state, key: Date.now(), mapId }); return }
+      // live: the room runs the fight; every player's phone gets a Join button on the fight banner
+      openLive(room, state, room.name).then(() => change((e) => ({ ...e, live: true }))).then(() => { location.hash = `#/live/${room.id}` }).catch((e) => setErr(`Couldn't open the board fight: ${e.message}`))
     } catch (e) { setErr(e.message); setPickMap(false) }
   }
   const pcSel = (id) => { const c = (party || []).find((x) => x.id === id); return c && { c, ...pcs.get(id) } }
@@ -147,10 +153,17 @@ export function InitiativeView({ room, onBack }) {
             <span className="grow"><b>Round {data.round}</b>{current ? <> · <span className="muted">turn:</span> <b>{current.name}</b></> : <span className="muted"> · not started</span>}</span>
             <button className="btn ghost small" onClick={() => setAdding(true)}>+ Creatures</button>
           </div>
-          {boardOk && <button className="btn wide board-go" onClick={() => setPickMap(true)}>▦ Play this fight on the board</button>}
+          {boardOk && data.live && (
+            <div className="live-go row">
+              <a className="btn primary grow board-go" href={`#/live/${room.id}`}>▦ Open the live board</a>
+              <button className="btn ghost" onClick={() => { if (confirm('End the board fight for everyone?')) endLive(room).catch(() => {}).then(() => change((e) => { const { live, ...rest } = e; return rest })) }}>End it</button>
+            </div>
+          )}
+          {boardOk && !data.live && <button className="btn wide board-go" onClick={() => setPickMap(true)}>▦ Play this fight on the board</button>}
           {pickMap && (
             <Sheet title="On which map?" onClose={() => setPickMap(false)}>
-              <p className="muted small">The party and this fight's SRD creatures go on the board, on this screen, with the DM tools (🛠). HP there doesn't change the sheets yet.</p>
+              <label className="row toggle small"><input type="checkbox" checked={liveMode} onChange={(e) => setLiveMode(e.target.checked)} /><span><b>Everyone plays from their own phone</b> (live). Off: only on this screen.</span></label>
+              <p className="muted small">The party and this fight's SRD creatures go on the board. You keep the DM tools (🛠) and play heroes whose player isn't connected. HP there doesn't change the sheets yet.</p>
               {MAPS.map((m) => <button key={m.id} className="btn wide" onClick={() => toBoard(m.id)}>{m.name}</button>)}
             </Sheet>
           )}
@@ -335,6 +348,8 @@ export function FightBanner({ fight, onRoll, bonus }) {
     </>
   )
   if (!enc) return null
+  // the DM put this fight on the board (live): join from here
+  if (enc.live && fight.room) return <a className="fight-banner live mine" href={`#/live/${fight.room.id}`}><span className="grow"><b>▦ The fight is on the board</b> · join from your phone</span><span aria-hidden>›</span></a>
   const list = order(enc)
   const now = list.find((c) => c.id === enc.turn)
   const where = me && placeOf(enc, me.id)
@@ -526,4 +541,21 @@ function StatBlock({ m, c, targets, hit }) {
       )}
     </div>
   )
+}
+
+/** A live board fight (co-op): joins the group's room and shows the board when the room says hello. */
+export function LiveBoard({ room, onExit }) {
+  const live = useLive(room)
+  const c = { id: 'table', n: 0, title: room.name || "The table's fight", blurb: '', teaches: [], heroes: [], tips: [], starRules: ['Win'], stars: (s) => (s.over === 'win' ? 1 : 0), noRecord: true }
+  if (live.status === 'ended' || live.status === 'error' || !live.info) return (
+    <main className="init-page live-wait">
+      <header className="char-top"><button className="icon-btn" onClick={onExit} aria-label="Back">‹</button><div className="grow"><h1>The board fight</h1><p className="muted small">{room.name}</p></div></header>
+      <div className="empty">
+        <div className="empty-art" aria-hidden>{live.status === 'ended' ? '🏁' : live.status === 'error' ? '🚪' : '⏳'}</div>
+        <h2>{live.status === 'ended' ? 'The board fight is over' : live.status === 'error' ? 'No board fight in this group right now' : live.status === 'retrying' ? 'Reconnecting…' : 'Joining the fight…'}</h2>
+        <button className="btn wide" onClick={onExit}>Back</button>
+      </div>
+    </main>
+  )
+  return <Board key="live" start={live.info.state} live={live} dm={live.info.role === 'dm'} c={c} onExit={onExit} />
 }

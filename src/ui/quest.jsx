@@ -280,12 +280,13 @@ function kindOf(b, cell, bridge) {
   return 'grass'
 }
 
-import { ReactionAsk, ResourceRow, ResourceSheet, ReactionPrefs, OptionSheet, MetaBar, withPrefs } from './turn-panel.jsx'
+import { ReactionAsk, ResourceRow, ResourceSheet, ReactionPrefs, OptionSheet, MetaBar, withPrefs, reactPrefs } from './turn-panel.jsx'
 import { turnActions, costText } from '../turn-actions.js'
 import { SpellSheet } from './spell-sheet.jsx'
+import { mineFn } from './live.js'
 
 /** A fight on the board. `start`: a ready fight state (the training run builds its own); `run`: the end screen only goes back, with the final state. */
-export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext }) {
+export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext, live }) {
   const [s, setS] = useState(() => start || startChallenge(c, { ch })) // the rules' state (always up to date)
   const [view, setView] = useState(s) // what the board shows: catches up with s as the animations play
   const [busy, setBusy] = useState(false)
@@ -326,11 +327,13 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
   const seen = useRef(new Set())
   const viewRef = useRef(s), queue = useRef([]), playing = useRef(false), mounted = useRef(true), popsRef = useRef([])
   useEffect(() => () => { mounted.current = false }, [])
-  const lastHero = useRef(players(s)[0].id)
+  // a live fight (co-op): the room runs the rules; this phone plays its own heroes (the DM: heroes whose player is away)
+  const mine = live ? mineFn(live.info, live.online) : null
+  const lastHero = useRef((mine && players(s).find(mine) || players(s)[0]).id)
   const cur = current(s)
-  if (!isAI(cur)) lastHero.current = cur.id
+  if (!isAI(cur) && (!mine || mine(cur))) lastHero.current = cur.id
   const me = s.units[lastHero.current] // the hero whose buttons show (the one playing, or the last one who did)
-  const myTurn = !s.over && !isAI(cur) && !rolling && !busy
+  const myTurn = !s.over && !isAI(cur) && !rolling && !busy && (!mine || mine(cur))
   const tip = tips[0] || null
   const v = useMemo(() => makeView(s.board), [s.board.w, s.board.h])
   const bridge = useMemo(() => new Set(s.board.bridge || []), [s.board])
@@ -657,8 +660,19 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
   /** A DM's change: applied at once, shown like any other event; only between turns of the monsters. */
   const doDm = (op, close) => {
     if (busy || isAI(cur)) { setMsg('Wait until the monsters finish their turn'); return }
+    if (live) { live.send({ t: 'dm', op }); setMsg(null); if (close) setDmCard(null); return }
     try { const r = dmEdit(s, op); setS(r.state); enqueue(r.events, r.state); setMsg(null); if (close) setDmCard(null) } catch (e) { setMsg(e.message) }
   }
+  // the room's messages: events to animate, a reaction to answer, a fresh state after reconnecting
+  const onLive = useRef(null)
+  onLive.current = (m) => {
+    if (m.t === 'events') { setS(m.state); enqueue(m.events, m.state) }
+    else if (m.t === 'welcome') { setS(m.state); viewRef.current = m.state; setView(m.state) }
+    else if (m.t === 'ask') setAsk({ ask: m.ask, res: (yes) => { live.send({ t: 'answer', key: m.ask.key, yes }); live.send({ t: 'prefs', react: reactPrefs() }) } })
+    else if (m.t === 'waiting') { if (!mine?.(s.units[m.id])) setMsg(`Waiting for ${s.units[m.id]?.name || 'a hero'} to react…`) }
+    else if (m.t === 'error') setMsg(m.error)
+  }
+  useEffect(() => (live ? live.listen((m) => onLive.current(m)) : undefined), [!!live])
   const askUser = (q) => new Promise((res) => setAsk({ ask: q, res }))
   const applyAsking = async (st, intent) => {
     let react = {}
@@ -674,6 +688,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
       if (intent.t === 'cast' && meta.length) { intent = { ...intent, meta }; setMeta([]) }
       if (intent.t === 'cast' && !intent.slot && castAt?.id === intent.spell) intent = { ...intent, slot: castAt.level }
       if (intent.t === 'cast') setCastAt(null)
+      if (live) { if (!live.send({ t: 'intent', intent: { ...intent, id: cur.id } })) setMsg('Reconnecting…'); setPreview(null); return null }
       const r = await applyAsking(s, { ...intent, id: cur.id })
       record(r.state)
       setS(r.state)
@@ -686,7 +701,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
   // monsters' and helpers' turns play by themselves, an action at a time, each one shown before the next
   const turnKey = `${s.round}:${s.turn}:${!!s.over}`
   useEffect(() => {
-    if (s.over || !isAI(current(s))) return
+    if (live || s.over || !isAI(current(s))) return
     let stop = false
     ;(async () => {
       if (current(s).side === 'enemy') showTip('enemy')
@@ -815,7 +830,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
       setRolling(false)
     }
     const r = await act({ ...intent, faces })
-    setMode(r && r.state.units[cur.id].attacksLeft > 0 && !r.state.over ? attack.id : 'move')
+    setMode(live ? attack.id : r && r.state.units[cur.id].attacksLeft > 0 && !r.state.over ? attack.id : 'move')
   }
 
   // ---- drawing ----
@@ -1052,6 +1067,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
         <button className="icon-btn" onClick={() => setHelpOpen(true)} aria-label="How to play">?</button>
       </header>
 
+      {live && <p className={`live-bar${live.status === 'open' ? '' : ' off'}`} role="status" aria-label="Who is connected"><span className="live-dot" aria-hidden />{live.status === 'open' ? 'Live' : 'Reconnecting…'} · {[...players(s).filter((u) => u.charId && live.online.has(u.charId)).map((u) => u.name), ...(live.info?.role === 'dm' ? ['you (DM)'] : [])].join(', ') || 'just you'}</p>}
       <ol className="fight-order" aria-label="Fight order" tabIndex={0}>
         {order.map((u) => (
           <li key={u.id} className={`${u.side}${u.ai ? ' helper' : ''}${u.id === curV.id && !V.over ? ' now' : ''}${alive(u) ? '' : ' down'}`}>
@@ -1181,7 +1197,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
           {run ? <button className="btn primary wide" onClick={() => onExit(s)}>{s.over === 'win' ? 'Collect XP' : 'Back to the start'}</button> : (
             <>
               {s.over === 'win' && onNext && <button className="btn primary wide" onClick={onNext}>Next quest</button>}
-              <button className={`btn ${s.over === 'win' && onNext ? 'ghost' : 'primary'} wide`} onClick={onRetry}>{s.over === 'win' ? 'Play again' : 'Try again'}</button>
+              {onRetry && <button className={`btn ${s.over === 'win' && onNext ? 'ghost' : 'primary'} wide`} onClick={onRetry}>{s.over === 'win' ? 'Play again' : 'Try again'}</button>}
               <button className="btn ghost wide" onClick={onExit}>Back to the map</button>
             </>
           )}

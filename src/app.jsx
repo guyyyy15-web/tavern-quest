@@ -6,7 +6,7 @@ import { parseLink } from './sync-core.js'
 import { joinRoom, listRooms, roomById, restoreRooms, shareCharacter, unshareCharacter, syncCharacter, fetchRoom, deleteRemote, markPending, restoreFrom, restoreLink, syncStatus, onSyncStatus } from './ui/sync.js'
 import { RoomsSection } from './ui/rooms.jsx'
 import { DmView } from './ui/dm.jsx'
-import { InitiativeView } from './ui/initiative.jsx'
+import { InitiativeView, LiveBoard } from './ui/initiative.jsx'
 import { AdminView } from './ui/admin.jsx'
 import { GlossaryView } from './ui/glossary.jsx'
 import { Landing, shareApp } from './ui/landing.jsx'
@@ -56,6 +56,8 @@ function App() {
     const open = async () => {
       if (location.hash === '#/admin') { setView({ name: 'admin' }); return }
       if (location.hash === '#/welcome') { history.replaceState(null, '', location.pathname + location.search); setView({ name: 'landing', again: true }); return } // the landing page, always (a link to share)
+      const lv = /^#\/live\/([A-Za-z0-9_-]{6,40})$/.exec(location.hash)
+      if (lv) { history.replaceState(null, '', location.pathname + location.search); setView({ name: 'live', roomId: lv[1] }); return } // a live board fight (co-op)
       if (['#/quest', '#/run', '#/forge'].includes(location.hash)) { const h = location.hash; history.replaceState(null, '', location.pathname + location.search); setView({ name: 'quest', run: h === '#/run', forge: h === '#/forge' }); return }
       const link = parseLink(location.hash)
       if (!link) return
@@ -233,6 +235,8 @@ function App() {
     screen = <Landing onStart={() => { setSetting('seenLanding', true); start() }} onSignIn={() => { leave(); prevOwnerRef.current = ownerKey(); setAcct(true) }} onClose={view.again ? leave : null} onPlay={(run) => { setSetting('seenLanding', true); setView({ name: 'quest', run: !!run }) }} />
   } else if (view.name === 'quest') {
     screen = <QuestView chars={chars} throwOn={throwOn} startRun={!!view.run} startForge={!!view.forge} onBack={() => setView({ name: 'home' })} />
+  } else if (view.name === 'live' && roomById(view.roomId)) {
+    screen = <LiveBoard room={roomById(view.roomId)} onExit={() => setView(roomById(view.roomId)?.dmKey || roomById(view.roomId)?.initKey ? { name: 'init', roomId: view.roomId } : { name: 'home' })} />
   } else if (view.name === 'admin') {
     screen = <AdminView onBack={() => { history.replaceState(null, '', location.pathname); setView({ name: 'home' }) }} />
   } else if (view.name === 'dm' && roomById(view.roomId)) {

@@ -21,10 +21,13 @@ export const LIMITS = {
   totalRooms: 5000,
   encounterBytes: 48 * 1024,
   combatants: 60,
+  liveBytes: 600 * 1024, // a live fight's opening state (board + units)
 }
 const ID = /^[A-Za-z0-9_-]{6,40}$/
 const KEY = /^[A-Za-z0-9_-]{24,64}$/
 const DM_STATE_KEYS = ['hp', 'temp', 'conditions', 'inspiration', 'exhaustion', 'deathSaves', 'gifts']
+
+export { FightRoom } from './fight-room.js'
 
 export default {
   async fetch(req, env) {
@@ -32,7 +35,9 @@ export default {
     const headers = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store', ...cors }
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers })
     try {
-      const res = await route(req, env)
+      let res = await route(req, env)
+      if (res.status === 101) return res // a WebSocket (live fights): passed through as it is
+      res = new Response(res.body, res) // a Durable Object's reply has read-only headers
       for (const [k, v] of Object.entries(headers)) res.headers.set(k, v)
       return res
     } catch (err) {
@@ -146,6 +151,10 @@ async function route(req, env) {
     await count(env, 'room_created')
     return json({ room: { id, name }, playerKey, dmKey }, 201)
   }
+
+  // a live board fight for the group (co-op): one Durable Object per room
+  const lv = /^\/rooms\/([A-Za-z0-9_-]+)\/live(\/ticket|\/ws)?$/.exec(p)
+  if (lv) return live(req, env, lv[1], lv[2] || '', m, url)
 
   const rm = /^\/rooms\/([A-Za-z0-9_-]+)$/.exec(p)
   if (rm && m === 'GET') {
@@ -494,6 +503,45 @@ async function route(req, env) {
 }
 
 /** What the initiative runner sees of a sheet: everything for the numbers, not gold, items or notes. */
+/**
+ * The live fight: POST opens it (DM, with the state built on the DM's phone), GET says if one is on, DELETE ends it,
+ * POST /ticket gives a one-time WebSocket ticket (the caller's role + which characters in the group are theirs),
+ * GET /ws?t= opens the WebSocket (browsers can't send the key header on a WebSocket, hence the ticket).
+ */
+async function live(req, env, roomId, sub, m, url) {
+  if (!ID.test(roomId)) fail(400, 'bad room')
+  const stub = env.FIGHTS.get(env.FIGHTS.idFromName(roomId))
+  if (sub === '/ws') {
+    if (req.headers.get('Upgrade') !== 'websocket') fail(426, 'websocket only')
+    const t = url.searchParams.get('t') || ''
+    if (!/^[0-9a-f-]{36}$/.test(t)) fail(403, 'bad ticket')
+    return stub.fetch(new Request(`https://room/ws?t=${t}`, { headers: req.headers }))
+  }
+  const { room, role } = await roleIn(env, req, roomId)
+  const dm = role === 'dm' || role === 'init'
+  if (sub === '/ticket' && m === 'POST') {
+    let chars = []
+    if (req.headers.get('X-Owner')) {
+      const oh = await ownerHash(req)
+      const rows = await env.DB.prepare('SELECT id FROM characters WHERE room_id = ? AND owner_hash = ?').bind(room.id, oh).all()
+      chars = (rows.results || []).map((r) => r.id)
+    }
+    return stub.fetch(new Request('https://room/ticket', { method: 'POST', body: JSON.stringify({ role: dm ? 'dm' : 'player', chars }) }))
+  }
+  if (sub === '' && m === 'GET') return stub.fetch(new Request('https://room/status'))
+  if (!dm) fail(403, 'DM only')
+  if (sub === '' && m === 'POST') {
+    await limit(env, req, 'live', 30, 3600e3)
+    const body = await readJson(req, LIMITS.liveBytes)
+    const s = body?.state
+    if (!s || typeof s !== 'object' || !s.units || typeof s.units !== 'object' || !s.board || Object.keys(s.units).length > 60) fail(400, 'bad fight')
+    await count(env, 'live_fight')
+    return stub.fetch(new Request('https://room/open', { method: 'POST', body: JSON.stringify({ state: s, name: String(body.name || room.name || '').slice(0, 60) }) }))
+  }
+  if (sub === '' && m === 'DELETE') return stub.fetch(new Request('https://room/close', { method: 'POST' }))
+  fail(405, 'method not allowed')
+}
+
 function privateless(data) {
   const { notes, ...rest } = data
   return { ...rest, equipment: rest.equipment ? { ...rest.equipment, gp: undefined, items: undefined } : rest.equipment }
@@ -536,7 +584,7 @@ function cleanEncounter(e) {
   // what happened, for the recap (kept until the next fight)
   const T = ['dmg', 'heal', 'fell', 'hit-pc']
   const log = (Array.isArray(e.log) ? e.log : []).slice(-LOG_MAX).filter((x) => x && T.includes(x.t)).map((x) => ({ t: x.t, by: ids.has(x.by) ? x.by : null, target: ids.has(x.target) ? x.target : null, amount: int(x.amount, 0, 9999) ?? 0, ...(x.crit ? { crit: true } : {}), ...(x.label ? { label: str(x.label, 40) } : {}), round: int(x.round, 1, 9999) ?? 1, at: int(x.at, 0, 9e15) ?? 0 }))
-  return { active: e.active !== false, round: int(e.round, 1, 9999) ?? 1, turn: ids.has(e.turn) ? e.turn : null, seq: int(e.seq, 0, 1e6) ?? 0, auto: !!e.auto, claims, combatants, log, ...(int(e.endedAt, 0, 9e15) ? { endedAt: e.endedAt } : {}) }
+  return { ...(e.live ? { live: true } : {}), active: e.active !== false, round: int(e.round, 1, 9999) ?? 1, turn: ids.has(e.turn) ? e.turn : null, seq: int(e.seq, 0, 1e6) ?? 0, auto: !!e.auto, claims, combatants, log, ...(int(e.endedAt, 0, 9e15) ? { endedAt: e.endedAt } : {}) }
 }
 async function saveEncounter(env, roomId, data, row) {
   const text = JSON.stringify(data)

@@ -16,3 +16,12 @@ binding = "DB"
 database_name = "tavern-quest"
 database_id = "e00b4375-ac45-4554-9d15-bea10f2dce03"
 migrations_dir = "migrations"
+
+# live board fights (co-op): one Durable Object per group, SQLite-backed (the free plan has only those)
+[[durable_objects.bindings]]
+name = "FIGHTS"
+class_name = "FightRoom"
+
+[[migrations]]
+tag = "v1-fights"
+new_sqlite_classes = ["FightRoom"]

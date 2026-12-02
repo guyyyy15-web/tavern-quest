@@ -16,7 +16,7 @@ export function ownerKey() {
 }
 
 export class ApiError extends Error { constructor(status, msg) { super(msg); this.status = status } }
-async function api(path, { method = 'GET', key, owner, body } = {}) {
+export async function api(path, { method = 'GET', key, owner, body } = {}) {
   const headers = {}
   if (body) headers['Content-Type'] = 'application/json'
   if (key) headers.Authorization = `Bearer ${key}`

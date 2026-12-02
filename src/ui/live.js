@@ -1,0 +1,71 @@
+// The phone's side of a live board fight (co-op, 2026-12-02): open / status / end through the group's API, and a
+// WebSocket connection with a one-time ticket that reconnects by itself. The room (server/src/fight-room.js) runs
+// the rules; the board sends intents and plays the events it gets back.
+import { useEffect, useRef, useState } from 'react'
+import { api, apiBase, runKey } from './sync.js'
+import { reactPrefs } from './turn-panel.jsx'
+
+const keyFor = (r) => runKey(r) || r.playerKey
+export const openLive = (r, state, name) => api(`/rooms/${r.id}/live`, { method: 'POST', key: runKey(r), body: { state, name } })
+export const liveStatus = (r) => api(`/rooms/${r.id}/live`, { key: keyFor(r) })
+export const endLive = (r) => api(`/rooms/${r.id}/live`, { method: 'DELETE', key: runKey(r) })
+
+/** Is this unit mine to play? (my character, or the DM's for heroes whose player isn't here) */
+export const mineFn = (info, online) => (u) => !!u && u.side === 'hero' && !u.ai && (!!(u.charId && info?.chars?.includes(u.charId)) || (info?.role === 'dm' && !(u.charId && online.has(u.charId))))
+
+/**
+ * A live connection to the group's board fight. Returns { status, info (the welcome), online, send, listen }.
+ * status: 'connecting' | 'open' | 'retrying' | 'ended' | 'error'. listen(fn) gets every message; returns an unlisten.
+ */
+export function useLive(r) {
+  const [status, setStatus] = useState('connecting')
+  const [info, setInfo] = useState(null)
+  const [online, setOnline] = useState(new Set())
+  const ws = useRef(null), fns = useRef(new Set()), stop = useRef(false), tries = useRef(0)
+  useEffect(() => {
+    stop.current = false
+    let timer = null, ping = null
+    const connect = async () => {
+      if (stop.current) return
+      setStatus(tries.current ? 'retrying' : 'connecting')
+      let ticket
+      try { ticket = (await api(`/rooms/${r.id}/live/ticket`, { method: 'POST', key: keyFor(r), owner: true })).ticket } catch (e) {
+        if (e.status === 403 || e.status === 404) { setStatus('error'); return }
+        return retry()
+      }
+      const sock = new WebSocket(`${apiBase().replace(/^http/, 'ws')}/rooms/${r.id}/live/ws?t=${ticket}`)
+      ws.current = sock
+      sock.onopen = () => {
+        tries.current = 0
+        sock.send(JSON.stringify({ t: 'hello' }))
+        sock.send(JSON.stringify({ t: 'prefs', react: reactPrefs() }))
+        ping = setInterval(() => { try { sock.send('{"t":"ping"}') } catch { /* closing */ } }, 30000)
+      }
+      sock.onmessage = (ev) => {
+        let m
+        try { m = JSON.parse(ev.data) } catch { return }
+        if (m.t === 'welcome') { setInfo(m); setOnline(new Set(m.online || [])); setStatus('open') }
+        if (m.t === 'presence') setOnline(new Set(m.online || []))
+        if (m.t === 'closed') { stop.current = true; setStatus('ended') }
+        for (const fn of fns.current) fn(m)
+      }
+      sock.onclose = (ev) => {
+        clearInterval(ping)
+        if (ws.current === sock) ws.current = null
+        if (ev.code === 4000 || ev.code === 4001) { stop.current = true; setStatus('ended'); return }
+        retry()
+      }
+    }
+    const retry = () => {
+      if (stop.current) return
+      tries.current++
+      setStatus('retrying')
+      timer = setTimeout(connect, Math.min(10000, 800 * 2 ** Math.min(tries.current, 4)))
+    }
+    connect()
+    return () => { stop.current = true; clearTimeout(timer); clearInterval(ping); try { ws.current?.close(1000, 'bye') } catch { /* closed */ } }
+  }, [r.id])
+  const send = (m) => { if (ws.current?.readyState === 1) { ws.current.send(JSON.stringify(m)); return true } return false }
+  const listen = (fn) => { fns.current.add(fn); return () => fns.current.delete(fn) }
+  return { status, info, online, send, listen }
+}
