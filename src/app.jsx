@@ -236,7 +236,7 @@ function App() {
   } else if (view.name === 'quest') {
     screen = <QuestView chars={chars} throwOn={throwOn} startRun={!!view.run} startForge={!!view.forge} onBack={() => setView({ name: 'home' })} />
   } else if (view.name === 'live' && roomById(view.roomId)) {
-    screen = <LiveBoard room={roomById(view.roomId)} onExit={() => setView(roomById(view.roomId)?.dmKey || roomById(view.roomId)?.initKey ? { name: 'init', roomId: view.roomId } : { name: 'home' })} />
+    screen = <LiveBoard room={roomById(view.roomId)} chars={chars} onSaveChar={(next) => update(next)} onExit={() => setView(roomById(view.roomId)?.dmKey || roomById(view.roomId)?.initKey ? { name: 'init', roomId: view.roomId } : { name: 'home' })} />
   } else if (view.name === 'admin') {
     screen = <AdminView onBack={() => { history.replaceState(null, '', location.pathname); setView({ name: 'home' }) }} />
   } else if (view.name === 'dm' && roomById(view.roomId)) {

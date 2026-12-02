@@ -284,9 +284,10 @@ import { ReactionAsk, ResourceRow, ResourceSheet, ReactionPrefs, OptionSheet, Me
 import { turnActions, costText } from '../turn-actions.js'
 import { SpellSheet } from './spell-sheet.jsx'
 import { mineFn } from './live.js'
+import { LiveEnd } from './live-end.jsx'
 
 /** A fight on the board. `start`: a ready fight state (the training run builds its own); `run`: the end screen only goes back, with the final state. */
-export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext, live }) {
+export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext, live, ended, chars, onSaveChar, onDmPatch }) {
   const [s, setS] = useState(() => start || startChallenge(c, { ch })) // the rules' state (always up to date)
   const [view, setView] = useState(s) // what the board shows: catches up with s as the animations play
   const [busy, setBusy] = useState(false)
@@ -331,9 +332,9 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
   const mine = live ? mineFn(live.info, live.online) : null
   const lastHero = useRef((mine && players(s).find(mine) || players(s)[0]).id)
   const cur = current(s)
-  if (!isAI(cur) && (!mine || mine(cur))) lastHero.current = cur.id
+  if (mine ? mine(cur) : !isAI(cur)) lastHero.current = cur.id
   const me = s.units[lastHero.current] // the hero whose buttons show (the one playing, or the last one who did)
-  const myTurn = !s.over && !isAI(cur) && !rolling && !busy && (!mine || mine(cur))
+  const myTurn = !s.over && !ended && (mine ? mine(cur) : !isAI(cur)) && !rolling && !busy
   const tip = tips[0] || null
   const v = useMemo(() => makeView(s.board), [s.board.w, s.board.h])
   const bridge = useMemo(() => new Set(s.board.bridge || []), [s.board])
@@ -659,7 +660,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
 
   /** A DM's change: applied at once, shown like any other event; only between turns of the monsters. */
   const doDm = (op, close) => {
-    if (busy || isAI(cur)) { setMsg('Wait until the monsters finish their turn'); return }
+    if (busy || (isAI(cur) && !cur.dm)) { setMsg('Wait until the monsters finish their turn'); return }
     if (live) { live.send({ t: 'dm', op }); setMsg(null); if (close) setDmCard(null); return }
     try { const r = dmEdit(s, op); setS(r.state); enqueue(r.events, r.state); setMsg(null); if (close) setDmCard(null) } catch (e) { setMsg(e.message) }
   }
@@ -1026,7 +1027,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
       <GameIcon id="board.disengage" size={22} /><span>Disengage</span><small>safe exit</small>{canBonusMove && <i className="act-badge">bonus</i>}
     </Act>) })
   // class features (shown) and the basic actions (behind More): costs on the button, what it does on a long press
-  const meU = cur.side === 'hero' && !isAI(cur) ? cur : s.units[me.id]
+  const meU = myTurn ? cur : s.units[me.id]
   for (const x of turnActions(s, meU)) {
     const on = mode === `cls:${x.id}` || !!x.on
     acts.push({ key: `cls:${x.id}`, rare: x.group === 'basic', on, node: (
@@ -1067,7 +1068,8 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
         <button className="icon-btn" onClick={() => setHelpOpen(true)} aria-label="How to play">?</button>
       </header>
 
-      {live && <p className={`live-bar${live.status === 'open' ? '' : ' off'}`} role="status" aria-label="Who is connected"><span className="live-dot" aria-hidden />{live.status === 'open' ? 'Live' : 'Reconnecting…'} · {[...players(s).filter((u) => u.charId && live.online.has(u.charId)).map((u) => u.name), ...(live.info?.role === 'dm' ? ['you (DM)'] : [])].join(', ') || 'just you'}</p>}
+      {live && <p className={`live-bar${live.status === 'open' ? '' : ' off'}`} role="status" aria-label="Who is connected"><span className="live-dot" aria-hidden />{live.status === 'open' ? 'Live' : live.status === 'ended' ? 'Ended' : 'Reconnecting…'} · {[...players(s).filter((u) => u.charId && live.online.has(u.charId)).map((u) => u.name), ...(live.info?.role === 'dm' ? ['you (DM)'] : [])].join(', ') || 'just you'}
+        {live.info?.role === 'dm' && !s.over && !ended && !myTurn && !(isAI(cur) && !cur.dm) && <button className="btn ghost small skip-btn" onClick={() => { if (confirm(`End ${cur.name}'s turn?`)) live.send({ t: 'skip' }) }}>Skip {cur.name}'s turn</button>}</p>}
       <ol className="fight-order" aria-label="Fight order" tabIndex={0}>
         {order.map((u) => (
           <li key={u.id} className={`${u.side}${u.ai ? ' helper' : ''}${u.id === curV.id && !V.over ? ' now' : ''}${alive(u) ? '' : ' down'}`}>
@@ -1177,7 +1179,8 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
         </Sheet>
       )}
 
-      {dmCard && s.units[dmCard] && <DmCard u={s.units[dmCard]} onEdit={doDm} onMove={() => { setDmMove(dmCard); setDmCard(null) }} onClose={() => setDmCard(null)} />}
+      {dmCard && s.units[dmCard] && <DmCard u={s.units[dmCard]} onEdit={doDm} onMove={() => { setDmMove(dmCard); setDmCard(null) }} onClose={() => setDmCard(null)}
+        onTake={live && isAI(s.units[dmCard]) ? (on) => { live.send({ t: 'take', id: dmCard, on }); setDmCard(null) } : null} />}
       {dmAdd && <DmAdd onAdd={(id) => { doDm({ op: 'add', monster: id }); setDmAdd(false) }} onClose={() => setDmAdd(false)} />}
       {info && s.units[info] && (() => { const u = s.units[info]; return (
         <div className="tip-bubble unit-card" role="dialog" aria-label={u.name}>
@@ -1188,7 +1191,8 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
           <button className="btn ghost" onClick={() => setInfo(null)}>Close</button>
         </div>
       ) })()}
-      {s.over && showOver && (
+      {live && ((s.over && showOver) || ended) && <LiveEnd s={s} live={live} ended={ended} chars={chars} onSaveChar={onSaveChar} onDmPatch={onDmPatch} onExit={onExit} />}
+      {!live && s.over && showOver && (
         <div className="board-over" role="dialog" aria-label={s.over === 'win' ? 'Victory' : 'Defeated'}>
           <h2>{s.over === 'win' ? 'Victory!' : 'Defeated'}</h2>
           {!run && <p className="quest-stars big" aria-label={`${stars} of 3 stars`}>{[1, 2, 3].map((n) => <span key={n} className={n <= stars ? 'on' : ''} style={{ animationDelay: `${n * 0.25}s` }}>★</span>)}</p>}

@@ -11,7 +11,7 @@ export const liveStatus = (r) => api(`/rooms/${r.id}/live`, { key: keyFor(r) })
 export const endLive = (r) => api(`/rooms/${r.id}/live`, { method: 'DELETE', key: runKey(r) })
 
 /** Is this unit mine to play? (my character, or the DM's for heroes whose player isn't here) */
-export const mineFn = (info, online) => (u) => !!u && u.side === 'hero' && !u.ai && (!!(u.charId && info?.chars?.includes(u.charId)) || (info?.role === 'dm' && !(u.charId && online.has(u.charId))))
+export const mineFn = (info, online) => (u) => !!u && (u.dm ? info?.role === 'dm' : u.side === 'hero' && !u.ai && (!!(u.charId && info?.chars?.includes(u.charId)) || (info?.role === 'dm' && !(u.charId && online.has(u.charId)))))
 
 /**
  * A live connection to the group's board fight. Returns { status, info (the welcome), online, send, listen }.

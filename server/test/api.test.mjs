@@ -22,11 +22,14 @@ before(async () => {
 after(() => { try { if (WIN) execSync(`taskkill /pid ${dev.pid} /T /F`, { stdio: 'ignore' }); else process.kill(-dev.pid) } catch {} })
 
 const key = () => Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString('base64url')
+let roomsMade = 0
 const call = async (path, { method = 'GET', auth, owner, body, origin } = {}) => {
   const headers = { 'Content-Type': 'application/json' }
   if (auth) headers.Authorization = `Bearer ${auth}`
   if (owner) headers['X-Owner'] = owner
   if (origin) headers.Origin = origin
+  // the tests make more groups than one client may in an hour (10): each from its own address
+  if (path === '/rooms' && method === 'POST') headers['CF-Connecting-IP'] = `10.9.0.${++roomsMade}`
   const r = await fetch(API + path, { method, headers, body: body ? JSON.stringify(body) : undefined })
   return { status: r.status, body: await r.json().catch(() => null), headers: r.headers }
 }

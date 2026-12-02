@@ -22,7 +22,9 @@ export const slim = (state) => ({ ...state, log: (state.log || []).slice(-LOG_KE
 
 /** Who may act for this unit now. who = { role: 'dm' | 'player', chars: [charId…] }; online = charIds with a phone connected. */
 export function controls(room, who, u, online = new Set()) {
-  if (!u || isAI(u)) return false
+  if (!u) return false
+  if (u.dm) return who.role === 'dm' // a creature the DM took over
+  if (isAI(u)) return false
   if (u.charId && (who.chars || []).includes(u.charId)) return true
   return who.role === 'dm' && !(u.charId && online.has(u.charId))
 }
@@ -31,7 +33,7 @@ export function controls(room, who, u, online = new Set()) {
 const answerer = (u, online) => (u?.charId && online.has(u.charId) ? { chars: [u.charId] } : 'dm')
 
 /**
- * One message from a phone (Error 0x80070006: The handle is invalid.: forge-core's dmEdit for the DM tools). Returns { out: [{ to, msg }] } and changes `room` in place.
+ * One message from a phone (`edit`: forge-core's dmEdit for the DM tools). Returns { out: [{ to, msg }] } and changes `room` in place.
  * to: 'all' | 'me' | 'dm' | { chars: [...] }.
  */
 export function handle(room, who, msg, { online = new Set(), now = Date.now(), edit = null } = {}) {
@@ -64,9 +66,28 @@ export function handle(room, who, msg, { online = new Set(), now = Date.now(), e
     room.pending = null
     return step(room, p.intent, { ...p.react, [p.ask.key]: !!msg.yes }, { online, now, out, ai: p.ai })
   }
+  if (msg.t === 'skip') {
+    // the DM ends the turn of someone who isn't there or takes too long
+    if (who.role !== 'dm') return err('DM only')
+    if (room.pending) return err('Waiting for a reaction')
+    const cur = current(room.state)
+    if (roomPlays(cur)) return err('The monsters play by themselves')
+    return step(room, { t: 'end', id: cur.id }, {}, { online, now, out })
+  }
+  if (msg.t === 'take') {
+    // the DM plays a creature (or gives it back to the room's AI)
+    if (who.role !== 'dm') return err('DM only')
+    const u = room.state.units[msg.id]
+    if (!u || !isAI(u)) return err('Only creatures and helpers')
+    if (msg.on) u.dm = true; else delete u.dm
+    room.seq++
+    out.push({ to: 'all', msg: { t: 'events', seq: room.seq, events: [{ t: 'dm', id: u.id, text: msg.on ? `DM: the DM plays ${u.name}` : `DM: ${u.name} plays by itself again` }], state: slim(room.state) } })
+    if (!room.pending && !room.over) runAI(room, { online, now, out })
+    return { out }
+  }
   if (msg.t === 'dm') {
     if (who.role !== 'dm') return err('DM only')
-    if (room.pending || isAI(current(room.state))) return err('Wait until the monsters finish their turn')
+    if (room.pending || roomPlays(current(room.state))) return err('Wait until the monsters finish their turn')
     try {
       if (!edit) throw new Error('No DM tools here')
       const r = edit(room.state, msg.op) // forge-core's dmEdit, passed in by the caller
@@ -111,7 +132,7 @@ function step(room, intent, react, { online, now, out, ai = false }) {
 }
 
 function runAI(room, { online, now, out }) {
-  for (let i = 0; i < MAX_AI_STEPS && !room.over && !room.pending && isAI(current(room.state)); i++) {
+  for (let i = 0; i < MAX_AI_STEPS && !room.over && !room.pending && roomPlays(current(room.state)); i++) {
     const intent = nextIntent(room.state)
     step1(room, intent, { online, now, out })
   }
@@ -149,3 +170,6 @@ function cleanPrefs(p) {
   for (const k of ['oa', 'shield', 'uncanny', 'deflect']) if (PREF.has(p?.[k])) o[k] = p[k]
   return o
 }
+
+/** A unit the room plays itself: monsters and helpers, unless the DM took it over. */
+export const roomPlays = (u) => !!u && isAI(u) && !u.dm

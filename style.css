@@ -1236,3 +1236,8 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .fight-banner.live { text-decoration: none; color: inherit; }
 .live-go { gap: 8px; margin: 8px 0; }
 .live-go a.btn { text-decoration: none; text-align: center; }
+.live-end { max-height: 80dvh; overflow-y: auto; }
+.live-end .live-save { text-align: left; border-top: 1px solid rgba(255,255,255,.1); padding: 8px 0; }
+.live-end ul { margin: 4px 0 8px; padding-left: 18px; }
+.live-end .ok-line { color: #8fe38a; margin: 4px 0; }
+.skip-btn { margin-left: auto; min-height: 30px; padding: 2px 10px; }

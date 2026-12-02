@@ -544,10 +544,10 @@ function StatBlock({ m, c, targets, hit }) {
 }
 
 /** A live board fight (co-op): joins the group's room and shows the board when the room says hello. */
-export function LiveBoard({ room, onExit }) {
+export function LiveBoard({ room, chars, onSaveChar, onExit }) {
   const live = useLive(room)
   const c = { id: 'table', n: 0, title: room.name || "The table's fight", blurb: '', teaches: [], heroes: [], tips: [], starRules: ['Win'], stars: (s) => (s.over === 'win' ? 1 : 0), noRecord: true }
-  if (live.status === 'ended' || live.status === 'error' || !live.info) return (
+  if (live.status === 'error' || !live.info) return (
     <main className="init-page live-wait">
       <header className="char-top"><button className="icon-btn" onClick={onExit} aria-label="Back">‹</button><div className="grow"><h1>The board fight</h1><p className="muted small">{room.name}</p></div></header>
       <div className="empty">
@@ -557,5 +557,7 @@ export function LiveBoard({ room, onExit }) {
       </div>
     </main>
   )
-  return <Board key="live" start={live.info.state} live={live} dm={live.info.role === 'dm'} c={c} onExit={onExit} />
+  // when the fight ends (or the DM ends it) the board stays, with what goes back to the sheets
+  return <Board key="live" start={live.info.state} live={live} ended={live.status === 'ended'} dm={live.info.role === 'dm'} c={c} onExit={onExit}
+    chars={chars} onSaveChar={onSaveChar} onDmPatch={(charId, state) => runnerPatch(room, charId, state)} />
 }

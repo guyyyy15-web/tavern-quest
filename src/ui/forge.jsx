@@ -128,11 +128,12 @@ function ForgeEditor({ plan, mine, msg, onBack, onSave, onPlay }) {
 }
 
 /** The DM's card for one creature during a fight: HP, conditions, move, remove. */
-export function DmCard({ u, onEdit, onMove, onClose }) {
+export function DmCard({ u, onEdit, onMove, onClose, onTake }) {
   const conds = [['prone', 'Prone'], ['restrained', 'Restrained'], ['paralyzed', 'Paralyzed'], ['blessed', 'Blessed'], ['marked', 'Marked']]
   return (
     <Sheet title={`DM: ${u.name}`} onClose={onClose}>
       <p>{u.hp}/{u.maxHp} HP · AC {u.ac}</p>
+      {onTake && <button className={`btn wide${u.dm ? '' : ' primary'}`} onClick={() => onTake(!u.dm)}>{u.dm ? '🤖 Let it play by itself' : '🎮 I play this one'}</button>}
       <div className="dm-hpbar">
         {[-10, -5, -1, 1, 5, 10].map((d) => <button key={d} className="btn" onClick={() => onEdit({ op: 'hp', id: u.id, delta: d })}>{d > 0 ? `+${d}` : d}</button>)}
       </div>

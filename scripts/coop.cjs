@@ -65,6 +65,8 @@ const call = async (p, { method = 'GET', k, owner, body } = {}) => {
       }, [API, rooms, owner])
       const p = await ctx.newPage(); const errors = []
       p.on('pageerror', (e) => errors.push(e.message)); p.on('dialog', (d) => d.accept())
+      // a player's phone has their hero (restored from the cloud: same id as in the group)
+      if (name !== 'DM') { await p.goto(`http://localhost:${PORT}/#/restore/${owner}`); await p.waitForSelector(`.char-card:has-text("${name}")`, { timeout: 15000 }) }
       await p.goto(`http://localhost:${PORT}/#/live/${room.id}`)
       return { name, ctx, p, errors }
     }
@@ -106,10 +108,46 @@ const call = async (p, { method = 'GET', k, owner, body } = {}) => {
     ok(await B2.waitForSelector('svg.board', { timeout: 20000 }).then(() => true).catch(() => false), 'Wren comes back to the fight')
     ok(await until(async () => (await roundOf(B2)) === (await roundOf(DM)), 8000), `same round on both phones: ${await roundOf(B2)}`)
     await B2.screenshot({ path: path.join(shots, 'coop-3-back.png') })
-    // the DM ends it: everyone's board says so
+    // the DM's tools: −5 HP on Aria (something to save at the end), then the DM takes over a goblin
+    const dmTools = async () => { if (!(await DM.p.isVisible('.dm-bar'))) await DM.p.click('button[aria-label="DM tools"]') }
+    await until(async () => !(await DM.p.locator('.board-msg').filter({ hasText: 'Wait until' }).count()) && (await endOn(A) || await endOn(B2 && { p: B2 }) || await endOn(DM)), 15000)
+    await dmTools()
+    await DM.p.locator('.token.hero[aria-label^="Aria"]').dispatchEvent('click')
+    await DM.p.waitForSelector('.sheet:has-text("DM: Aria")')
+    const hpA = Number((await DM.p.textContent('.sheet p')).match(/^(\d+)/)[1])
+    const dHp = hpA > 1 ? -1 : 1
+    await DM.p.click(`.dm-hpbar button:text-is("${dHp > 0 ? '+1' : '-1'}")`)
+    ok(await until(async () => (await A.p.locator(`.token.hero[aria-label^="Aria (hero), ${hpA + dHp} of"]`).count()) > 0, 8000), `the DM's change on Aria shows on Aria's phone (${hpA} → ${hpA + dHp})`)
+    await DM.p.click('.sheet-head button[aria-label="Close"]').catch(() => {})
+    await DM.p.locator('.token.enemy').first().dispatchEvent('click')
+    await DM.p.click('.sheet button:has-text("I play this one")')
+    ok(await until(async () => /the DM plays Goblin/i.test(await DM.p.textContent('body')), 8000), 'the DM takes over a goblin')
+    // play on until the goblin's turn: then the DM's phone acts for it
+    let dmTurn = false
+    for (let i = 0; i < 8 && !dmTurn; i++) {
+      await until(async () => (await endOn(A)) || (await endOn({ p: B2 })) || (await endOn(DM)), 15000)
+      if (await endOn(DM)) { dmTurn = true; break }
+      const who = (await endOn(A)) ? A.p : B2
+      const seq0 = await turnName(); await who.click('.act.end'); await until(async () => (await turnName()) > seq0, 8000)
+    }
+    ok(dmTurn && /Goblin/.test(await DM.p.textContent('.board-title small')), `the goblin's turn waits for the DM: ${await DM.p.textContent('.board-title small')}`)
+    await DM.p.screenshot({ path: path.join(shots, 'coop-4-dm-goblin.png') })
+    if (dmTurn) { const seq0 = await turnName(); await DM.p.click('.act.end'); ok(await until(async () => (await turnName()) > seq0, 8000), 'the DM ends the goblin\'s turn') }
+    // the DM skips a player's turn
+    await until(async () => (await DM.p.locator('.skip-btn').count()) > 0, 15000)
+    const seqS = await turnName()
+    await DM.p.click('.skip-btn')
+    ok(await until(async () => (await turnName()) > seqS, 8000), "the DM skips a player's turn")
+    // the DM ends it: each player saves what changed to their own sheet
     await call(`/rooms/${room.id}/live`, { method: 'DELETE', k: g.dmKey })
-    ok(await until(async () => /board fight is over/i.test(await A.p.textContent('body')), 8000), "the DM ends the fight: Aria's phone says it's over")
+    ok(await until(async () => /DM ended the fight/i.test(await A.p.textContent('body')), 8000), "the DM ends the fight: Aria's phone says so")
     ok(!(await call(`/rooms/${room.id}/live`, { k: g.playerKey })).open, 'no live fight left')
+    await A.p.screenshot({ path: path.join(shots, 'coop-5-end.png') })
+    const hpNow = Number((await A.p.textContent('.live-end')).match(/HP \d+ → (\d+)/)?.[1])
+    ok(Number.isInteger(hpNow) && hpNow < aria.state.hp, `Aria's end card lists her HP: ${aria.state.hp} → ${hpNow}`)
+    await A.p.click('.live-end button:has-text("Save to Aria")')
+    ok(await until(() => A.p.isVisible('.live-end :text("Saved to the sheet")'), 5000), 'saved to the sheet')
+    ok(await until(async () => (await call(`/rooms/${room.id}/characters/${aria.id}`, { k: g.playerKey, owner: ownA })).data.state.hp === hpNow, 10000), "Aria's sheet on the server has the new HP")
     for (const x of all) ok(x.errors.length === 0, `${x.name}: no page errors ${x.errors.join(' | ').slice(0, 300)}`)
   } catch (e) { ok(false, e.stack || e.message) } finally { try { await b?.close() } catch {} stop() }
   console.log(fails ? `\n${fails} failed` : '\nco-op: all passed'); process.exit(fails ? 1 : 0)
