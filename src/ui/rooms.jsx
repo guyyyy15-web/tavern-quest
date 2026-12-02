@@ -76,12 +76,15 @@ export function NewRoomSheet({ onClose, onCreated }) {
 }
 
 /** Home: the groups this phone knows, with my characters in each and the rest of the party. */
+import { LiveJoin, StartBoardFight } from './live-ui.jsx'
+
 export function RoomsSection({ chars, renderChar, onDm, onInit, onNewInRoom, onBring, joined, onGone }) {
   const [rooms, setRooms] = useState(listRooms)
   const [party, setParty] = useState({})
   const [share, setShare] = useState(null)
   const [create, setCreate] = useState(false)
   const [bring, setBring] = useState(null)
+  const [startFor, setStartFor] = useState(null) // the DM starts a board fight for this table
   useEffect(() => {
     let live = true
     for (const r of rooms) fetchRoom(r, false).then((j) => live && setParty((p) => ({ ...p, [r.id]: j.characters }))).catch((e) => { if (live && e.status === 404) { forgetRoom(r.id); setRooms(listRooms()) } }) // deleted by its DM
@@ -105,6 +108,7 @@ export function RoomsSection({ chars, renderChar, onDm, onInit, onNewInRoom, onB
               <button className="btn small ghost" onClick={() => setShare(r)} aria-label={`Links for ${r.name}`}>Links</button>
             </div>
             {joined === r.id && <p className="ok-line small" role="status">You joined {r.name}.</p>}
+            <LiveJoin room={r} canStart={!!(r.dmKey || r.initKey)} onStart={() => setStartFor(r)} />
             {own.length > 0 && <ul className="char-list">{own.map(renderChar)}</ul>}
             {others.length > 0 && <p className="muted small party-line">Also here: {others.map((p) => `${p.name} (${p.level})`).join(', ')}</p>}
             {r.playerKey && (
@@ -116,6 +120,7 @@ export function RoomsSection({ chars, renderChar, onDm, onInit, onNewInRoom, onB
           </div>
         )
       })}
+      {startFor && <StartBoardFight room={startFor} onClose={() => setStartFor(null)} />}
       {share && <ShareLinks room={share} onClose={() => setShare(null)} onGone={(r) => { setRooms(listRooms()); onGone?.(r) }} />}
       {create && <NewRoomSheet onClose={() => setCreate(false)} onCreated={(r) => { setCreate(false); setRooms(listRooms()); setShare(r) }} />}
       {bring && (

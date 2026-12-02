@@ -7,14 +7,18 @@ import { heroUnit, monsterUnit, newFight, SIZES, alive, cellsOf, current } from 
 import { derive } from './engine/engine.js'
 import { avatarLook } from './engine/avatar.js'
 import { CHALLENGES, READY_HEROES } from './challenges.js'
+import { MAP_TEMPLATES } from './content/map-templates.js'
 import { battleMap, levelUp, newRun } from './run-core.js'
 
 export const THEMES = ['woods', 'goblins', 'bandits', 'dead', 'kobolds']
 /** Maps a DM can fight on: every quest's map, and a fresh random one per theme. */
 export const MAPS = [
-  ...CHALLENGES.map((c) => ({ id: `quest:${c.id}`, name: `Quest ${c.n}: ${c.title}` })),
-  ...THEMES.map((t) => ({ id: `random:${t}`, name: `A random map (${t})` })),
+  ...MAP_TEMPLATES.map((m) => ({ id: `map:${m.id}`, name: m.name, blurb: m.blurb, group: 'Ready maps' })),
+  ...CHALLENGES.map((c) => ({ id: `quest:${c.id}`, name: `Quest ${c.n}: ${c.title}`, group: 'Quest maps' })),
+  ...THEMES.map((t) => ({ id: `random:${t}`, name: `A random map (${t})`, group: 'Random' })),
 ]
+/** The board of a map without creatures (the pickers draw it small). */
+export const mapPreview = (mapId) => boardFor(mapId, 7)
 /** Creatures to pick from: the SRD bestiary with attacks the board can play, by name. */
 export const findCreatures = (q, max = 30) => {
   const s = q.trim().toLowerCase()
@@ -24,6 +28,7 @@ const clone = (o) => JSON.parse(JSON.stringify(o))
 
 /** A board for a map id. */
 export function boardFor(mapId, seed = 1, sizes = [], heroes = 1) {
+  if (mapId.startsWith('map:')) { const m = MAP_TEMPLATES.find((x) => `map:${x.id}` === mapId); if (m) return clone(m.board) }
   if (mapId.startsWith('quest:')) { const c = CHALLENGES.find((x) => `quest:${x.id}` === mapId); return clone(c.board) }
   const theme = mapId.split(':')[1] || 'woods'
   return battleMap(newRun({ seed, heroes: [] }), { id: `forge-${seed}`, stage: 5, kind: 'fight' }, theme, Math.max(1, sizes.length), heroes, sizes).board

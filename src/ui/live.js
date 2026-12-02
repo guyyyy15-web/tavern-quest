@@ -2,7 +2,8 @@
 // WebSocket connection with a one-time ticket that reconnects by itself. The room (server/src/fight-room.js) runs
 // the rules; the board sends intents and plays the events it gets back.
 import { useEffect, useRef, useState } from 'react'
-import { api, apiBase, runKey } from './sync.js'
+import { api, apiBase, runKey, fetchRoom } from './sync.js'
+import { buildFight } from '../forge-core.js'
 import { reactPrefs } from './turn-panel.jsx'
 
 const keyFor = (r) => runKey(r) || r.playerKey
@@ -68,4 +69,34 @@ export function useLive(r) {
   const send = (m) => { if (ws.current?.readyState === 1) { ws.current.send(JSON.stringify(m)); return true } return false }
   const listen = (fn) => { fns.current.add(fn); return () => fns.current.delete(fn) }
   return { status, info, online, send, listen }
+}
+
+/** Is a board fight on in this group? Polled every 15 s while the page is visible: { open, over, round, online, dm } or null. */
+export function useLiveStatus(r, ms = 15000) {
+  const [st, setSt] = useState(null)
+  useEffect(() => {
+    if (!r) return
+    let on = true
+    const load = () => { if (!document.hidden) liveStatus(r).then((j) => on && setSt(j)).catch(() => {}) }
+    load()
+    const i = setInterval(load, ms)
+    const vis = () => { if (!document.hidden) load() }
+    document.addEventListener('visibilitychange', vis)
+    return () => { on = false; clearInterval(i); document.removeEventListener('visibilitychange', vis) }
+  }, [r?.id])
+  return st
+}
+
+/**
+ * The DM starts a board fight for the table: the party's characters (as saved in the group) and these creatures on
+ * this map; every player then joins from their own phone. Opens the board on this phone.
+ */
+export async function startTableFight(r, { mapId, creatures }) {
+  const j = await fetchRoom(r, 'run')
+  const heroes = (j.characters || []).filter((c) => c.data && !c.data.draft && c.data.classId).map((c) => ({ ch: { ...c.data, id: c.id } }))
+  if (!heroes.length) throw new Error('No heroes at this table yet: players bring their characters first')
+  if (!creatures?.length) throw new Error('Add at least one creature')
+  const state = buildFight({ mapId, heroes, creatures })
+  await openLive(r, state, r.name)
+  location.hash = `#/live/${r.id}`
 }

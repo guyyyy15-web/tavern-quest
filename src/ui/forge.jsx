@@ -9,15 +9,18 @@ import { getSetting, setSetting } from './store.js'
 import { Sheet } from './common.jsx'
 import { Board } from './quest.jsx'
 import { useBack } from './back.js'
+import { LiveWithTable } from './live-ui.jsx'
+import { MapPicker } from './map-picker.jsx'
 
 const READY = Object.keys(READY_HEROES).filter((k) => !/\d$/.test(k)).map((k) => ({ id: k, ch: READY_HEROES[k]() }))
-const newPlan = () => ({ id: `f${Date.now().toString(36)}`, name: 'My fight', mapId: MAPS[MAPS.length - 5].id, heroes: [{ ready: 'bryn', level: 3 }, { ready: 'mira', level: 3 }], creatures: [{ id: 'goblin-warrior', count: 3 }] })
+const newPlan = () => ({ id: `f${Date.now().toString(36)}`, name: 'My fight', mapId: 'map:clearing', heroes: [{ ready: 'bryn', level: 3 }, { ready: 'mira', level: 3 }], creatures: [{ id: 'goblin-warrior', count: 3 }] })
 
 export function ForgeView({ chars, throwOn, onBack }) {
   const [fights, setFightsState] = useState(() => getSetting('fights', []))
   const [edit, setEdit] = useState(null) // a plan being edited
   const [play, setPlay] = useState(null) // { plan, state, key }
   const [msg, setMsg] = useState(null)
+  const [liveFor, setLiveFor] = useState(null) // a plan to play live with one of your tables
   const setFights = (l) => { setFightsState(l); setSetting('fights', l) }
   const mine = (chars || []).filter((c) => !c.draft && c.classId)
   useBack(() => setPlay(null), !!play)
@@ -38,15 +41,16 @@ export function ForgeView({ chars, throwOn, onBack }) {
   }
   if (edit) return <ForgeEditor plan={edit} mine={mine} msg={msg} onBack={() => setEdit(null)}
     onSave={(p) => { setFights([p, ...fights.filter((f) => f.id !== p.id)]); setEdit(null) }}
-    onPlay={(p) => { setFights([p, ...fights.filter((f) => f.id !== p.id)]); start(p) }} />
+    onPlay={(p) => { setFights([p, ...fights.filter((f) => f.id !== p.id)]); start(p) }}
+    onLive={(p) => { setFights([p, ...fights.filter((f) => f.id !== p.id)]); setEdit(null); setLiveFor(p) }} />
 
   return (
     <main className="forge">
       <header className="char-top quest-top">
         <button className="icon-btn" onClick={onBack} aria-label="Back to the quests">‹</button>
-        <h1>DM: build a fight</h1>
+        <h1>DM: fights</h1>
       </header>
-      <p className="muted">Pick a map, the heroes and any creatures from the SRD, then play it. During the fight, the 🛠 button lets you change HP and conditions, move, add or remove creatures.</p>
+      <p className="muted">Build a fight: a map, heroes and creatures from the SRD. <b>Play</b> runs it on this screen (you play everyone). <b>Live</b> puts it on the board for one of your tables: the players join from their own phones with their own heroes. During a fight, 🛠 changes HP and conditions, moves, adds or removes creatures.</p>
       <button className="btn primary wide" onClick={() => setEdit(newPlan())}>+ A new fight</button>
       {msg && <p className="board-msg" role="alert">{msg}</p>}
       <ul className="forge-list">
@@ -54,7 +58,8 @@ export function ForgeView({ chars, throwOn, onBack }) {
           <li key={f.id}>
             <div><strong>{f.name}</strong><small className="muted">{MAPS.find((m) => m.id === f.mapId)?.name} · {f.creatures.map((c) => `${c.count}× ${monsterById(c.id)?.name}`).join(', ')}</small></div>
             <div className="forge-actions">
-              <button className="btn" onClick={() => start(f)}>Play</button>
+              <button className="btn" onClick={() => start(f)} aria-label={`Play ${f.name} on this screen`}>Play</button>
+              <button className="btn primary" onClick={() => setLiveFor(f)} aria-label={`Play ${f.name} live with a table`}>▦ Live</button>
               <button className="btn ghost" onClick={() => setEdit(f)} aria-label={`Edit ${f.name}`}>Edit</button>
               <button className="btn ghost" onClick={() => setFights(fights.filter((x) => x.id !== f.id))} aria-label={`Delete ${f.name}`}>✕</button>
             </div>
@@ -62,11 +67,12 @@ export function ForgeView({ chars, throwOn, onBack }) {
         ))}
         {!fights.length && <li className="muted small">No saved fights yet.</li>}
       </ul>
+      {liveFor && <LiveWithTable plan={{ mapId: liveFor.mapId, creatures: liveFor.creatures }} onClose={() => setLiveFor(null)} />}
     </main>
   )
 }
 
-function ForgeEditor({ plan, mine, msg, onBack, onSave, onPlay }) {
+function ForgeEditor({ plan, mine, msg, onBack, onSave, onPlay, onLive }) {
   const [p, setP] = useState(plan)
   const [q, setQ] = useState('')
   const set = (o) => setP({ ...p, ...o })
@@ -83,9 +89,7 @@ function ForgeEditor({ plan, mine, msg, onBack, onSave, onPlay }) {
         <h1>{plan.name === 'My fight' ? 'A new fight' : 'Edit the fight'}</h1>
       </header>
       <label className="field"><span className="muted small">Name</span><input className="input" value={p.name} onChange={(e) => set({ name: e.target.value.slice(0, 40) })} /></label>
-      <label className="field"><span className="muted small">Map</span>
-        <select className="input" value={p.mapId} onChange={(e) => set({ mapId: e.target.value })}>{MAPS.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
-      </label>
+      <MapPicker value={p.mapId} onChange={(mapId) => set({ mapId })} />
       <section className="forge-sec">
         <h2>Heroes</h2>
         {READY.map(({ id, ch }) => {
@@ -120,7 +124,8 @@ function ForgeEditor({ plan, mine, msg, onBack, onSave, onPlay }) {
       </section>
       {msg && <p className="board-msg" role="alert">{msg}</p>}
       <div className="forge-actions">
-        <button className="btn primary wide" onClick={() => onPlay(p)}>Save and play</button>
+        <button className="btn primary wide" onClick={() => onPlay(p)}>Save and play here</button>
+        <button className="btn primary wide" onClick={() => onLive(p)}>Save and play live with a table</button>
         <button className="btn wide" onClick={() => onSave(p)}>Save</button>
       </div>
     </main>

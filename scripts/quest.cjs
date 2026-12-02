@@ -156,7 +156,7 @@ async function playQuest(p, label, n, title) {
     const p = await ctx.newPage(); const errors = []; p.on('pageerror', (e) => errors.push(e.message))
     await p.goto(`http://127.0.0.1:${PORT}/`); await p.waitForSelector('.quest-entry')
     await shot(p, 'phone-0-home-play')
-    for (const [btn, sel] of [['DM: build a fight', '.forge'], ['Quests:', '.journey']]) {
+    for (const [btn, sel] of [['DM: fights', '.forge'], ['Quests:', '.journey']]) {
       await p.click(`.quest-entry button:has-text("${btn}")`)
       ok(await p.waitForSelector(sel, { timeout: 8000 }).then(() => true).catch(() => false), `home: "${btn}" opens its screen`)
       await p.goBack(); ok(await p.waitForSelector('.quest-entry', { timeout: 5000 }).then(() => true).catch(() => false), `home: Back from "${btn}" → home`)

@@ -1,6 +1,6 @@
 // Offline: the app's own files are cached on install; fonts are cached the first time they load.
 // VERSION is set by `npm run build` from the files' content, so a release replaces the old cache.
-const VERSION = 'tq-9168cc1dfa'
+const VERSION = 'tq-be3a910799'
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'dice3d.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'join.html', 'dm.html', 'initiative.html', ...['step1', 'step2', 'step-stone', 'slash1', 'slash2', 'hit-armor', 'hit-flesh', 'bite', 'thud', 'potion', 'coins', 'page', 'latch'].map((n) => `sounds/${n}.wav`)]
 const FONTS = 'tq-fonts'
 
