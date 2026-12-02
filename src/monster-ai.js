@@ -29,7 +29,7 @@ function heroSpells(s, u) {
   if (u.side !== 'hero' || !u.spells?.length) return null
   // Healing Word / Cure Wounds: a friend who is down, or under a third
   for (const sp of u.spells.filter((x) => x.kind === 'heal')) {
-    if (!hasSlot(u, sp.level) || !(sp.time === 'bonus' ? u.bonus : u.action)) continue
+    if (!hasSlot(u, sp.level) || u.slotUsed || !(sp.time === 'bonus' ? u.bonus : u.action)) continue
     const who = spellTargets(s, u, sp).map((id) => s.units[id]).filter((t) => t.hp === 0 || t.hp <= t.maxHp / 3)
     if (who.length) return { t: 'cast', id: u.id, spell: sp.id, target: who.sort((a, b) => a.hp - b.hp)[0].id }
   }
@@ -38,7 +38,7 @@ function heroSpells(s, u) {
   if (bless && !u.conc && u.action && u.slots > 1 && s.round <= 2 && friends(s, u).some((f) => !f.ai && gap(s, u, f) * FT <= 30)) return { t: 'cast', id: u.id, spell: 'bless' }
   // an area spell that catches two or more foes and no friend; Spirit Guardians when foes are close
   if (u.action) {
-    for (const sp of u.spells.filter((x) => x.kind === 'area' && hasSlot(u, x.level)).sort((a, b) => b.level - a.level)) {
+    for (const sp of u.spells.filter((x) => x.kind === 'area' && hasSlot(u, x.level) && !u.slotUsed).sort((a, b) => b.level - a.level)) {
       let pick = null, pv = 0
       for (const h of foes(s, u)) {
         if (sp.shape === 'sphere' && gap(s, u, h) * FT > sp.range) continue
@@ -49,7 +49,7 @@ function heroSpells(s, u) {
       if (pick) return { t: 'cast', id: u.id, spell: sp.id, at: pick }
     }
     const sg = u.spells.find((x) => x.kind === 'aura')
-    if (sg && !u.conc && hasSlot(u, sg.level) && foes(s, u).filter((h) => gap(s, u, h) <= 3).length >= 1) return { t: 'cast', id: u.id, spell: sg.id }
+    if (sg && !u.conc && hasSlot(u, sg.level) && !u.slotUsed && foes(s, u).filter((h) => gap(s, u, h) <= 3).length >= 1) return { t: 'cast', id: u.id, spell: sg.id }
   }
   // Hunter's Mark / Hex early, on the nearest foe in range
   const mark = u.spells.find((x) => x.kind === 'mark')
@@ -57,7 +57,7 @@ function heroSpells(s, u) {
   // a damage cantrip or Guiding Bolt when no weapon reaches
   if (u.action && !attackNow(s, u)) {
     for (const sp of u.spells.filter((x) => x.aim === 'foe' && x.kind !== 'mark' && x.time !== 'bonus').sort((a, b) => a.level - b.level)) {
-      if (sp.level > 0 && !hasSlot(u, sp.level)) continue
+      if (sp.level > 0 && (!hasSlot(u, sp.level) || u.slotUsed)) continue
       const t = spellTargets(s, u, sp)
       if (t.length) {
         const order = t.sort((a, b) => s.units[a].hp - s.units[b].hp)
@@ -81,6 +81,16 @@ export function nextIntent(s) {
   const nimble = u.traits?.includes('nimble-escape') || u.cunning
   const nextToFoe = them.some((h) => gap(s, u, h) === 1)
 
+  // Stunned or Paralyzed: nothing to do. Turned (Turn Undead): only moving away from the cleric
+  if (u.stunned || u.paralyzed) return end
+  if (u.turned) {
+    const from = s.units[u.turned.by] || them[0]
+    if (u.ft <= 0) return end
+    const c = best([...moves(s, u.id).keys()].map(parse), (c) => gap(s, u, from, c))
+    return c && key(c) !== key(u.pos) && gap(s, u, from, c) > gap(s, u, from) ? { t: 'move', id: u.id, to: c } : end
+  }
+  // grappled with no one to hit: try to break free
+  if (u.grappled && u.action && !them.some((h) => u.attacks.some((a) => canAttack(s, u, a, h).ok))) return { t: 'escape', id: u.id }
   if (u.fleeing) {
     if (u.ft <= 0) return end
     // the reachable square farthest from every foe, closest to an edge on a tie
@@ -208,6 +218,8 @@ export function playMonsterTurn(s, apply) {
     const intent = nextIntent(s)
     let r
     try { r = apply(s, intent) } catch { r = apply(s, { t: 'end', id: current(s).id }) }
+    // a hero's reaction set to Ask during the monsters' turn with no one to ask (tests, bots): take it
+    for (let k = 0; r.ask && k < 8; k++) { const react = { ...(r.react || {}), [r.ask.key]: true }; r = { ...apply(s, { ...intent, react }), react } }
     steps.push(r)
     s = r.state
     if (intent.t === 'end' || s.over) break

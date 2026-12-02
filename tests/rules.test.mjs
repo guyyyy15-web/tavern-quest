@@ -209,6 +209,8 @@ test('Mira: Bless adds 1d4 to her friends\' attacks, Healing Word brings a falle
   assert.equal(r.state.units[mira.id].slots, 2)
   // Bryn falls; Healing Word as a bonus action brings him back
   const s2 = JSON.parse(JSON.stringify(r.state)); s2.units.hero.hp = 0
+  assert.throws(() => apply(s2, { t: 'cast', id: mira.id, spell: 'healing-word', target: 'hero' }), /One spell slot a turn/) // 2024: one slot a turn
+  s2.units[mira.id].slotUsed = false // …so on her next turn
   r = apply(s2, { t: 'cast', id: mira.id, spell: 'healing-word', target: 'hero', faces: [3, 2] })
   assert.equal(r.state.units.hero.hp, 3 + 2 + 3, '2d4 + WIS')
   assert.ok(r.events.some((e) => e.t === 'heal' && e.up))

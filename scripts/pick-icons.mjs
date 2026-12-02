@@ -42,6 +42,8 @@ const WANT = {
   // general
   'board.tree': ['pine-tree'], 'board.thorns': ['thorny-vine'], 'board.dash': ['sprint'], 'board.heal': ['heart-plus'], 'board.quest': ['crossed-swords'],
   'board.log': ['log'], 'board.waves': ['waves'], 'board.disengage': ['dodge'], 'board.hound': ['hound'], 'board.map': ['treasure-map'], 'board.lock': ['padlock'], 'board.cave': ['mountain-cave'], 'board.ogre': ['ogre'], 'board.spider': ['spider-alt'], 'board.goblin': ['goblin-head'], 'board.bridge': ['wooden-sign'], 'board.flag': ['flying-flag'],
+  // class features and basic actions on the board (2026-12-02)
+  'board.rage': ['enrage'], 'board.aim': ['crosshair'], 'board.flurry': ['punch-blast'], 'board.dodge': ['dodge'], 'board.stun': ['knockout'], 'board.inspire': ['lyre'], 'board.spark': ['sparkles'], 'board.turn': ['sun-priest'], 'board.wild': ['paw'], 'board.shove': ['push'], 'board.grapple': ['grab'], 'board.jump': ['jump-across'], 'board.reaction': ['shield-reflect'], 'board.focus': ['meditation'], 'board.meta': ['magic-swirl'], 'board.pool': ['shining-heart'], 'board.hide': ['hood'],
   'spell.sacred-flame': ['candle-flame'], 'spell.guiding-bolt': ['sun'], 'spell.healing-word': ['healing'], 'spell.cure-wounds': ['glowing-hands'], 'spell.bless': ['holy-symbol'], 'spell.fire-bolt': ['fire-ray'],
   'ui.d20': ['dice-twenty-faces-twenty'], 'ui.feat': ['laurel-crown', 'laurels'], 'ui.subclass': ['crown', 'tied-scroll'], 'ui.spell': ['magic-swirl'], 'ui.pack': ['knapsack', 'backpack'], 'ui.gold': ['two-coins', 'coins'], 'ui.dm': ['dungeon-gate', 'scroll-quill'], 'ui.group': ['three-friends', 'team-idea'],
 }
