@@ -36,6 +36,19 @@ function heroSpells(s, u) {
   // Bless once, early, when friends are close
   const bless = u.spells.find((x) => x.kind === 'bless')
   if (bless && !u.conc && u.action && u.slots > 1 && s.round <= 2 && friends(s, u).some((f) => !f.ai && gap(s, u, f) * FT <= 30)) return { t: 'cast', id: u.id, spell: 'bless' }
+  // a spell you concentrate on that you may cast again each turn (Spiritual Weapon, Call Lightning, Moonbeam, Flaming Sphere)
+  const again = u.conc && u.spells.find((x) => x.id === u.conc && x.again)
+  if (again && (again.again === 'bonus' ? u.bonus : u.action)) {
+    if (again.kind === 'attack') { const t = spellTargets(s, u, again).sort((a, b) => s.units[a].hp - s.units[b].hp)[0]; if (t) return { t: 'cast', id: u.id, spell: again.id, target: t } }
+    else {
+      const z = (s.zones || []).find((x) => x.by === u.id && x.spell === again.id), reach = z ? (again.again === 'bonus' ? 30 : 60) : again.range
+      const h = foes(s, u).filter((x) => distance(s.board, z ? z.at : u.pos, x.pos) * FT <= reach).sort((a, b) => a.hp - b.hp)[0]
+      if (h) return { t: 'cast', id: u.id, spell: again.id, at: h.pos }
+    }
+  }
+  // Spiritual Weapon early: a bonus action
+  const sw = u.spells.find((x) => x.id === 'spiritual-weapon')
+  if (sw && !u.conc && u.bonus && hasSlot(u, sw.level) && !u.slotUsed) { const t = spellTargets(s, u, sw)[0]; if (t) return { t: 'cast', id: u.id, spell: sw.id, target: t } }
   // an area spell that catches two or more foes and no friend; Spirit Guardians when foes are close
   if (u.action) {
     for (const sp of u.spells.filter((x) => x.kind === 'area' && hasSlot(u, x.level) && !u.slotUsed).sort((a, b) => b.level - a.level)) {

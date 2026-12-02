@@ -13,6 +13,8 @@ const OFFLINE_API = 'http://127.0.0.1:9'
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }
 let failed = 0
 const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) failed++ }
+// QUEST_ONLY=3,6 plays only those quests (the others are skipped, their unlocks still happen)
+const playOnly = (p, label, n, title) => (process.env.QUEST_ONLY && !process.env.QUEST_ONLY.split(',').includes(String(n)) ? 'skipped' : playQuest(p, label, n, title))
 const shot = (p, name) => p.screenshot({ path: path.join(ROOT, `screenshots/quest-${name}.png`) })
 
 /** The lit square closest to the nearest enemy (from the tokens' positions), or null. */
@@ -131,19 +133,19 @@ async function playQuest(p, label, n, title) {
     ok(await p.locator('.stop').count() === 7, `${label}: the map shows 5 quests and 2 to come`)
     ok(await p.locator('.stop.locked').count() === 6, `${label}: only quest 1 is open at first`)
     await shot(p, `${label}-0-map`)
-    results.push(`${label} q1: ${await playQuest(p, label, 1, 'Two wolves in the woods')}`)
+    results.push(`${label} q1: ${await playOnly(p, label, 1, 'Two wolves in the woods')}`)
     // open the rest (as if quests 1 and 2 were won), then play them
     await p.evaluate(() => localStorage.setItem('tq.quest', JSON.stringify({ wolves: 1, goblins: 1, bridge: 1, hills: 1, ...JSON.parse(localStorage.getItem('tq.quest') || '{}') })))
     await p.click('button[aria-label="Back to the Tavern"]'); await p.click('button:has-text("Quests")'); await p.waitForSelector('.journey')
     ok(await p.locator('.stop.locked').count() === 2, `${label}: quests 2 to 5 open after wins`)
-    results.push(`${label} q2: ${await playQuest(p, label, 2, 'Goblin ambush')}`)
-    results.push(`${label} q3: ${await playQuest(p, label, 3, 'The bandits\' bridge')}`)
-    results.push(`${label} q4: ${await playQuest(p, label, 4, 'Goblin hills')}`)
-    results.push(`${label} q5: ${await playQuest(p, label, 5, 'The bandit tower')}`)
+    results.push(`${label} q2: ${await playOnly(p, label, 2, 'Goblin ambush')}`)
+    results.push(`${label} q3: ${await playOnly(p, label, 3, 'The bandits\' bridge')}`)
+    results.push(`${label} q4: ${await playOnly(p, label, 4, 'Goblin hills')}`)
+    results.push(`${label} q5: ${await playOnly(p, label, 5, 'The bandit tower')}`)
     await p.evaluate(() => localStorage.setItem('tq.quest', JSON.stringify({ ...JSON.parse(localStorage.getItem('tq.quest') || '{}'), tower: 1, cave: 1 })))
     await p.click('button[aria-label="Back to the Tavern"]'); await p.click('button:has-text("Quests")'); await p.waitForSelector('.journey')
-    results.push(`${label} q6: ${await playQuest(p, label, 6, 'The spider cave')}`)
-    results.push(`${label} q7: ${await playQuest(p, label, 7, 'The ogre king')}`)
+    results.push(`${label} q6: ${await playOnly(p, label, 6, 'The spider cave')}`)
+    results.push(`${label} q7: ${await playOnly(p, label, 7, 'The ogre king')}`)
     await shot(p, `${label}-5-map-after`)
     await ctx.close()
   }

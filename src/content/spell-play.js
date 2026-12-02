@@ -56,7 +56,7 @@ export const SPELL_PLAY = {
   'lightning-bolt': { kind: 'area', shape: 'line', size: 100, time: A, level: 3, range: 100, save: 'DEX', dice: '8d6', type: 'lightning', aim: 'area' },
   'mass-healing-word': { kind: 'heal', time: B, level: 3, range: 60, dice: '2d4', addMod: true, aim: 'self', targets: 6 },
   'sleet-storm': { kind: 'area', shape: 'sphere', size: 20, time: A, level: 3, range: 150, save: 'DEX', aim: 'area', conc: true, prone: true, breaksConc: true },
-  'vampiric-touch': { kind: 'attack', time: A, level: 3, range: 5, dice: '3d6', type: 'necrotic', aim: 'foe', conc: true, lifesteal: 0.5 },
+  'vampiric-touch': { kind: 'attack', time: A, level: 3, range: 5, dice: '3d6', type: 'necrotic', aim: 'foe', conc: true, lifesteal: 0.5, again: 'action' },
   // level 4
   'black-tentacles': { kind: 'area', shape: 'square', size: 20, time: A, level: 4, range: 90, save: 'STR', dice: '3d6', type: 'bludgeoning', aim: 'area', half: false, conc: true, cond: { id: 'restrained', until: 'conc', escape: 'STR' } },
   blight: { kind: 'save', time: A, level: 4, range: 30, save: 'CON', dice: '8d8', type: 'necrotic', aim: 'foe', half: true },
@@ -77,7 +77,37 @@ export const SPELL_PLAY = {
   'freezing-sphere': { kind: 'area', shape: 'sphere', size: 60, time: A, level: 6, range: 300, save: 'CON', dice: '10d6', type: 'cold', aim: 'area' },
   harm: { kind: 'save', time: A, level: 6, range: 60, save: 'CON', dice: '14d6', type: 'necrotic', aim: 'foe', half: true },
   heal: { kind: 'heal', time: A, level: 6, range: 60, dice: '70', aim: 'friend', cures: ['blinded', 'deafened', 'poisoned'] },
-  sunbeam: { kind: 'area', shape: 'line', size: 60, time: A, level: 6, range: 60, save: 'CON', dice: '6d8', type: 'radiant', aim: 'area', conc: true, cond: { id: 'blinded', until: 'caster-next' } },
+  sunbeam: { kind: 'area', shape: 'line', size: 60, time: A, level: 6, range: 60, save: 'CON', dice: '6d8', type: 'radiant', aim: 'area', conc: true, again: 'action', cond: { id: 'blinded', until: 'caster-next' } },
   'finger-of-death': { kind: 'save', time: A, level: 7, range: 60, save: 'CON', dice: '7d8+30', type: 'necrotic', aim: 'foe', half: true },
   sunburst: { kind: 'area', shape: 'sphere', size: 60, time: A, level: 8, range: 150, save: 'CON', dice: '12d6', type: 'radiant', aim: 'area', cond: { id: 'blinded', until: 'fight', repeat: 'CON' } },
 }
+
+// Step 4 (2026-12-02): spells with their own rules.
+//   again: 'action' | 'bonus'   while you concentrate on it, cast it again with that part of your turn and no slot
+//   kind 'zone'   stays on the board while you concentrate (Moonbeam, Flaming Sphere, Spike Growth, Conjure Animals):
+//                 trigger = when it hurts ('cast': where it appears, 'end': a creature ending its turn in it, 'move':
+//                 where it is moved to); perMove = damage for every 5 ft walked in it, no save
+//   kind 'smite'  readies your next melee weapon hit (Searing, Ensnaring, Shining Smite)
+//   burst         Ice Knife: after the attack, hit or miss, the target and those within 5 ft save
+//   poly          Polymorph: a failed save turns the creature into this beast (temporary HP = its HP)
+Object.assign(SPELL_PLAY, {
+  'spiritual-weapon': { kind: 'attack', time: B, level: 2, range: 60, dice: '1d8', addMod: true, type: 'force', aim: 'foe', conc: true, again: 'bonus', fromAfar: true },
+  'call-lightning': { kind: 'area', shape: 'sphere', size: 5, time: A, level: 3, range: 120, save: 'DEX', dice: '3d10', type: 'lightning', aim: 'area', conc: true, again: 'action' },
+  moonbeam: { kind: 'zone', shape: 'sphere', size: 5, time: A, level: 2, range: 120, save: 'CON', dice: '2d10', type: 'radiant', half: true, aim: 'area', conc: true, again: 'action', trigger: ['cast', 'end', 'move'] },
+  'flaming-sphere': { kind: 'zone', shape: 'sphere', size: 5, time: A, level: 2, range: 60, save: 'DEX', dice: '2d6', type: 'fire', half: true, aim: 'area', conc: true, again: 'bonus', trigger: ['end', 'move'] },
+  'spike-growth': { kind: 'zone', shape: 'sphere', size: 20, time: A, level: 2, range: 150, dice: '2d4', type: 'piercing', aim: 'area', conc: true, perMove: true, trigger: [] },
+  'conjure-animals': { kind: 'zone', shape: 'sphere', size: 10, time: A, level: 3, range: 60, save: 'DEX', dice: '3d10', type: 'slashing', half: false, aim: 'area', conc: true, again: 'bonus', trigger: ['cast', 'end', 'move'], friendly: true },
+  haste: { kind: 'buff', time: A, level: 3, range: 30, aim: 'friend', conc: true, buff: { haste: true, ac: 2 } },
+  slow: { kind: 'area', shape: 'square', size: 40, time: A, level: 3, range: 120, save: 'WIS', aim: 'area', conc: true, choose: true, cond: { id: 'slow', until: 'conc', repeat: 'WIS' } },
+  bane: { kind: 'save', time: A, level: 1, range: 30, save: 'CHA', aim: 'foe', conc: true, multi: true, targets: 3, cond: { id: 'baned', until: 'conc' } },
+  banishment: { kind: 'save', time: A, level: 4, range: 30, save: 'CHA', aim: 'foe', conc: true, multi: true, targets: 1, cond: { id: 'banished', until: 'conc' } },
+  polymorph: { kind: 'save', time: A, level: 4, range: 60, save: 'WIS', aim: 'foe', conc: true, cond: { id: 'polymorphed', until: 'conc', form: 'frog' } },
+  'dispel-magic': { kind: 'dispel', time: A, level: 3, range: 120, aim: 'any' },
+  revivify: { kind: 'revive', time: A, level: 3, range: 5, aim: 'friend' },
+  'searing-smite': { kind: 'smite', time: B, level: 1, range: 0, aim: 'self', smite: { dice: '1d6', type: 'fire' }, up: { smite: '1d6' } },
+  'ensnaring-strike': { kind: 'smite', time: B, level: 1, range: 0, aim: 'self', conc: true, smite: { save: 'STR', cond: { id: 'restrained', until: 'conc', escape: 'STR' } } },
+  'shining-smite': { kind: 'smite', time: B, level: 2, range: 0, aim: 'self', conc: true, smite: { dice: '2d6', type: 'radiant', cond: { id: 'outlined', until: 'conc' } }, up: { smite: '1d6' } },
+  'ice-knife': { kind: 'attack', time: A, level: 1, range: 60, dice: '1d10', type: 'piercing', aim: 'foe', burst: { save: 'DEX', dice: '2d6', type: 'cold' }, up: { burst: '1d6' } },
+  shillelagh: { kind: 'buff', time: B, level: 0, range: 0, aim: 'self', buff: { shillelagh: true } },
+  'true-strike': { kind: 'truestrike', time: A, level: 0, range: 5, aim: 'foe' },
+})

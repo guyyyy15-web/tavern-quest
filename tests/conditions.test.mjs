@@ -162,7 +162,10 @@ test('every spell the board plays is a fight spell, and each can be cast once in
     u.spells = [{ id, ...sp }]; u.slotsBy = { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1, 8: 1, 9: 1 }; u.slots = 9
     const s = fight([u, foe('b', { x: 2, y: 1 }), caster({ classId: 'fighter', level: 3, name: 'F' }, { x: 1, y: 2 }, 'f')])
     const intent = { t: 'cast', id: 'hero', spell: id }
-    if (sp.kind === 'area') intent.at = ['cone', 'cube', 'line'].includes(sp.shape) ? { x: 2, y: 1 } : { x: 2, y: 1 }
+    if (id === 'shillelagh') s.units.hero.attacks.push({ id: 'quarterstaff', name: 'Quarterstaff', toHit: 2, damage: '1d6', type: 'bludgeoning', weapon: true, melee: true, reach: 5 })
+    if (sp.kind === 'revive') { s.units.f.hp = 0; intent.target = 'f' }
+    if (sp.aim === 'any') intent.target = 'b'
+    if (sp.kind === 'area' || sp.kind === 'zone') intent.at = ['cone', 'cube', 'line'].includes(sp.shape) ? { x: 2, y: 1 } : { x: 2, y: 1 }
     else if (sp.kind === 'teleport') intent.at = { x: 3, y: 3 }
     else if (sp.aim === 'foe') intent.target = 'b'
     else if (sp.aim === 'friend') intent.target = 'f'
