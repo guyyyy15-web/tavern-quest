@@ -41,7 +41,7 @@ function heroSpells(s, u) {
     for (const sp of u.spells.filter((x) => x.kind === 'area' && hasSlot(u, x.level) && !u.slotUsed).sort((a, b) => b.level - a.level)) {
       let pick = null, pv = 0
       for (const h of foes(s, u)) {
-        if (sp.shape === 'sphere' && gap(s, u, h) * FT > sp.range) continue
+        if ((sp.shape === 'sphere' || sp.shape === 'square') && gap(s, u, h) * FT > sp.range) continue
         const who = caughtIn(s, u, sp, areaCells(s, u, sp, h.pos))
         const foesIn = who.filter((x) => x.side !== u.side).length, friendsIn = who.filter((x) => x.side === u.side).length
         if (foesIn >= 2 && friendsIn === 0 && foesIn > pv) { pv = foesIn; pick = h.pos }

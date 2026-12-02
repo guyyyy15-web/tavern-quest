@@ -82,8 +82,8 @@ opens a fight in the group, everyone joins from their phone and sees it live.
 
 ## Order
 1. A1 + A2 (catalog, spell sheet, DM decides, upcasting): every spell shows. Done 2026-12-02 (PR #9).
-2. B1–B4 co-op MVP: done 2026-12-02 without splitting quest.jsx (the board takes a `live` source). Round 2 done the same day: HP/slots back to the sheets, DM skip, DM taking a monster. ← next: step 3
-3. A3 + A4 conditions + data spells. One round.
+2. B1–B4 co-op MVP: done 2026-12-02 without splitting quest.jsx (the board takes a `live` source). Round 2 done the same day: HP/slots back to the sheets, DM skip, DM taking a monster.
+3. A3 + A4 conditions + data spells: done 2026-12-02 (57 more spells, 79 played; conditions engine; buffs; teleport). ← next: step 4
 4. A5 + A6 special spells and AI. Two rounds.
 
 ## Defaults I'll use unless Guy says otherwise

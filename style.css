@@ -1241,3 +1241,18 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .live-end ul { margin: 4px 0 8px; padding-left: 18px; }
 .live-end .ok-line { color: #8fe38a; margin: 4px 0; }
 .skip-btn { margin-left: auto; min-height: 30px; padding: 2px 10px; }
+
+/* conditions and buffs from spells (step 3, 2026-12-02) */
+.token .blind-band { fill: #1b1b22; stroke: #f1e6d2; stroke-width: .6; }
+.token .poison-bubbles circle { fill: #8fd14f; opacity: .85; }
+.token .held-ring { fill: none; stroke: #7fc4ff; stroke-width: 2; stroke-dasharray: 3 3; }
+.token .vine-wrap { fill: none; stroke: #5d9b3c; stroke-width: 2.4; stroke-linecap: round; }
+.token .zzz { fill: #cfe3ff; font: 700 11px var(--font-mono, monospace); animation: zzz 1.6s ease-in-out infinite; }
+@keyframes zzz { 0%, 100% { opacity: .4; transform: translateY(0) } 50% { opacity: 1; transform: translateY(-3px) } }
+.token .charm-heart { fill: #ff7ab6; }
+.token .fear-mark { fill: #ffd25a; font: 800 13px var(--font-mono, monospace); }
+.token .faerie-glow { fill: none; stroke: #d99cff; stroke-width: 2.2; filter: drop-shadow(0 0 4px #d99cff); }
+.token .mirror-ghosts ellipse { fill: #bfe2ff; opacity: .18; }
+.token .faith-shield { fill: #f6d77a; stroke: #6b5419; stroke-width: .8; }
+.token .dodge-ghost.blur { opacity: .3; }
+.motion-full .token .zzz { animation-play-state: running; }
