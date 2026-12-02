@@ -17,6 +17,7 @@ const can = (u, k) => (k === 'action' ? !!u.action : k === 'bonus' ? !!u.bonus :
  * choice before aiming): [{ id, label, patch, cost }]. `on`: a readied toggle (Stunning Strike).
  */
 export function turnActions(s, u) {
+  if (u?.dm) return creatureActions(u) // a creature the DM plays (live fights): its breath and web
   if (!u || u.side !== 'hero') return []
   const out = []
   const add = (x) => {
@@ -70,4 +71,12 @@ export function metaOptions(u) {
   if (!u?.sorcery) return []
   const NAME = { quickened: 'Quickened', empowered: 'Empowered', heightened: 'Heightened', careful: 'Careful', distant: 'Distant', seeking: 'Seeking' }
   return u.sorcery.meta.filter((m) => META_COST[m] != null).map((m) => ({ id: m, name: NAME[m], cost: META_COST[m], ok: u.sorcery.left >= META_COST[m] && (m !== 'quickened' || (u.bonus && !u.castLeveled)) }))
+}
+
+/** A creature's special moves for the DM who plays it: a breath weapon and a web (Recharge 5–6). */
+function creatureActions(u) {
+  const out = []
+  if (u.breath) out.push({ id: 'breath', name: u.breath.name || 'Breath', icon: 'board.spark', group: 'class', cost: [{ k: 'action', n: 1 }], aim: 'foe-range', range: u.breath.cone || 15, note: `${u.breath.dice} ${u.breath.type}, ${u.breath.cone || 15}-ft cone`, intent: { t: 'breath' }, ok: !!(u.breath.ready && u.action), why: !u.breath.ready ? 'Not recharged (5–6)' : !u.action ? 'Action already used' : '' })
+  if (u.web) out.push({ id: 'web', name: 'Web', icon: 'board.grapple', group: 'class', cost: [{ k: 'action', n: 1 }], aim: 'foe-range', range: u.web.range || 30, note: `DEX ${u.web.dc} or Restrained`, intent: { t: 'web' }, ok: !!(u.web.ready && u.action), why: !u.web.ready ? 'Not recharged (5–6)' : !u.action ? 'Action already used' : '' })
+  return out
 }

@@ -4,7 +4,7 @@
 // pick an attack or a spell and tap a ringed target. Dice are thrown on screen when 3D dice are on.
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { CHALLENGES, startChallenge } from '../challenges.js'
-import { apply, current, moves, canAttack, attackPlan, d20Outcome, damageSides, alive, blockers, isAI, spellTargets, gap, hasSlot, areaCells, caughtIn, opportunityRisk, upcast, condName } from '../rules-core.js'
+import { apply, current, moves, canAttack, attackPlan, d20Outcome, damageSides, alive, blockers, isAI, spellTargets, gap, hasSlot, areaCells, caughtIn, opportunityRisk, upcast, condName, zoneCells } from '../rules-core.js'
 import { nextIntent } from '../monster-ai.js'
 import { footprint, key, same, path, pathCost, distance, level, isStairs, isWall, isDifficult, isWater, isCover, FT } from '../board-core.js'
 import { makeView, pts, INK, TERRAIN, groundFill, GroundMarks, Prop, Fx, weaponFx } from './board-art.jsx'
@@ -258,6 +258,15 @@ function describe(e, s) {
   if (e.t === 'inspired') return `${n(e.id)}: Inspiration +${e.roll} on the ${e.what}`
   if (e.t === 'turn-undead') return `${n(e.id)}: Turn Undead!`
   if (e.t === 'unturned') return `${n(e.id)} is hurt: stops fleeing`
+  if (e.t === 'zone') return `${n(e.id)}: ${e.name}${e.moved ? ' moves' : ''}`
+  if (e.t === 'zone-end') return `${e.name} fades`
+  if (e.t === 'spikes') return `${n(e.id)} walks on spikes: −${e.damage}`
+  if (e.t === 'smite-ready') return `${n(e.id)} readies ${e.name}`
+  if (e.t === 'smite-hit') return `${n(e.id)}: ${e.name}!`
+  if (e.t === 'haste-end') return `${n(e.id)}: Haste ends, a lost turn is coming`
+  if (e.t === 'lethargy') return `${n(e.id)} is sluggish after Haste: loses the turn`
+  if (e.t === 'dispelled') return `${n(e.id)}: ${e.count ? `${e.count} spell${e.count > 1 ? 's' : ''} dispelled` : 'nothing to dispel'}`
+  if (e.t === 'returns') return `${n(e.id)} is back from Banishment`
   if (e.t === 'cond-on') return `${n(e.id)} is ${e.name}${e.spell ? ` (${spellName(e.spell)})` : ''}`
   if (e.t === 'cond-off') return `${n(e.id)} is no longer ${e.name}${e.why === 'cured' ? ' (cured)' : e.why === 'escape' ? ' (broke free)' : ''}`
   if (e.t === 'buff') return `${n(e.id)}: ${e.name}${e.ac ? ` +${e.ac} AC` : ''}${e.maxHp ? ` +${e.maxHp} HP max` : ''}${e.temp ? `, ${e.temp} temp HP` : ''}`
@@ -290,7 +299,7 @@ const parseKey = (k) => { const [x, y] = k.split(',').map(Number); return { x, y
 const shotsOf = (sp) => (sp ? sp.darts || (sp.beams > 1 ? sp.beams : 0) || (sp.multi && sp.targets > 1 ? sp.targets : 0) : 0)
 /** A short line for a spell without damage dice (Hold Person: Paralyzed; Shield of Faith: +2 AC; Misty Step: 30 ft). */
 const spellLine = (sp) => sp.kind === 'teleport' ? `${sp.range} ft` : sp.kind === 'cure' ? 'cures' : sp.kind === 'buff' ? (sp.buff.ac ? `+${sp.buff.ac} AC` : sp.buff.acMin ? `AC ${sp.buff.acMin}` : sp.buff.maxHp ? `+${sp.buff.maxHp} HP` : sp.buff.images ? '3 images' : sp.buff.invisible ? 'invisible' : sp.buff.resist ? 'resist' : sp.buff.temp ? `${sp.buff.temp} temp` : sp.buff.weapon ? '+1 weapon' : sp.buff.favor ? `+${sp.buff.favor}` : 'buff') : sp.cond && !sp.dice ? condName(sp.cond.id) : null
-const aimsSquare = (sp) => sp?.kind === 'area' || sp?.kind === 'teleport'
+const aimsSquare = (sp) => sp?.kind === 'area' || sp?.kind === 'teleport' || sp?.kind === 'zone'
 const STEP = 190 // ms a square when walking (matches .token's transition in style.css)
 
 /** The kind of ground of a square, for drawing. */
@@ -333,7 +342,9 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
   const [prefsOpen, setPrefsOpen] = useState(false)
   const [meta, setMeta] = useState([]) // Metamagic for the next spell
   const [spellsOpen, setSpellsOpen] = useState(false) // every spell (the Spells sheet)
-  const [castAt, setCastAt] = useState(null) // { id, level }: the next cast of that spell uses a higher slot
+  const [castAt, setCastAt] = useState(null)
+  const [turnAt, setTurnAt] = useState(() => Date.now()) // live fights: how long this turn has taken
+  const [, setTick] = useState(0) // { id, level }: the next cast of that spell uses a higher slot
   const [fast, setFast] = useState(() => reduced())
   const [sound, setSound] = useState(() => soundsOn())
   const [aimAt, setAimAt] = useState(null) // an area spell's spot
@@ -640,6 +651,19 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
         if (e.t === 'hidden' && e.ok) show(e.id, { hidden: { total: e.total } }); if (e.t === 'seen') show(e.id, { hidden: null })
         pop(e.id, e.t === 'seen' ? 'Spotted!' : e.ok ? `Hidden (${e.total})` : `Seen (${e.total})`, e.t === 'seen' || !e.ok ? 'miss' : 'spell')
         await wait(fast ? 100 : 380)
+      } else if (e.t === 'zone' || e.t === 'zone-end') {
+        const A = at(e.id)
+        feel('spell'); if (!fast && e.t === 'zone') spawn({ kind: 'glow', at: A.foot, k: A.k, color: '#cfe8ff', dur: 480 })
+        if (e.t === 'zone') pop(e.id, e.name, 'spell')
+        await wait(fast ? 80 : 320)
+      } else if (['spikes', 'smite-ready', 'smite-hit', 'haste-end', 'lethargy', 'dispelled', 'returns'].includes(e.t)) {
+        const T = at(e.id)
+        if (e.t === 'spikes') { flag(e.id, { hurt: true }); setTimeout(() => mounted.current && flag(e.id, { hurt: false }), 300); show(e.id, { hp: Math.max(0, sh.units[e.id].hp - e.damage) }); feel('hit') }
+        if (e.t === 'returns') show(e.id, { gone: false, pos: e.to })
+        if (e.t === 'smite-hit' && !fast) spawn({ kind: 'sunburst', at: at(e.target).foot, k: at(e.target).k, dur: 600 })
+        const words = { spikes: `−${e.damage} spikes`, 'smite-ready': e.name, 'smite-hit': e.name, 'haste-end': 'Haste ends', lethargy: 'Sluggish', dispelled: 'Dispelled', returns: 'Back!' }
+        pop(e.id, words[e.t], e.t === 'spikes' || e.t === 'lethargy' ? 'hit' : 'spell')
+        await wait(fast ? 80 : 300)
       } else if (e.t === 'teleport') {
         const A = at(e.id)
         feel('spell'); if (!fast) { spawn({ kind: 'puff', at: A.foot, k: A.k, dur: 560 }); await wait(200) }
@@ -763,7 +787,8 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
     return () => { stop = true }
   }, [turnKey])
   // a new turn: back to moving
-  useEffect(() => { setMode('move'); setPreview(null); setAimAt(null); setPicks([]); setMoreOpen(false); setExplain(null); setClsPick(null); setMeta([]); setCastAt(null); setSpellsOpen(false) }, [turnKey])
+  useEffect(() => { setMode('move'); setPreview(null); setAimAt(null); setPicks([]); setMoreOpen(false); setExplain(null); setClsPick(null); setMeta([]); setCastAt(null); setSpellsOpen(false); setTurnAt(Date.now()) }, [turnKey])
+  useEffect(() => { if (!live) return; const i = setInterval(() => setTick((n) => n + 1), 1000); return () => clearInterval(i) }, [!!live])
   useEffect(() => { setPicks([]); setExplain(null) }, [mode])
   useEffect(() => { if (!explain) return; const t = setTimeout(() => setExplain(null), 4000); return () => clearTimeout(t) }, [explain])
   // the end screen waits until the last blow has landed and its numbers have floated away
@@ -789,6 +814,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
     if (!myTurn || !cls) return []
     const all = Object.values(s.units).filter((x) => alive(x) && !x.gone)
     if (cls.aim === 'foe') { const a = cur.attacks.find((x) => x.unarmed) || cur.attacks.find((x) => x.melee); return all.filter((x) => x.side !== cur.side && a && canAttack(s, cur, a, x).ok).map((x) => x.id) }
+    if (cls.aim === 'foe-range') return all.filter((x) => x.side !== cur.side && gap(s, cur, x) * FT <= cls.range).map((x) => x.id)
     if (cls.aim === 'adjacent-foe') return all.filter((x) => x.side !== cur.side && gap(s, cur, x) === 1).map((x) => x.id)
     if (cls.aim === 'friend-far') return all.filter((x) => x.side === cur.side && x.id !== cur.id && gap(s, cur, x) <= 12).map((x) => x.id)
     if (cls.aim === 'friend-touch') return Object.values(s.units).filter((x) => x.side === cur.side && !x.gone && (x.id === cur.id || gap(s, cur, x) <= 1)).map((x) => x.id)
@@ -888,7 +914,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
   const gapOf = (a, b) => gap(s, a, b)
   // a swing: the action (Extra Attack: more in it), or a monk's bonus Unarmed Strike
   const bonusFist = (a) => !!(a.unarmed && cur.martial && cur.bonus && !cur.action && !(cur.attacksLeft > 0))
-  const canSwing = (a) => cur.action || cur.attacksLeft > 0 || bonusFist(a)
+  const canSwing = (a) => cur.action || cur.attacksLeft > 0 || cur.extraAttack > 0 || bonusFist(a)
   const swingLabel = (a) => (myTurn && cur.attacksLeft > 0 ? ` (${(cur.perAction || 1) - cur.attacksLeft + 1}/${cur.perAction})` : myTurn && bonusFist(a) ? ' (bonus)' : '')
   // nothing useful left this turn: End turn lights up
   const bonusLeft = cur.bonus && (canBonusMove || (me.spells || []).some((sp) => sp.time === 'bonus' && (!sp.level || hasSlot(me, sp.level))) || (me.heals || []).some((h) => h.kind === 'bonus' && h.uses > 0))
@@ -1021,8 +1047,9 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
     </Act>) })
   // the first six the board plays (cantrips first); every spell is in the Spells sheet
   for (const sp of (me.spells || []).filter((x) => x.kind !== 'dm').slice(0, 6)) {
-    const part = sp.time === 'bonus' ? cur.bonus : cur.action
-    const off = !myTurn || !part || (sp.level > 0 && !hasSlot(me, sp.level))
+    const again = sp.again && cur.conc === sp.id // cast again while concentrating: that part of the turn, no slot
+    const part = again ? (sp.again === 'bonus' ? cur.bonus : cur.action) : sp.time === 'bonus' ? cur.bonus : cur.action
+    const off = !myTurn || !part || (!again && sp.level > 0 && !hasSlot(me, sp.level))
     const on = mode === `spell:${sp.id}`
     const what = sp.kind === 'bless' ? '+1d4 to hit and saves, 3 allies (concentration)' : sp.kind === 'mark' ? `+${sp.dice} on each hit (concentration)` : sp.darts ? `${sp.darts} darts of ${sp.dice}, never miss` : sp.kind === 'area' ? `${sp.dice}, ${sp.size}-ft ${sp.shape}` : sp.kind === 'aura' ? `${sp.dice} to foes near you each turn` : sp.kind === 'heal' ? `heals ${sp.dice}${sp.addMod && me.spellMod ? `+${me.spellMod}` : ''}` : sp.dice ? `${sp.dice}` : spellLine(sp) || ''
     acts.push({ key: `spell:${sp.id}`, on, node: (
@@ -1034,7 +1061,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
           if (sp.aim === 'self') { act({ t: 'cast', spell: sp.id }); setMode('move'); return }
           setMode(on ? 'move' : `spell:${sp.id}`); setPreview(null)
         }}>
-        <GameIcon id={`spell.${sp.id}`} size={22} /><span>{spellName(sp.id)}</span>{spellLine(sp) ? <small className="odds-line">{spellLine(sp)}</small> : sp.kind === 'bless' ? <small className="odds-line">+1d4 · 3 allies</small> : sp.kind === 'mark' ? <small className="odds-line">+{sp.dice} a hit</small> : sp.darts ? <small className="odds-line">{sp.darts}×{sp.dice} · <b className="odds sure">Sure</b></small> : sp.kind === 'area' || sp.kind === 'aura' ? <small className="odds-line">{diceRange(sp.dice).join('–')} · {sp.kind === 'aura' ? 'aura' : sp.shape}</small> : sp.kind === 'heal' ? <OddsLine heal o={(() => { const [lo, hi] = diceRange(`${sp.dice}${sp.addMod && me.spellMod ? `+${me.spellMod}` : ''}`); return { lo, hi } })()} /> : <OddsLine o={bestOdds(s, me, (tg) => spellOdds(s, me, sp, tg), sp.dice)} />}<i className="act-badge">{sp.time === 'bonus' ? 'bonus' : sp.level ? 'slot' : 'free'}</i>
+        <GameIcon id={`spell.${sp.id}`} size={22} /><span>{spellName(sp.id)}</span>{spellLine(sp) ? <small className="odds-line">{spellLine(sp)}</small> : sp.kind === 'bless' ? <small className="odds-line">+1d4 · 3 allies</small> : sp.kind === 'mark' ? <small className="odds-line">+{sp.dice} a hit</small> : sp.darts ? <small className="odds-line">{sp.darts}×{sp.dice} · <b className="odds sure">Sure</b></small> : sp.kind === 'area' || sp.kind === 'aura' ? <small className="odds-line">{diceRange(sp.dice).join('–')} · {sp.kind === 'aura' ? 'aura' : sp.shape}</small> : sp.kind === 'heal' ? <OddsLine heal o={(() => { const [lo, hi] = diceRange(`${sp.dice}${sp.addMod && me.spellMod ? `+${me.spellMod}` : ''}`); return { lo, hi } })()} /> : <OddsLine o={bestOdds(s, me, (tg) => spellOdds(s, me, sp, tg), sp.dice)} />}<i className="act-badge">{again ? `again · ${sp.again}` : sp.time === 'bonus' ? 'bonus' : sp.level ? 'slot' : 'free'}</i>
       </Act>) })
   }
   for (const h of me.heals || []) acts.push({ key: `heal-${h.id}`, node: (
@@ -1109,7 +1136,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
         <button className="icon-btn" onClick={() => setHelpOpen(true)} aria-label="How to play">?</button>
       </header>
 
-      {live && <p className={`live-bar${live.status === 'open' ? '' : ' off'}`} role="status" aria-label="Who is connected"><span className="live-dot" aria-hidden />{live.status === 'open' ? 'Live' : live.status === 'ended' ? 'Ended' : 'Reconnecting…'} · {[...players(s).filter((u) => u.charId && live.online.has(u.charId)).map((u) => u.name), ...(live.info?.role === 'dm' ? ['you (DM)'] : [])].join(', ') || 'just you'}
+      {live && <p className={`live-bar${live.status === 'open' ? '' : ' off'}`} role="status" aria-label="Who is connected"><span className="live-dot" aria-hidden />{live.status === 'open' ? 'Live' : live.status === 'ended' ? 'Ended' : 'Reconnecting…'}{!s.over && !ended && (() => { const sec = Math.floor((Date.now() - turnAt) / 1000); return <span className={`turn-clock${sec >= 90 ? ' slow' : ''}`} aria-label={`This turn: ${sec} seconds`}> ⏱ {Math.floor(sec / 60)}:{String(sec % 60).padStart(2, '0')}</span> })()} · {[...players(s).filter((u) => u.charId && live.online.has(u.charId)).map((u) => u.name), ...(live.info?.role === 'dm' ? ['you (DM)'] : [])].join(', ') || 'just you'}
         {live.info?.role === 'dm' && !s.over && !ended && !myTurn && !(isAI(cur) && !cur.dm) && <button className="btn ghost small skip-btn" onClick={() => { if (confirm(`End ${cur.name}'s turn?`)) live.send({ t: 'skip' }) }}>Skip {cur.name}'s turn</button>}</p>}
       <ol className="fight-order" aria-label="Fight order" tabIndex={0}>
         {order.map((u) => (
@@ -1139,6 +1166,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
             const label = o.noDamage ? `${o.word || ''}` : `${o.heal ? '+' : ''}${o.lo}–${o.hi}${o.word ? ` · ${o.word}` : ''}`
             return <text key={`odds-${id}`} x={m.x} y={m.y - 60 * k} className={`target-odds ${(o.word || 'heal').toLowerCase()}`} textAnchor="middle" aria-hidden="true">{label}</text>
           })}
+          {(V.zones || []).flatMap((z) => zoneCells(V, z).map((c) => <polygon key={`zone-${z.id}-${key(c)}`} className={`zone-cell ${z.spell}`} points={pts(v.tile(c))} />))}
           {aimsSquare(spell) && aimAt && myTurn && (spell.kind === 'teleport' ? [aimAt] : areaCells(s, cur, spell, aimAt)).map((c) => <polygon key={`aim-${key(c)}`} className="aim-cell" points={pts(v.tile(c))} />)}
           {fx.map((f) => <Fx key={f.k} fx={f} />)}
           {pops.map((p) => { const u = V.units[p.id]; if (!u) return null; const m = midOf(u), k = scaleOf(u); return <text key={p.k} x={m.x} y={m.y - 54 * k - p.lane * 15} className={`pop ${p.kind}`} textAnchor="middle">{p.text}</text> })}

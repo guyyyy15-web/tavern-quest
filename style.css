@@ -1256,3 +1256,12 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .token .faith-shield { fill: #f6d77a; stroke: #6b5419; stroke-width: .8; }
 .token .dodge-ghost.blur { opacity: .3; }
 .motion-full .token .zzz { animation-play-state: running; }
+
+/* zones that stay on the board (step 4, 2026-12-02) */
+.zone-cell { fill: rgba(207, 232, 255, .18); stroke: rgba(207, 232, 255, .45); stroke-width: 1; pointer-events: none; }
+.zone-cell.moonbeam { fill: rgba(230, 240, 255, .28); }
+.zone-cell.flaming-sphere { fill: rgba(255, 140, 60, .28); stroke: rgba(255, 160, 80, .6); }
+.zone-cell.spike-growth { fill: rgba(120, 90, 40, .25); stroke: rgba(150, 110, 50, .5); stroke-dasharray: 2 2; }
+.zone-cell.conjure-animals { fill: rgba(140, 200, 120, .2); stroke: rgba(140, 200, 120, .5); }
+.turn-clock { font-family: var(--font-mono, monospace); margin-left: 4px; }
+.turn-clock.slow { color: #ffb35c; }

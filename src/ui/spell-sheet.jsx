@@ -15,8 +15,10 @@ export function spellBlock(u, sp, { myTurn, dm }) {
   if (sp.time === 'reaction') return 'A reaction: when it happens, tell the DM'
   if (!myTurn) return 'Not your turn'
   if (u.shape) return 'No spells in Wild Shape'
-  if (!(sp.time === 'bonus' ? u.bonus : u.action)) return sp.time === 'bonus' ? 'Bonus action used' : 'Action used'
-  if (sp.level > 0 && !(sp.uses > 0)) {
+  const again = sp.again && u.conc === sp.id // cast again while concentrating: no slot
+  const time = again ? sp.again : sp.time
+  if (!(time === 'bonus' ? u.bonus : u.action)) return time === 'bonus' ? 'Bonus action used' : 'Action used'
+  if (sp.level > 0 && !(sp.uses > 0) && !again) {
     if (u.slotUsed) return 'One spell slot a turn'
     if (!hasSlot(u, sp.level)) return 'No slots left'
   }
@@ -43,14 +45,15 @@ export function SpellSheet({ u, myTurn, dm, onCast, onClose }) {
           <ul className="spell-list">
             {list.filter((x) => x.level === L).map((sp) => {
               const why = spellBlock(u, sp, { myTurn, dm })
-              const choices = slotChoices(u, sp)
+              const again = sp.again && u.conc === sp.id // cast again while concentrating: no slot
+              const choices = again ? [] : slotChoices(u, sp)
               const at = pick[sp.id] || choices[0] || sp.level
               const info = spellById(sp.id)
               return (
                 <li key={sp.id} className={`spell-row${why ? ' spent' : ''}`}>
                   <div className="spell-top">
                     <b>{title(sp.id)}</b>
-                    <small className="spell-cost">{timeWord[sp.time] || 'Action'}{sp.level ? (sp.uses > 0 ? ` · free (${sp.uses})` : ` · L${sp.level} slot`) : ' · cantrip'}{sp.range ? ` · ${sp.range >= 999 ? 'sight' : `${sp.range} ft`}` : ' · self'}{sp.conc ? ' · conc.' : ''}</small>
+                    <small className="spell-cost">{again ? `${timeWord[sp.again]} · again, no slot` : timeWord[sp.time] || 'Action'}{again ? '' : sp.level ? (sp.uses > 0 ? ` · free (${sp.uses})` : ` · L${sp.level} slot`) : ' · cantrip'}{sp.range ? ` · ${sp.range >= 999 ? 'sight' : `${sp.range} ft`}` : ' · self'}{sp.conc ? ' · conc.' : ''}</small>
                   </div>
                   {info?.summary && <p className="spell-sum">{info.summary}</p>}
                   <div className="spell-go">
@@ -62,7 +65,7 @@ export function SpellSheet({ u, myTurn, dm, onCast, onClose }) {
                       </span>
                     )}
                     {why ? <small className="muted">{why}</small>
-                      : <button className="btn primary small" onClick={() => onCast(sp, sp.level > 0 && !(sp.uses > 0) ? at : null)}>Cast{sp.level > 0 && at > sp.level ? ` at L${at}` : ''}</button>}
+                      : <button className="btn primary small" onClick={() => onCast(sp, sp.level > 0 && !(sp.uses > 0) && !again ? at : null)}>{again ? 'Again' : 'Cast'}{!again && sp.level > 0 && at > sp.level ? ` at L${at}` : ''}</button>}
                   </div>
                 </li>
               )

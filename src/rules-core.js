@@ -125,13 +125,16 @@ const autoFails = (u) => !!(u.paralyzed || u.stunned || u.unconscious)
 // The flags the rules read (u.blinded, u.poisoned, u.incap, u.unconscious, u.charmed {by}, u.frightened {by},
 // u.outlined, u.paralyzed, u.restrained {spell, dc}) follow the list. until: 'conc' (the caster's concentration),
 // 'caster-next' (the end of the caster's next turn), 'damage' (it takes damage), 'fight'.
-const COND_NAMES = { blinded: 'Blinded', poisoned: 'Poisoned', paralyzed: 'Paralyzed', restrained: 'Restrained', incap: 'Incapacitated', unconscious: 'Unconscious', charmed: 'Charmed', frightened: 'Frightened', outlined: 'Outlined', deafened: 'Deafened' }
+const COND_NAMES = { slow: 'Slowed', baned: 'Baned', banished: 'Banished', polymorphed: 'Polymorphed', blinded: 'Blinded', poisoned: 'Poisoned', paralyzed: 'Paralyzed', restrained: 'Restrained', incap: 'Incapacitated', unconscious: 'Unconscious', charmed: 'Charmed', frightened: 'Frightened', outlined: 'Outlined', deafened: 'Deafened' }
 export const condName = (id) => COND_NAMES[id] || id
 export function addCond(s, v, c, events) {
   v.conds = [...(v.conds || []).filter((x) => !(x.id === c.id && x.src === c.src)), c]
   v[c.id] = c.id === 'charmed' || c.id === 'frightened' ? { by: c.by } : c.id === 'restrained' ? { spell: c.src, dc: c.dc, by: c.by } : true
   if (c.speed0) v.speed0 = true
   if (c.id === 'unconscious') v.prone = true
+  if (c.id === 'slow') v.ac -= 2 // Slow: −2 AC (and DEX saves), half speed, no reactions, one attack
+  if (c.id === 'banished') { v.banishPos = v.pos; v.gone = true } // Banishment: off the board while the caster concentrates
+  if (c.id === 'polymorphed') polymorphInto(s, v, c.form, events)
   events.push({ t: 'cond-on', id: v.id, by: c.by, cond: c.id, name: condName(c.id), spell: c.src })
   // 2024: Incapacitated (and what includes it) ends concentration
   if (['incap', 'unconscious', 'paralyzed'].includes(c.id) && v.conc) endConcentration(s, v, events)
@@ -142,8 +145,28 @@ function dropCond(s, v, c, events, why) {
     if (c.id === 'restrained') { if (v.restrained?.spell) v.restrained = null } else v[c.id] = c.id === 'charmed' || c.id === 'frightened' ? null : false
   }
   if (c.speed0 && !v.conds.some((x) => x.speed0)) v.speed0 = false
+  if (c.id === 'slow') v.ac += 2
+  if (c.id === 'banished') { v.gone = false; v.pos = freeSpotNear(s, v, v.banishPos || v.pos); events.push({ t: 'returns', id: v.id, to: v.pos }) }
+  if (c.id === 'polymorphed' && v.shape?.poly) revertShape(v, events)
   events.push({ t: 'cond-off', id: v.id, cond: c.id, name: condName(c.id), why })
 }
+/** The squares of a zone, and whether a unit stands in it. */
+export const zoneCells = (s, z) => sphere(s.board, z.at, z.size)
+const inZone = (s, z, v) => { const ks = new Set(zoneCells(s, z).map(key)); return cellsOf(s, v).some((c) => ks.has(key(c))) }
+/** A zone hurts the creatures in it (or just `onlyId`): a save for half (or none), one roll for all. */
+function zoneHits(s, z, onlyId, ctx) {
+  const by = s.units[z.by]
+  const who = Object.values(s.units).filter((v) => alive(v) && (!onlyId || v.id === onlyId) && !(z.friendly && by && v.side === by.side) && inZone(s, z, v))
+  if (!who.length || !z.dice) return
+  const r = rollDice(z.dice, { rng: ctx.rnd, faces: take(ctx.q, z.dice) })
+  for (const v of who) {
+    const sv = z.save ? saveVs(v, z.save, z.dc, ctx.face, { events: ctx.events }) : null
+    const dmg = !sv || !sv.saved ? r.total : z.half ? Math.floor(r.total / 2) : 0
+    ctx.events.push({ t: 'save', id: v.id, by: z.by, spell: z.name, ability: z.save, ...(sv || {}), dc: z.dc, saved: !!sv?.saved, damage: dmg, type: z.type, area: true })
+    if (dmg > 0) hurt(s, v, dmg, by, ctx, { type: z.type })
+  }
+}
+
 /** Advantage and disadvantage from conditions and spells, for an attack by u on t. */
 export function condMods(u, t) {
   let adv = 0, dis = false
@@ -154,7 +177,32 @@ export function condMods(u, t) {
   if (t.blur) dis = true
   return { adv, dis }
 }
+/** The nearest free square to `at` for v (a banished creature coming back). */
+function freeSpotNear(s, v, at) {
+  const others = new Set(Object.values(s.units).filter((x) => x.id !== v.id && alive(x)).flatMap((x) => cellsOf(s, x).map(key)))
+  for (let r = 0; r <= Math.max(s.board.w, s.board.h); r++) {
+    for (let y = at.y - r; y <= at.y + r; y++) for (let x = at.x - r; x <= at.x + r; x++) {
+      const c = { x, y }
+      if (inBounds(s.board, c) && distance(s.board, at, c) === r && fits(s.board, c, sizeOf(v), others)) return c
+    }
+  }
+  return at
+}
+/** Polymorph: the creature takes the beast's body (attacks, AC, speed, size) and temporary HP equal to its HP. */
+function polymorphInto(s, v, form, events) {
+  const m = MONSTER_BY_ID?.(form)
+  if (!m) return
+  const b = monsterUnit(m, { id: v.id, pos: v.pos })
+  if (v.shape) revertShape(v, events)
+  v.shape = { form, poly: true, saved: { attacks: v.attacks, ac: v.ac, speed: v.speed, size: v.size, perAction: v.perAction, multi: v.multi, traits: v.traits, look: v.look, breath: v.breath, web: v.web, archer: v.archer, spells: v.spells } }
+  Object.assign(v, { attacks: b.attacks, ac: b.ac, speed: b.speed, size: b.size, perAction: b.perAction, multi: b.multi, traits: b.traits, breath: null, web: null, archer: false, spells: [], look: { ...(v.look || {}), kind: form } })
+  v.temp = b.hp
+  events.push({ t: 'shape', id: v.id, form, name: m.name })
+}
 function dropByConc(s, caster, events) {
+  for (const z of (s.zones || []).filter((x) => x.by === caster.id)) events.push({ t: 'zone-end', id: caster.id, spell: z.spell, name: z.name, zone: z.id })
+  s.zones = (s.zones || []).filter((x) => x.by !== caster.id)
+  if (caster.smiteSpell?.conc) caster.smiteSpell = null
   for (const v of Object.values(s.units)) {
     for (const c of [...(v.conds || [])]) if (c.by === caster.id && c.until === 'conc') dropCond(s, v, c, events, 'concentration')
     for (const b of [...(v.buffs || [])]) if (b.by === caster.id && b.conc) removeBuff(s, v, b, events)
@@ -191,6 +239,8 @@ export function addBuff(s, v, b, events) {
   if (b.favor) v.favor = b.favor
   if (b.heroism) { v.heroism = b.heroism; v.temp = Math.max(v.temp || 0, b.heroism) }
   if (b.expedite) v.expedite = true
+  if (b.haste) v.haste = true
+  if (b.shillelagh) { const a = v.attacks.find((x) => ['quarterstaff', 'club'].includes(x.id)); if (a) { b.orig = { id: a.id, toHit: a.toHit, damage: a.damage }; const L = v.level || 1; a.toHit = v.spellAttack; a.damage = `${L >= 17 ? '2d6' : L >= 11 ? '1d12' : L >= 5 ? '1d10' : '1d8'}+${v.spellMod || 0}` } }
   if (b.resist) v.bResist = [...new Set([...(v.bResist || []), ...b.resist])]
   events.push({ t: 'buff', id: v.id, by: b.by, spell: b.src, name: spellTitle(b.src), temp: b.tempRoll, ac: b.ac || b.acDelta || undefined, maxHp: b.maxHp })
 }
@@ -206,6 +256,8 @@ function removeBuff(s, v, b, events, quiet = false) {
   if (b.favor) v.favor = null
   if (b.heroism) v.heroism = 0
   if (b.expedite) v.expedite = false
+  if (b.haste) { v.haste = false; v.lethargic = true; events.push({ t: 'haste-end', id: v.id }) }
+  if (b.orig) { const a = v.attacks.find((x) => x.id === b.orig.id); if (a) Object.assign(a, { toHit: b.orig.toHit, damage: b.orig.damage }) }
   if (b.resist) v.bResist = [...new Set(v.buffs.flatMap((x) => x.resist || []))]
   if (!quiet) events.push({ t: 'buff-end', id: v.id, spell: b.src, name: spellTitle(b.src) })
 }
@@ -229,7 +281,9 @@ function applyFail(s, u, x, sp, dc, events, cond = sp.cond) {
  */
 export function saveVs(v, ability, dc, face, { dis = false, adv = false, events } = {}) {
   if (autoFails(v) && (ability === 'DEX' || ability === 'STR')) return { roll: 0, total: 0, saved: false, auto: true }
-  const sv = saveRoll(v, ability, face, { dis: dis || (v.restrained && ability === 'DEX'), adv })
+  const sv = saveRoll(v, ability, face, { dis: dis || (v.restrained && ability === 'DEX'), adv: adv || (v.haste && ability === 'DEX') })
+  if (v.baned) { const r = face(4); sv.total -= r; sv.bane = r } // Bane: −1d4
+  if (v.slow && ability === 'DEX') sv.total -= 2 // Slow: −2 to DEX saves
   let saved = sv.total >= dc
   if (!saved && v.inspired && sv.total + v.inspired >= dc) {
     const r = face(v.inspired); sv.inspired = r; sv.total += r; v.inspired = 0; saved = sv.total >= dc
@@ -252,6 +306,7 @@ function wants(r, kind, info, ctx) {
   throw new Ask({ key: k, id: r.id, kind, name: REACTIONS[kind], ...info })
 }
 
+const diceAvg = (e) => String(e || '').split('+').reduce((n, p) => { const m = /^(\d+)d(\d+)$/.exec(p.trim()); return n + (m ? +m[1] * (+m[2] + 1) / 2 : +p || 0) }, 0)
 const spellTitle = (id) => id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())
 
 /**
@@ -267,9 +322,14 @@ export function upcast(sp, L) {
   }
   if (sp.up.darts && sp.darts) out.darts = sp.darts + sp.up.darts * above
   if (sp.up.beams && sp.beams) out.beams = sp.beams + sp.up.beams * above
+  if (sp.up.smite && sp.smite?.dice) out.smite = { ...sp.smite, dice: moreDice(sp.smite.dice, sp.up.smite, above) }
+  if (sp.up.burst && sp.burst) out.burst = { ...sp.burst, dice: moreDice(sp.burst.dice, sp.up.burst, above) }
   if (sp.up.targets) out.targets = (sp.targets || 1) + sp.up.targets * above
   return out
 }
+
+/** '2d6' + n × '1d6' → '3d6' (same die), else '2d6+1d8'. */
+const moreDice = (dice, up, n) => { const a = /^(\d+)d(\d+)$/.exec(dice), b = /^(\d+)d(\d+)$/.exec(up); return a && b && a[2] === b[2] ? `${+a[1] + +b[1] * n}d${a[2]}` : `${dice}+${+(b?.[1] || 1) * n}d${b?.[2] || 6}` }
 
 /** Spell slots by level: casting a spell of a level takes the lowest slot of that level or higher. */
 export const hasSlot = (u, level = 1) => (u.slotsBy ? Object.entries(u.slotsBy).some(([L, n]) => Number(L) >= level && n > 0) : u.slots > 0)
@@ -528,6 +588,7 @@ function push(s, events) { for (const e of events) { e.n = ++s.seq; s.log.push(e
 function startTurn(s, events) {
   const u = current(s)
   u.ft = Math.max(0, u.speed - (u.slowed || 0)); u.slowed = 0 // Ray of Frost: 10 ft less until then
+  if (u.haste) u.ft *= 2 // Haste: double speed
   u.action = true; u.bonus = true; u.reaction = true; u.dashed = false; u.disengaged = false; u.sneakUsed = false
   u.attacksLeft = 0; u.surged = false; u.smiteArmed = false; u.walked = 0; u.multiUsed = []
   u.noOA = false; u.dodging = false; u.reckless = false; u.aimed = false; u.stunArmed = false; u.stunUsed = false; u.tookAttack = false; u.jumpX2 = false; u.castLeveled = false; u.shielded = false; u.slotUsed = false
@@ -550,6 +611,9 @@ function startTurn(s, events) {
   if (u.incap || u.unconscious) { u.action = false; u.bonus = false; u.reaction = false; events.push({ t: 'incap-turn', id: u.id, cond: u.unconscious ? 'unconscious' : 'incap' }) }
   if (u.unconscious || u.speed0) u.ft = 0
   if (u.heroism) u.temp = Math.max(u.temp || 0, u.heroism) // Heroism: temporary HP at the start of each turn
+  u.extraAttack = u.haste ? 1 : 0 // Haste: one more weapon attack
+  if (u.slow) { u.ft = Math.floor(u.ft / 2 / FT) * FT; u.reaction = false }
+  if (u.lethargic) { u.lethargic = false; u.ft = 0; u.action = false; u.bonus = false; events.push({ t: 'lethargy', id: u.id }) } // Haste ended: a lost turn
   // Recharge 5–6: a d6 at the start of its turn
   const rnd = rngFrom(s)
   for (const k of ['breath', 'web']) if (u[k] && !u[k].ready) { const r = Math.floor(rnd() * 6) + 1; if (r >= 5) { u[k].ready = true; events.push({ t: 'recharge', id: u.id, what: k === 'breath' ? u.breath.name : 'Web', roll: r }) } }
@@ -557,8 +621,8 @@ function startTurn(s, events) {
 function checkOver(s, events) {
   if (s.over) return
   const heroes = Object.values(s.units).filter((u) => u.side === 'hero' && !u.ai), enemies = Object.values(s.units).filter((u) => u.side === 'enemy')
-  if (enemies.every((u) => !alive(u))) s.over = 'win'
-  else if (heroes.every((u) => !alive(u))) s.over = 'lose'
+  if (enemies.every((u) => !alive(u) && !u.banished)) s.over = 'win'
+  else if (heroes.every((u) => !alive(u) && !u.banished)) s.over = 'lose'
   if (s.over) events.push({ t: 'over', result: s.over, round: s.round })
 }
 
@@ -630,6 +694,7 @@ export function damageExpr(u, a, t, sneak, mode) {
   if (smiteReady(u, a)) e += `+${['undead', 'fiend'].includes(t.type) ? '3d8' : '2d8'}`
   if (a.weapon && u.weaponBonus) e += `+${u.weaponBonus}` // Magic Weapon
   if (a.weapon && u.favor) e += `+${u.favor}` // Divine Favor
+  if (u.smiteSpell?.dice && a.weapon && a.melee && !a.rangedUse) e += `+${u.smiteSpell.dice}` // Searing / Shining Smite
   return e
 }
 const smiteReady = (u, a) => !!(u.smiteArmed && u.bonus && !u.slotUsed && hasSlot(u, 1) && a.weapon && a.melee && !a.rangedUse)
@@ -657,7 +722,8 @@ function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak
   const faces = mode === 'normal' ? [face(20)] : [face(20), face(20)]
   const bless = u.blessed ? face(4) : 0
   let ac = t.ac + cover + (t.shielded ? 5 : 0)
-  const toHit = a.toHit + (a.weapon && u.weaponBonus ? u.weaponBonus : 0)
+  const bane = u.baned ? face(4) : 0 // Bane: −1d4 to the attack
+  const toHit = a.toHit + (a.weapon && u.weaponBonus ? u.weaponBonus : 0) - bane
   const o = d20Outcome({ mode, toHit, ac }, faces, bless)
   // Bardic Inspiration: the attacker adds the die when it could turn a miss into a hit
   if (!o.hit && o.kept !== 1 && u.inspired && o.total + u.inspired >= ac) {
@@ -732,6 +798,16 @@ function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak
         if (!saved) t[a.save.cond] = true
         events.push({ t: 'cond', id: t.id, by: u.id, cond: a.save.cond, ability: a.save.ability, ...sv, dc: a.save.dc, saved })
       }
+      // a smite spell readied: it goes off on this melee weapon hit (Ensnaring Strike: STR save or Restrained; Shining Smite: Outlined)
+      if (u.smiteSpell && a.weapon && a.melee && !a.rangedUse) {
+        const ss = u.smiteSpell; u.smiteSpell = null
+        events.push({ t: 'smite-hit', id: u.id, target: t.id, name: ss.name })
+        if (ss.cond) {
+          const sv = ss.save ? saveVs(t, ss.save, ss.dc, face, { events }) : null
+          if (sv) events.push({ t: 'save', id: t.id, by: u.id, spell: ss.name, ability: ss.save, ...sv, dc: ss.dc, saved: sv.saved })
+          if (!sv || !sv.saved) addCond(s, t, { ...ss.cond, by: u.id, src: ss.id, dc: ss.dc }, events)
+        }
+      }
       // Stunning Strike (monk 5+, readied): once a turn on a hit with an Unarmed Strike or monk weapon, 1 Focus Point:
       // CON save or Stunned until the start of the monk's next turn; on a save, half speed and the next attack has advantage
       if (u.stunArmed && !u.stunUsed && u.focus?.left > 0 && a.melee && !a.rangedUse && (a.unarmed || a.monk)) {
@@ -762,6 +838,7 @@ function hurt(s, t, dmg, by, { face, events }, info = {}) {
   }
   if (dmg > 0 && info.type && (t.bResist || []).includes(info.type)) { dmg = Math.floor(dmg / 2); events.push({ t: 'resist', id: t.id, type: info.type, damage: dmg }) } // Stoneskin…
   if (t.temp > 0 && dmg > 0) { const soak = Math.min(t.temp, dmg); t.temp -= soak; dmg -= soak; events.push({ t: 'temp', id: t.id, soak }) }
+  if (t.shape?.poly && !(t.temp > 0)) { const c = (t.conds || []).find((x) => x.id === 'polymorphed'); if (c) dropCond(s, t, c, events, 'damage'); else revertShape(t, events) }
   if (dmg > 0 && by && by.id !== t.id) endInvisible(s, by, events)
   // Death Ward: the first drop to 0 HP leaves 1 instead
   if (dmg > 0 && t.deathWard && t.hp > 0 && t.hp - dmg <= 0) { t.hp = 1; const b = (t.buffs || []).find((x) => x.deathWard); if (b) removeBuff(s, t, b, events, true); t.deathWard = false; events.push({ t: 'deathward', id: t.id }); return }
@@ -814,6 +891,14 @@ function walk(s, u, cells, ctx) {
       }
     }
     from = c; done.push(c); u.pos = { ...c }
+    // Spike Growth: 2d4 piercing for every 5 ft moved in it
+    for (const z of s.zones || []) {
+      if (!z.perMove || !zoneCells(s, z).some((x) => same(x, c))) continue
+      const r = rollDice(z.dice, { rng: ctx.rnd })
+      ctx.events.push({ t: 'spikes', id: u.id, by: z.by, name: z.name, damage: r.total })
+      hurt(s, u, r.total, s.units[z.by], ctx, { type: z.type })
+      if (!alive(u)) return done
+    }
   }
   return done
 }
@@ -874,12 +959,12 @@ function applyIntent(prev, intent) {
     const t = s.units[intent.target], a = u.attacks.find((x) => x.id === intent.attack)
     if (!t || !a) throw new Error('Pick a target')
     const asBonus = !!intent.bonus
-    if (asBonus ? !(u.martial && a.unarmed && u.bonus) : !(u.action || u.attacksLeft > 0)) throw new Error(asBonus ? 'No bonus strike now' : 'Action already used')
+    if (asBonus ? !(u.martial && a.unarmed && u.bonus) : !(u.action || u.attacksLeft > 0 || u.extraAttack > 0)) throw new Error(asBonus ? 'No bonus strike now' : 'Action already used')
     const c = canAttack(s, u, a, t)
     if (!c.ok) throw new Error(c.why)
     // the Attack action: Extra Attack gives more swings in it (move between them); a monk's Unarmed Strike as a bonus action
     if (asBonus) u.bonus = false
-    else if (u.action) { u.action = false; u.tookAttack = true; u.attacksLeft = inMulti(u, a) ? (u.perAction || 1) - 1 : 0; u.multiUsed = [a.name] } else { if (!swingAllowed(u, a)) throw new Error('Not part of its Multiattack'); u.attacksLeft--; u.multiUsed = [...(u.multiUsed || []), a.name] }
+    else if (u.action) { u.action = false; u.tookAttack = true; u.attacksLeft = inMulti(u, a) && !u.slow ? (u.perAction || 1) - 1 : 0; u.multiUsed = [a.name] } else if (!(u.attacksLeft > 0) && u.extraAttack > 0) u.extraAttack--; /* Haste */ else { if (!swingAllowed(u, a)) throw new Error('Not part of its Multiattack'); u.attacksLeft--; u.multiUsed = [...(u.multiUsed || []), a.name] }
     if (c.ranged && a.ammo != null) a.ammo--
     u.aimed = false
     strike(s, u, t, { ...a, rangedUse: c.ranged }, { mode: c.mode, cover: c.cover, high: c.high, sneak: sneakApplies(s, u, a, t, c.mode), ...ctx })
@@ -992,6 +1077,8 @@ function applyIntent(prev, intent) {
       sp = upcast(sp, slotAt)
     }
     const freeCast = sp.level > 0 && sp.uses > 0 && !slotAt // a feat's free cast: no slot, doesn't count as the turn's slot
+    // cast again while concentrating on it (Spiritual Weapon, Call Lightning, Moonbeam…): that part of the turn, no slot
+    const recast = !!(sp.again && u.conc === sp.id)
     const metas = [...new Set(intent.meta || [])]
     if (metas.length) {
       if (!u.sorcery) throw new Error('Only sorcerers use Metamagic')
@@ -1000,11 +1087,12 @@ function applyIntent(prev, intent) {
       if (cost > u.sorcery.left) throw new Error('Not enough Sorcery Points')
       if (metas.includes('quickened') && (sp.time !== 'action' || u.castLeveled)) throw new Error(u.castLeveled ? 'Already cast a levelled spell this turn' : 'Quickened needs an action spell')
     }
-    const part = sp.time === 'bonus' || metas.includes('quickened') ? 'bonus' : 'action'
+    const part = recast ? (sp.again === 'bonus' ? 'bonus' : 'action') : sp.time === 'bonus' || metas.includes('quickened') ? 'bonus' : 'action'
+    const pay = () => { if (sp.level > 0 && !recast) { spendSlot(u, sp.slot || sp.level); u.slotUsed = true } }
     if (!u[part]) throw new Error(part === 'bonus' ? 'Bonus action already used' : 'Action already used')
     const freeMark = sp.id === 'hunters-mark' && u.freeMarks > 0
-    if (sp.level > 0 && u.slotUsed && !freeMark && !freeCast && !(sp.kind === 'mark' && u.conc === sp.id && u.markTarget && !alive(s.units[u.markTarget]))) throw new Error('One spell slot a turn')
-    if (sp.level > 0 && !freeMark && !freeCast && !hasSlot(u, sp.level) && !(sp.kind === 'mark' && u.conc === sp.id && u.markTarget && !alive(s.units[u.markTarget]))) throw new Error('No spell slots left')
+    if (sp.level > 0 && u.slotUsed && !freeMark && !freeCast && !recast && !(sp.kind === 'mark' && u.conc === sp.id && u.markTarget && !alive(s.units[u.markTarget]))) throw new Error('One spell slot a turn')
+    if (sp.level > 0 && !freeMark && !freeCast && !recast && !hasSlot(u, sp.level) && !(sp.kind === 'mark' && u.conc === sp.id && u.markTarget && !alive(s.units[u.markTarget]))) throw new Error('No spell slots left')
     if (metas.length) { u.sorcery.left -= metas.reduce((n, m) => n + META_COST[m], 0); events.push({ t: 'meta', id: u.id, meta: metas.join(',') }) }
     if (metas.includes('distant')) sp = { ...sp, range: sp.range <= 5 ? 30 : sp.range * 2 }
     const dc = u.spellDC + (u.innateOn ? 1 : 0)
@@ -1029,6 +1117,70 @@ function applyIntent(prev, intent) {
       push(s, events)
       return { state: s, events }
     }
+    if (sp.kind === 'zone') {
+      // Moonbeam, Flaming Sphere, Spike Growth, Conjure Animals: a zone that stays while you concentrate; cast again to move it
+      const at = intent.at
+      if (!at || !inBounds(s.board, at)) throw new Error('Pick a spot')
+      const old = recast ? (s.zones || []).find((z) => z.by === u.id && z.spell === sp.id) : null
+      const reach = old ? (sp.again === 'bonus' ? 30 : 60) : sp.range
+      if (cellDistance(s.board, old ? [old.at] : cellsOf(s, u), [at]) * FT > reach) throw new Error('Out of range')
+      u[part] = false
+      pay()
+      if (!recast) { if (u.conc) endConcentration(s, u, events); u.conc = sp.id }
+      const name = spellTitle(sp.id)
+      const z = { id: old?.id || `z${s.seq + 1}`, spell: sp.id, name, by: u.id, at, size: sp.size, save: sp.save, dice: sp.dice, type: sp.type, dc, half: sp.half !== false, perMove: !!sp.perMove, trigger: sp.trigger || [], friendly: !!sp.friendly }
+      s.zones = [...(s.zones || []).filter((x) => x !== old), z]
+      events.push({ t: 'zone', id: u.id, spell: sp.id, name, at, size: sp.size, zone: z.id, moved: !!old || undefined })
+      endInvisible(s, u, events)
+      if (z.trigger.includes(old ? 'move' : 'cast')) zoneHits(s, z, null, ctx)
+      checkOver(s, events)
+      push(s, events)
+      return { state: s, events }
+    }
+    if (sp.kind === 'smite') {
+      // Searing / Ensnaring / Shining Smite: the next melee weapon hit carries it
+      u[part] = false
+      pay()
+      if (sp.conc) { if (u.conc) endConcentration(s, u, events); u.conc = sp.id }
+      u.smiteSpell = { id: sp.id, name: spellTitle(sp.id), dc, conc: !!sp.conc, ...sp.smite }
+      events.push({ t: 'smite-ready', id: u.id, name: spellTitle(sp.id) })
+      push(s, events)
+      return { state: s, events }
+    }
+    if (sp.kind === 'dispel' || sp.kind === 'revive') {
+      const x = s.units[intent.target]
+      if (!x || x.gone) throw new Error('Pick a creature')
+      if (gap(s, u, x) * FT > Math.max(5, sp.range)) throw new Error('Out of range')
+      if (sp.kind === 'revive' && (x.side !== u.side || x.hp > 0)) throw new Error('Only for a fallen friend')
+      u[part] = false
+      pay()
+      events.push({ t: 'cast', id: u.id, spell: sp.id, name: spellTitle(sp.id), target: x.id })
+      if (sp.kind === 'revive') { x.hp = 1; x.fell = false; events.push({ t: 'heal', id: x.id, by: u.id, name: 'Revivify', roll: 1, amount: 1, up: true }) }
+      else {
+        const n = (x.conds || []).length + (x.buffs || []).length
+        for (const c of [...(x.conds || [])]) dropCond(s, x, c, events, 'dispelled')
+        for (const b of [...(x.buffs || [])]) removeBuff(s, x, b, events)
+        events.push({ t: 'dispelled', id: x.id, by: u.id, count: n })
+      }
+      endInvisible(s, u, events)
+      push(s, events)
+      return { state: s, events }
+    }
+    if (sp.kind === 'truestrike') {
+      // True Strike: an attack with your weapon using your spellcasting ability, + radiant from level 5
+      const x = s.units[intent.target]
+      if (!x) throw new Error('Pick a target')
+      const a = u.attacks.filter((w) => w.weapon && canAttack(s, u, w, x).ok).sort((p, q2) => diceAvg(q2.damage) - diceAvg(p.damage))[0]
+      if (!a) throw new Error('No weapon reaches')
+      const c = canAttack(s, u, a, x)
+      u[part] = false
+      const L = u.level || 1, die = (/^\d+d\d+/.exec(a.damage) || ['1d4'])[0], extra = L >= 17 ? 3 : L >= 11 ? 2 : L >= 5 ? 1 : 0
+      events.push({ t: 'cast', id: u.id, spell: sp.id, name: 'True Strike', target: x.id })
+      strike(s, u, x, { ...a, name: `True Strike (${a.name})`, toHit: u.spellAttack, damage: `${die}+${u.spellMod || 0}${extra ? `+${extra}d6` : ''}` }, { mode: c.mode, cover: c.cover, high: c.high, ...ctx })
+      checkOver(s, events)
+      push(s, events)
+      return { state: s, events }
+    }
     if (sp.kind === 'teleport') {
       const at = intent.at
       if (!at || !inBounds(s.board, at)) throw new Error('Pick a spot')
@@ -1037,7 +1189,7 @@ function applyIntent(prev, intent) {
       const others = new Set(Object.values(s.units).filter((x) => x.id !== u.id && alive(x)).flatMap((x) => cellsOf(s, x).map(key)))
       if (!fits(s.board, at, sizeOf(u), others)) throw new Error('No room there')
       u[part] = false
-      if (sp.level > 0) { spendSlot(u, sp.slot || sp.level); u.slotUsed = true }
+      pay()
       const from = u.pos
       u.pos = at
       events.push({ t: 'teleport', id: u.id, spell: sp.id, name: spellTitle(sp.id), from, to: at })
@@ -1057,7 +1209,8 @@ function applyIntent(prev, intent) {
       if (!t1 || t1.side !== u.side || t1.gone) throw new Error('Pick a friend')
       if (!many && gap(s, u, t1) * FT > Math.max(5, sp.range)) throw new Error('Out of range')
       u[part] = false
-      if (sp.level > 0) { spendSlot(u, sp.slot || sp.level); u.slotUsed = true }
+      if (sp.buff?.shillelagh && !u.attacks.some((a) => ['quarterstaff', 'club'].includes(a.id))) throw new Error('You need a club or a quarterstaff')
+      pay()
       if (sp.conc) { if (u.conc) endConcentration(s, u, events); u.conc = sp.id }
       events.push({ t: 'cast', id: u.id, spell: sp.id, name: spellTitle(sp.id), target: t1.id })
       if (sp.kind === 'cure') {
@@ -1082,9 +1235,9 @@ function applyIntent(prev, intent) {
       if (!at || !inBounds(s.board, at)) throw new Error('Pick a spot')
       if ((sp.shape === 'sphere' || sp.shape === 'square') && (cellDistance(s.board, cellsOf(s, u), [at]) * FT > sp.range || !sightBetween(s.board, cellsOf(s, u), [at]))) throw new Error('Out of range')
       u[part] = false
-      if (sp.level > 0) { spendSlot(u, sp.slot || sp.level); u.slotUsed = true }
+      pay()
       const name = sp.id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())
-      if (sp.conc) { if (u.conc) endConcentration(s, u, events); u.conc = sp.id }
+      if (sp.conc && !recast) { if (u.conc) endConcentration(s, u, events); u.conc = sp.id }
       const cells = areaCells(s, u, sp, at)
       events.push({ t: 'area', id: u.id, spell: sp.id, name, cells: cells.map(key), type: sp.type, shape: sp.shape, at })
       endInvisible(s, u, events)
@@ -1113,7 +1266,7 @@ function applyIntent(prev, intent) {
     if (sp.kind === 'aura') {
       if (u.conc) endConcentration(s, u, events)
       u[part] = false
-      spendSlot(u, sp.slot || sp.level); u.slotUsed = true
+      pay()
       u.conc = sp.id; u.aura = { size: sp.size, save: sp.save, dice: sp.dice, type: sp.type, dc, name: 'Spirit Guardians' }
       events.push({ t: 'aura', id: u.id, name: 'Spirit Guardians' })
       push(s, events)
@@ -1144,12 +1297,12 @@ function applyIntent(prev, intent) {
     u[part] = false
     // moving a Hunter's Mark or Hex whose creature has dropped: a bonus action, no new slot
     const moving = sp.kind === 'mark' && u.conc === sp.id && u.markTarget && !alive(s.units[u.markTarget])
-    if (sp.level > 0 && !moving) { if (freeMark) u.freeMarks--; else { spendSlot(u, sp.slot || sp.level); u.slotUsed = true } }
+    if (sp.level > 0 && !moving) { if (freeMark) u.freeMarks--; else pay() }
     const name = sp.id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())
     events.push({ t: 'cast', id: u.id, spell: sp.id, name, target: t.id })
     if (u.hidden && sp.aim === 'foe') { u.hidden = null; events.push({ t: 'seen', id: u.id, why: 'spell' }) }
     endInvisible(s, u, events)
-    if (sp.conc && ['save', 'attack'].includes(sp.kind)) { if (u.conc) endConcentration(s, u, events); u.conc = sp.id }
+    if (sp.conc && !recast && ['save', 'attack'].includes(sp.kind)) { if (u.conc) endConcentration(s, u, events); u.conc = sp.id }
     if (sp.kind === 'save') {
       // one creature, or several (Hold Person with a higher slot): each saves; damage on a failure (half on a success for some), then the condition
       for (const id of [...new Set(list || [t.id])]) {
@@ -1165,13 +1318,13 @@ function applyIntent(prev, intent) {
         if (!saved && alive(x)) applyFail(s, u, x, sp, dc, events)
       }
     } else if (sp.kind === 'attack') {
-      const dis = (sp.range > 5 && foes(s, u).some((o) => gap(s, u, o) === 1 && !helpless(o))) || !!u.prone || !!u.restrained || !!u.mocked || (t.dodging && !helpless(t)), high = highGround(s.board, u.pos, t.pos), adv = t.marked || high || !!u.innateOn || t.paralyzed || t.stunned || t.restrained
+      const dis = (sp.range > 5 && !sp.fromAfar && foes(s, u).some((o) => gap(s, u, o) === 1 && !helpless(o))) || !!u.prone || !!u.restrained || !!u.mocked || (t.dodging && !helpless(t)), high = highGround(s.board, u.pos, t.pos), adv = t.marked || high || !!u.innateOn || t.paralyzed || t.stunned || t.restrained
       const c = { mode: adv && dis ? 'normal' : dis ? 'dis' : adv ? 'adv' : 'normal', high, cover: sp.ignoresCover ? 0 : (coverBetween(s.board, cellsOf(s, u), cellsOf(s, t)) ? 2 : 0) }
       // one attack roll per beam, each at its own target (a beam whose target has dropped goes to the next one chosen)
       const aims = list || [t.id]
       const hitOnce = (x, mode) => {
         const cx = x.id === t.id ? c : { ...c, high: highGround(s.board, u.pos, x.pos), cover: sp.ignoresCover ? 0 : (coverBetween(s.board, cellsOf(s, u), cellsOf(s, x)) ? 2 : 0), mode: mode ?? (dis && !x.marked ? 'dis' : (x.marked || highGround(s.board, u.pos, x.pos)) && !dis ? 'adv' : 'normal') }
-        const hit = strike(s, u, x, { name, toHit: u.spellAttack, damage: sp.dice, type: sp.type, marks: sp.marks, melee: sp.range <= 5, seeking: metas.includes('seeking') || undefined }, { ...cx, ...ctx })
+        const hit = strike(s, u, x, { name, toHit: u.spellAttack, damage: sp.addMod && u.spellMod ? `${sp.dice}+${u.spellMod}` : sp.dice, type: sp.type, marks: sp.marks, melee: sp.range <= 5, seeking: metas.includes('seeking') || undefined }, { ...cx, ...ctx })
         if (hit && sp.slows) x.slowed = sp.slows
         if (hit && sp.onHit && alive(x)) addCond(s, x, { ...sp.onHit, by: u.id, src: sp.id, dc }, events)
         if (hit && sp.lifesteal) { const last = [...events].reverse().find((e) => e.t === 'attack' && e.target === x.id); const back = Math.floor((last?.damage || 0) * sp.lifesteal); if (back > 0) { const b0 = u.hp; u.hp = Math.min(u.maxHp, u.hp + back); events.push({ t: 'heal', id: u.id, by: u.id, name, roll: back, amount: u.hp - b0 }) } }
@@ -1190,6 +1343,15 @@ function applyIntent(prev, intent) {
             const next = foes(s, u).filter((y) => y.id !== x.id && gap(s, x, y) * FT <= 30).sort((p, q2) => gap(s, x, p) - gap(s, x, q2))[0]
             if (next) { events.push({ t: 'leap', id: u.id, from: x.id, target: next.id, name }); hitOnce(next) }
           }
+        }
+      }
+      // Ice Knife: hit or miss, the target and everyone within 5 ft of it make a DEX save or take the burst
+      if (sp.burst && t) {
+        const r = roll(sp.burst.dice)
+        for (const v of Object.values(s.units).filter((v) => alive(v) && v.id !== u.id && (v.id === t.id || gap(s, t, v) <= 1))) {
+          const sv = saveVs(v, sp.burst.save, dc, face, { events })
+          events.push({ t: 'save', id: v.id, by: u.id, spell: name, ability: sp.burst.save, ...sv, dc, saved: sv.saved, damage: sv.saved ? 0 : r.total, type: sp.burst.type, area: true })
+          if (!sv.saved) hurt(s, v, r.total, u, ctx, { type: sp.burst.type })
         }
       }
     } else if (sp.kind === 'auto') {
@@ -1245,6 +1407,7 @@ function applyIntent(prev, intent) {
       hurt(s, u, dmg, g, ctx, { type: g.aura.type })
       checkOver(s, events)
     }
+    for (const z of [...(s.zones || [])]) if (z.trigger.includes('end') && alive(u) && inZone(s, z, u)) zoneHits(s, z, u.id, ctx)
     endTurnConds(s, u, face, events)
     if (u.paralyzed && !(u.conds || []).some((c) => c.id === 'paralyzed')) { u.paralyzed = false; events.push({ t: 'unparalyzed', id: u.id }) } // a ghoul's claw: until the end of its next turn
     if (u.mocked) u.mocked = false // Vicious Mockery: only until the end of its next turn
@@ -1264,8 +1427,9 @@ function applyIntent(prev, intent) {
 export const META_COST = { careful: 1, distant: 1, empowered: 1, heightened: 2, quickened: 2, seeking: 1 }
 /** Uses one attack of the Attack action (Shove and Grapple replace an attack, so Extra Attack counts them). */
 function useAttack(u) {
-  if (u.action) { u.action = false; u.tookAttack = true; u.attacksLeft = (u.perAction || 1) - 1 }
+  if (u.action) { u.action = false; u.tookAttack = true; u.attacksLeft = u.slow ? 0 : (u.perAction || 1) - 1 }
   else if (u.attacksLeft > 0) u.attacksLeft--
+  else if (u.extraAttack > 0) u.extraAttack--
   else throw new Error('Action already used')
 }
 /** Passive Perception: heroes from the sheet, creatures 10 + WIS save (the data has no skills). */
@@ -1485,6 +1649,7 @@ const MORE = {
 /** Where a spell can go from here: unit ids. */
 export function spellTargets(s, u, sp) {
   if (sp.aim === 'self') return [u.id]
+  if (sp.kind === 'truestrike') return foes(s, u).filter((x) => u.attacks.some((a) => a.weapon && canAttack(s, u, a, x).ok)).map((x) => x.id)
   return Object.values(s.units).filter((t) => {
     if (sp.aim === 'any' ? t.gone : sp.aim === 'foe' ? (t.side === u.side || !alive(t)) : (t.side !== u.side || t.gone)) return false
     if (gap(s, u, t) * FT > sp.range) return false

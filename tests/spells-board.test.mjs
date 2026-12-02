@@ -40,11 +40,11 @@ test('every fight spell becomes something the board can cast', () => {
 })
 
 test('a cleric 5 sees every fight spell she prepared, not Light', () => {
-  const u = unit({ classId: 'cleric', level: 5, spells: { cantrips: ['light', 'sacred-flame', 'guidance'], prepared: ['bless', 'hold-person', 'spiritual-weapon', 'prayer-of-healing', 'spirit-guardians'] } }, { x: 1, y: 1 })
+  const u = unit({ classId: 'cleric', level: 5, spells: { cantrips: ['light', 'sacred-flame', 'guidance'], prepared: ['bless', 'hold-person', 'spiritual-weapon', 'prayer-of-healing', 'spirit-guardians', 'calm-emotions'] } }, { x: 1, y: 1 })
   const ids = u.spells.map((x) => x.id)
   for (const id of ['sacred-flame', 'bless', 'hold-person', 'spiritual-weapon', 'spirit-guardians']) assert.ok(ids.includes(id), `${id} in ${ids}`)
   for (const id of ['light', 'guidance', 'prayer-of-healing']) assert.ok(!ids.includes(id), `${id} not on the board`)
-  assert.equal(u.spells.find((x) => x.id === 'spiritual-weapon').kind, 'dm')
+  assert.equal(u.spells.find((x) => x.id === 'calm-emotions').kind, 'dm')
   assert.equal(u.spells.find((x) => x.id === 'hold-person').kind, 'save', 'Hold Person is played by the board (step 3)')
   assert.equal(u.spells.find((x) => x.id === 'bless').kind, 'bless')
 })
