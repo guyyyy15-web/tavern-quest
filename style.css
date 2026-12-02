@@ -1265,3 +1265,15 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .zone-cell.conjure-animals { fill: rgba(140, 200, 120, .2); stroke: rgba(140, 200, 120, .5); }
 .turn-clock { font-family: var(--font-mono, monospace); margin-left: 4px; }
 .turn-clock.slow { color: #ffb35c; }
+
+/* live entry (2026-12-02): join / start on the table card and the sheet */
+a.btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.live-join, .live-start { margin: 8px 0; flex-wrap: wrap; }
+.live-join small, .live-start small { font-weight: 400; opacity: .8; }
+.room-head > .grow { flex: 1 1 180px; min-width: 0; }
+.live-who { color: var(--muted, #b9ad98); }
+
+/* the DM's map picker (2026-12-02) */
+.map-preview { display: flex; gap: 12px; align-items: flex-start; margin: 4px 0 12px; }
+.map-preview .map-thumb { flex: none; border-radius: 8px; background: #1b1512; max-width: 55%; height: auto; }
+.map-preview p { margin: 0; }

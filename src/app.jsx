@@ -250,7 +250,7 @@ function App() {
   return (
     <>
       {screen}
-      {view.name !== 'wizard' && view.name !== 'init' && view.name !== 'print' && view.name !== 'quest' && !landing && !tray && <button className="fab" onClick={() => { setTray(true); if (throwOn) load3d().catch(() => {}) }} aria-label="Dice"><GameIcon id="ui.d20" size={30} /></button>}
+      {view.name !== 'wizard' && view.name !== 'init' && view.name !== 'print' && view.name !== 'quest' && view.name !== 'live' && !landing && !tray && <button className="fab" onClick={() => { setTray(true); if (throwOn) load3d().catch(() => {}) }} aria-label="Dice"><GameIcon id="ui.d20" size={30} /></button>}
       {tray && <DiceTray pool={pool} setPool={setPool} mod={poolMod} setMod={setPoolMod} throwOn={throwOn} setThrowOn={setThrowOn} last={log[0]}
         onClose={() => setTray(false)} onThrow={() => { setTray(false); roll({ kind: 'pool', pool, mod: poolMod }) }} />}
       {shown && <RollCard e={shown} onClose={() => setShown(null)} />}
@@ -285,7 +285,7 @@ function QuestEntry({ onQuest }) {
           : <>🗺 Training run <small>20 stages, a roguelike: level up, find loot, beat the boss</small></>}
       </button>
       <button className="btn wide run-continue forge-entry" onClick={() => onQuest('forge')}>
-        🛠 DM: build a fight <small>any map, heroes and SRD creatures, with the DM's tools</small>
+        🛠 DM: fights <small>build one, play it here or live with your table</small>
       </button>
     </section>
   )

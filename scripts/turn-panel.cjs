@@ -26,11 +26,11 @@ const ok = (c, w) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${w}`); if (!c) faile
   await p.goto(`http://127.0.0.1:${PORT}/`)
   await p.setInputFiles('input[aria-label="Backup file"]', { name: 'h.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ kind: 'party-sheets-backup', v: 1, characters: [monk] })) })
   await p.waitForSelector('.char-card:has-text("Kagebushi")')
-  await p.click('.quest-entry button:has-text("DM: build a fight")')
+  await p.click('.quest-entry button:has-text("DM: fights")')
   await p.click('button:has-text("A new fight")')
   for (const n of ['Bryn', 'Mira']) { const box = p.locator(`.forge-hero label:has-text("${n}") input`); if (await box.isChecked()) await box.uncheck() }
   await p.check('.forge-hero label:has-text("Kagebushi") input')
-  await p.click('button:has-text("Save and play")')
+  await p.click('button:has-text("Save and play here")')
   ok(await p.waitForSelector('svg.board', { timeout: 15000 }).then(() => true).catch(() => false), 'the fight opens')
   // wait for the monk's turn
   for (let i = 0; i < 40 && !(await p.locator('.res-row .res-pip:text-is("Action")').count()); i++) {

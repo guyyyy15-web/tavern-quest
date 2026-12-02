@@ -16,7 +16,8 @@ import { setLook, endFight, logHitPc, log as logFight, setMods, setSide } from '
 import { monsterById } from '../content/monsters.js'
 import { Board } from './quest.jsx'
 import { openLive, endLive, useLive } from './live.js'
-import { buildFight, MAPS } from '../forge-core.js'
+import { buildFight } from '../forge-core.js'
+import { MapPicker } from './map-picker.jsx'
 import { creatureById, loadBooks } from './bestiary.js'
 import { withMods } from '../creature-core.js'
 import { AddCreatures, CreatureEditor, LookFields } from './creatures.jsx'
@@ -39,6 +40,7 @@ function pcView(c) {
 
 export function InitiativeView({ room, onBack }) {
   const [onBoard, setOnBoard] = useState(null) // a fight on the board: { state, key, mapId }
+  const [mapPick, setMapPick] = useState('map:clearing') // the map for the board fight
   const [liveMode, setLiveMode] = useState(true) // the board fight: everyone on their own phone (live) or this screen only
   const [pickMap, setPickMap] = useState(false)
   const [roomSettings, setRoomSettings] = useState(null) // fresh from the server (the DM may change them)
@@ -164,7 +166,8 @@ export function InitiativeView({ room, onBack }) {
             <Sheet title="On which map?" onClose={() => setPickMap(false)}>
               <label className="row toggle small"><input type="checkbox" checked={liveMode} onChange={(e) => setLiveMode(e.target.checked)} /><span><b>Everyone plays from their own phone</b> (live). Off: only on this screen.</span></label>
               <p className="muted small">The party and this fight's SRD creatures go on the board. You keep the DM tools (🛠) and play heroes whose player isn't connected. HP there doesn't change the sheets yet.</p>
-              {MAPS.map((m) => <button key={m.id} className="btn wide" onClick={() => toBoard(m.id)}>{m.name}</button>)}
+              <MapPicker value={mapPick} onChange={setMapPick} />
+              <button className="btn primary wide" onClick={() => toBoard(mapPick)}>▦ Start on this map</button>
             </Sheet>
           )}
           {(data.claims || []).length > 0 && (
@@ -348,8 +351,6 @@ export function FightBanner({ fight, onRoll, bonus }) {
     </>
   )
   if (!enc) return null
-  // the DM put this fight on the board (live): join from here
-  if (enc.live && fight.room) return <a className="fight-banner live mine" href={`#/live/${fight.room.id}`}><span className="grow"><b>▦ The fight is on the board</b> · join from your phone</span><span aria-hidden>›</span></a>
   const list = order(enc)
   const now = list.find((c) => c.id === enc.turn)
   const where = me && placeOf(enc, me.id)

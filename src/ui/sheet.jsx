@@ -13,6 +13,7 @@ import { SyncBadge } from './rooms.jsx'
 import { SpellsTab, FeatSpells } from './spells.jsx'
 import { TurnGuide } from './turn.jsx'
 import { useFight, FightBanner } from './initiative.jsx'
+import { LiveJoin } from './live-ui.jsx'
 import { ItemsSection, GiftBanner } from './items.jsx'
 import { newTurn, used as usedTurn, allowed, timeKind, concentrationDC, turnStartPatch, endConcentration } from './turnstate.js'
 import { buffLabel, applyBuff, cleanBuff, makeBuff } from '../engine/buffs.js'
@@ -163,6 +164,7 @@ export function CharacterSheet({ ch, setCh, roll, mode, setMode, onBack, onDelet
         </section>
       )}
 
+      {ch.roomId && <LiveJoin room={roomById(ch.roomId)} compact />}
       <FightBanner fight={fight} onRoll={rollInit} bonus={d.initiative.value} />
       <GiftBanner ch={ch} setCh={setCh} />
       <BuffList d={d} ch={ch} setState={setState} />

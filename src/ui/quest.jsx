@@ -109,7 +109,7 @@ export function QuestView({ chars, throwOn, onBack, startRun = false, startForge
         <span className="quest-total" aria-label={`${total} of ${CHALLENGES.length * 3} stars`}>★ {total}/{CHALLENGES.length * 3}</span>
       </header>
       <button className="run-entry forge-entry" onClick={() => setInForge(true)}>
-        <strong>DM: build a fight</strong>
+        <strong>DM: fights</strong>
         <small>Any map, heroes and creatures</small>
       </button>
       <button className="run-entry" onClick={() => setInRun(true)}>
@@ -1137,6 +1137,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
       </header>
 
       {live && <p className={`live-bar${live.status === 'open' ? '' : ' off'}`} role="status" aria-label="Who is connected"><span className="live-dot" aria-hidden />{live.status === 'open' ? 'Live' : live.status === 'ended' ? 'Ended' : 'Reconnecting…'}{!s.over && !ended && (() => { const sec = Math.floor((Date.now() - turnAt) / 1000); return <span className={`turn-clock${sec >= 90 ? ' slow' : ''}`} aria-label={`This turn: ${sec} seconds`}> ⏱ {Math.floor(sec / 60)}:{String(sec % 60).padStart(2, '0')}</span> })()} · {[...players(s).filter((u) => u.charId && live.online.has(u.charId)).map((u) => u.name), ...(live.info?.role === 'dm' ? ['you (DM)'] : [])].join(', ') || 'just you'}
+        {!s.over && !ended && !myTurn && <span className="live-who"> · {isAI(cur) && !cur.dm ? 'the monsters move' : cur.charId && live.online.has(cur.charId) ? `${cur.name}'s player is playing` : cur.side === 'hero' || cur.dm ? `the DM plays ${cur.name}` : ''}</span>}
         {live.info?.role === 'dm' && !s.over && !ended && !myTurn && !(isAI(cur) && !cur.dm) && <button className="btn ghost small skip-btn" onClick={() => { if (confirm(`End ${cur.name}'s turn?`)) live.send({ t: 'skip' }) }}>Skip {cur.name}'s turn</button>}</p>}
       <ol className="fight-order" aria-label="Fight order" tabIndex={0}>
         {order.map((u) => (

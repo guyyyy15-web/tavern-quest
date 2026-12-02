@@ -73,7 +73,7 @@ async function scan(p, name) {
   await p.goto('http://localhost:8772/#/quest'); await p.waitForSelector('.journey')
   await p.click('.forge-entry'); await scan(p, 'DM: the fights')
   await p.click('button:has-text("+ A new fight")'); await p.fill('input[aria-label="Search creatures"]', 'ogre'); await scan(p, 'DM: the fight editor')
-  await p.click('.forge-results button:has-text("Ogre")'); await p.click('button:has-text("Save and play")'); await p.waitForSelector('svg.board')
+  await p.click('.forge-results button:has-text("Ogre")'); await p.click('button:has-text("Save and play here")'); await p.waitForSelector('svg.board')
   for (let i = 0; i < 6 && await p.isVisible('.tip-inline button'); i++) await p.click('.tip-inline button')
   for (let i = 0; i < 80 && !(await p.locator('.action-bar .act.end[aria-disabled="false"]').count()); i++) await p.waitForTimeout(250)
   await p.click('button[aria-label="DM tools"]'); await p.locator('.token.enemy').first().dispatchEvent('click'); await p.waitForSelector('.sheet'); await scan(p, 'DM: a creature card')
