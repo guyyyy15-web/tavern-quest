@@ -23,6 +23,7 @@ export function useLive(r) {
   const [status, setStatus] = useState('connecting')
   const [info, setInfo] = useState(null)
   const [online, setOnline] = useState(new Set())
+  const [why, setWhy] = useState(null) // why the room closed: 'ended' (the DM), 'idle', 'over', 'new fight'
   const ws = useRef(null), fns = useRef(new Set()), stop = useRef(false), tries = useRef(0)
   useEffect(() => {
     stop.current = false
@@ -48,7 +49,7 @@ export function useLive(r) {
         try { m = JSON.parse(ev.data) } catch { return }
         if (m.t === 'welcome') { setInfo(m); setOnline(new Set(m.online || [])); setStatus('open') }
         if (m.t === 'presence') setOnline(new Set(m.online || []))
-        if (m.t === 'closed') { stop.current = true; setStatus('ended') }
+        if (m.t === 'closed') { stop.current = true; setWhy(m.why || 'ended'); setStatus('ended') }
         for (const fn of fns.current) fn(m)
       }
       sock.onclose = (ev) => {
@@ -69,7 +70,7 @@ export function useLive(r) {
   }, [r.id])
   const send = (m) => { if (ws.current?.readyState === 1) { ws.current.send(JSON.stringify(m)); return true } return false }
   const listen = (fn) => { fns.current.add(fn); return () => fns.current.delete(fn) }
-  return { status, info, online, send, listen }
+  return { status, info, online, why, send, listen }
 }
 
 /** Is a board fight on in this group? Polled every 15 s while the page is visible: { open, over, round, online, dm } or null. */

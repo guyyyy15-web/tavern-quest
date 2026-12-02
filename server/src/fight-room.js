@@ -2,6 +2,12 @@
 // Hibernation. The rules run here (src/live-core.js → rules-core + monster-ai, the same code as on the phones).
 // Phones get a one-time ticket from the Worker (which checks the group's keys and which characters are theirs), then
 // open a WebSocket with it. Never logs message bodies.
+//
+// Idle rooms close by themselves (Guy, 2026-12-02: no sockets left running for nothing): no message from a phone for
+// LIVE_IDLE_MS (default 2 hours), or LIVE_OVER_MS (default 15 minutes) after the fight is over → the phones are told
+// and disconnected, the room's storage is deleted and the group's Initiative fight drops its "on the board" flag.
+// Pings are answered by Cloudflare without waking the room (setWebSocketAutoResponse), so an open tab neither costs
+// anything nor keeps a room alive.
 import { DurableObject } from 'cloudflare:workers'
 import { openRoom, handle, tick } from '../../src/live-core.js'
 import { dmEdit } from '../../src/forge-core.js'
@@ -12,11 +18,17 @@ useBestiary(monsterById) // Wild Shape and the DM's "add a creature"
 
 const TICKET_MS = 60e3
 const MAX_MSG = 64 * 1024
+const IDLE_MS = 2 * 3600e3
+const OVER_MS = 15 * 60e3
 
 export class FightRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env)
     this.room = undefined
+    this.idleMs = Number(env.LIVE_IDLE_MS) || IDLE_MS
+    this.overMs = Number(env.LIVE_OVER_MS) || OVER_MS
+    // the phones' keep-alive pings: answered at the edge, the room stays asleep
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"t":"ping"}', '{"t":"pong"}'))
   }
 
   async load() {
@@ -25,15 +37,34 @@ export class FightRoom extends DurableObject {
   }
   async save() { await this.ctx.storage.put('room', this.room) }
 
+  /** The next wake-up: a reaction's timeout, or the moment the room counts as idle. */
+  async schedule() {
+    if (!this.room) return
+    const idleAt = (this.room.lastAt || this.room.openedAt || Date.now()) + (this.room.over ? this.overMs : this.idleMs)
+    await this.ctx.storage.setAlarm(Math.min(idleAt, this.room.pending?.until ?? Infinity))
+  }
+
+  /** End the room: tell the phones, disconnect them, delete everything this room stored. */
+  async closeRoom(why) {
+    const roomId = this.room?.roomId
+    this.room = null
+    for (const ws of this.ctx.getWebSockets()) { try { ws.send(JSON.stringify({ t: 'closed', why })); ws.close(4001, why) } catch { /* gone */ } }
+    await this.ctx.storage.deleteAlarm()
+    await this.ctx.storage.deleteAll() // the fight and any unused tickets
+    // the group's Initiative fight no longer points at a board fight
+    if (roomId && this.env.DB) { try { await this.env.DB.prepare("UPDATE encounters SET data = json_remove(data, '$.live') WHERE room_id = ?").bind(roomId).run() } catch { /* no encounter */ } }
+  }
+
   async fetch(req) {
     const url = new URL(req.url)
     const p = url.pathname
     if (p === '/open' && req.method === 'POST') {
-      const { state, name, mode, dmCreatures } = await req.json()
-      this.room = openRoom(state, { name, mode, dmCreatures })
-      await this.save()
+      const { state, name, mode, dmCreatures, roomId } = await req.json()
       // phones of an older fight in this group: tell them it ended
       for (const ws of this.ctx.getWebSockets()) { try { ws.send(JSON.stringify({ t: 'closed', why: 'new fight' })); ws.close(4000, 'new fight') } catch { /* gone */ } }
+      this.room = { ...openRoom(state, { name, mode, dmCreatures }), roomId: roomId || null, lastAt: Date.now() }
+      await this.save()
+      await this.schedule()
       return Response.json({ ok: true })
     }
     if (p === '/status') {
@@ -41,9 +72,8 @@ export class FightRoom extends DurableObject {
       return Response.json(r ? { open: true, over: !!r.over, round: r.state.round, seq: r.seq, name: r.name, mode: r.mode || 'dm', online: [...this.online()], dm: this.dmOnline() } : { open: false })
     }
     if (p === '/close' && req.method === 'POST') {
-      this.room = null
-      await this.ctx.storage.delete('room')
-      for (const ws of this.ctx.getWebSockets()) { try { ws.send(JSON.stringify({ t: 'closed', why: 'ended' })); ws.close(4001, 'ended') } catch { /* gone */ } }
+      await this.load()
+      await this.closeRoom('ended')
       return Response.json({ ok: true })
     }
     if (p === '/ticket' && req.method === 'POST') {
@@ -98,19 +128,25 @@ export class FightRoom extends DurableObject {
     try { msg = JSON.parse(data) } catch { return }
     if (!msg || typeof msg.t !== 'string') return
     const a = ws.deserializeAttachment() || {}
-    if (msg.t === 'ping') { ws.send('{"t":"pong"}'); return }
+    if (msg.t === 'ping') { ws.send('{"t":"pong"}'); return } // (normally answered at the edge, see the constructor)
     if (!(await this.load())) { ws.send(JSON.stringify({ t: 'closed', why: 'ended' })); return }
     const res = handle(this.room, a.who || {}, msg, { online: this.online(), now: Date.now(), edit: dmEdit })
+    this.room.lastAt = Date.now() // a phone did something: the room isn't idle
     if (msg.t !== 'hello' || res.out.length > 1) await this.save()
     this.send(a.id, res.out)
-    if (this.room.pending) await this.ctx.storage.setAlarm(this.room.pending.until)
+    await this.schedule()
   }
 
   async alarm() {
-    if (!(await this.load()) || !this.room.pending) return
-    const res = tick(this.room, { online: this.online(), now: Date.now() })
-    if (res.out.length) { await this.save(); this.send(null, res.out) }
-    if (this.room.pending) await this.ctx.storage.setAlarm(this.room.pending.until)
+    if (!(await this.load())) { await this.ctx.storage.deleteAll(); return } // nothing left: clear stray tickets
+    const now = Date.now()
+    if (this.room.pending && now >= this.room.pending.until) {
+      const res = tick(this.room, { online: this.online(), now })
+      if (res.out.length) { this.room.lastAt = now; await this.save(); this.send(null, res.out) }
+    }
+    const idleFor = now - (this.room.lastAt || this.room.openedAt || now)
+    if (idleFor >= (this.room.over ? this.overMs : this.idleMs)) { await this.closeRoom(this.room.over ? 'over' : 'idle'); return }
+    await this.schedule()
   }
 
   async webSocketClose(ws) { this.presence(ws) }
