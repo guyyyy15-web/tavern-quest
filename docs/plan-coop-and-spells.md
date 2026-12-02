@@ -81,8 +81,8 @@ opens a fight in the group, everyone joins from their phone and sees it live.
 - Release: PR, all tests, Guy's yes, deploy site + server (migration for the DO), `live.cjs`, then a real game night test with 2–3 phones.
 
 ## Order
-1. A1 + A2 (catalog, spell sheet, DM decides, upcasting): every spell shows. One round. ← start
-2. B1–B4 co-op MVP, in parallel in its own session once the quest.jsx split is in. Two rounds.
+1. A1 + A2 (catalog, spell sheet, DM decides, upcasting): every spell shows. Done 2026-12-02 (PR #9).
+2. B1–B4 co-op MVP: done 2026-12-02 without splitting quest.jsx (the board takes a `live` source). Left: HP/slots back to the sheets, turn timer, DM taking a monster. ← next: these, then step 3
 3. A3 + A4 conditions + data spells. One round.
 4. A5 + A6 special spells and AI. Two rounds.
 
