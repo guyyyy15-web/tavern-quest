@@ -38,7 +38,7 @@ export function LiveEnd({ s, live, ended, chars, onSaveChar, onDmPatch, onExit }
     <div className="board-over live-end" role="dialog" aria-label={title}>
       <h2>{title}</h2>
       {quest && <p className="quest-stars big" aria-label={`${stars} of 3 stars`}>{[1, 2, 3].map((n) => <span key={n} className={n <= stars ? 'on' : ''}>★</span>)}</p>}
-      {!s.over && <p className="muted">The DM ended the fight.</p>}
+      {!s.over && <p className="muted">{live.why === 'idle' ? 'Closed: nobody played for a long while.' : live.why === 'new fight' ? 'A new fight started at this table.' : 'The DM ended the fight.'}</p>}
       {mine.length > 0 && <h3 className="res-h">Your sheet</h3>}
       {mine.map((x) => (
         <div key={x.u.id} className="live-save">

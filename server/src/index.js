@@ -539,7 +539,7 @@ async function live(req, env, roomId, sub, m, url) {
     const s = body?.state
     if (!s || typeof s !== 'object' || !s.units || typeof s.units !== 'object' || !s.board || Object.keys(s.units).length > 60) fail(400, 'bad fight')
     await count(env, 'live_fight')
-    return stub.fetch(new Request('https://room/open', { method: 'POST', body: JSON.stringify({ state: s, name: String(body.name || room.name || '').slice(0, 60), mode: body.mode === 'quest' ? 'quest' : 'dm', dmCreatures: dm && body.dmCreatures !== false }) }))
+    return stub.fetch(new Request('https://room/open', { method: 'POST', body: JSON.stringify({ state: s, name: String(body.name || room.name || '').slice(0, 60), mode: body.mode === 'quest' ? 'quest' : 'dm', dmCreatures: dm && body.dmCreatures !== false, roomId: room.id }) }))
   }
   if (sub === '' && m === 'DELETE' && !dm && status?.mode !== 'quest') fail(403, 'DM only')
   if (sub === '' && m === 'DELETE') return stub.fetch(new Request('https://room/close', { method: 'POST' }))
