@@ -51,7 +51,7 @@ async function playQuest(p, label, n, title) {
   const seen = { move: 0, attack: 0, cast: 0 }
   let blessed = false, turns = 0, idle = 0
   const tryAttack = async () => {
-    const names = await p.locator('.action-bar .act:not(.spell):not(.end)').evaluateAll((bs) => bs.map((b) => b.querySelector('span')?.textContent).filter((t) => t && !/Dash|Disengage|Second Wind/.test(t)))
+    const names = await p.locator('.action-bar .act:not(.spell):not(.end):not(.more)').evaluateAll((bs) => bs.map((b) => b.querySelector('span')?.textContent).filter((t) => t && !/Dash|Disengage|Second Wind/.test(t)))
     const spells = await p.locator('.action-bar .act.spell').evaluateAll((bs) => bs.map((b) => b.querySelector('span')?.textContent).filter((t) => /Sacred Flame|Guiding Bolt/.test(t)))
     for (const w of [...names, ...spells]) {
       const b = p.locator(`.action-bar .act:has(span:text-is("${w}"))`)
@@ -159,7 +159,7 @@ async function playQuest(p, label, n, title) {
     }
     await p.click('.quest-entry button:has-text("Training run")')
     await p.click('button:has-text("Start with them")'); await p.waitForSelector('.run-map svg')
-    await p.locator('.run-stop.can').first().click({ force: true }); await p.click('.sheet button:has-text("Go")')
+    await p.locator('.run-stop.can').first().click({ force: true }); await p.click('.run-go button:has-text("Go")')
     ok(await p.waitForSelector('svg.board', { timeout: 15000 }).then(() => true).catch(() => false), "run: the first stop's fight opens on the board")
     await p.goBack(); await p.waitForTimeout(400)
     ok(await p.isVisible('.run-map svg'), 'run: phone Back from the fight → the run map')

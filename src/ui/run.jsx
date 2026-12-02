@@ -18,12 +18,12 @@ import { avatarLook } from '../engine/avatar.js'
 const INK = '#2b1d12'
 const SKILL_NAME = (id) => id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())
 const KIND = {
-  fight: { name: 'Fight', what: 'Monsters on the road. Win for XP.' },
-  elite: { name: 'Tough fight', what: 'A strong foe leads them. More XP.' },
-  event: { name: 'Something odd', what: 'A choice: maybe a gift, maybe trouble.' },
-  rest: { name: 'Camp', what: 'A long rest: everyone back to full HP, spell slots and uses.' },
-  treasure: { name: 'Treasure', what: 'Something useful left behind.' },
-  boss: { name: 'The boss', what: 'The end of the road. Beat it to finish the run.' },
+  fight: { name: 'Fight', what: 'Monsters · XP' },
+  elite: { name: 'Tough fight', what: 'A strong leader · more XP · loot' },
+  event: { name: 'Something odd', what: 'A choice: a gift or trouble' },
+  rest: { name: 'Camp', what: 'Long rest: full HP, slots, uses' },
+  treasure: { name: 'Treasure', what: 'Loot, no fight' },
+  boss: { name: 'The boss', what: 'Win it to win the run' },
 }
 const readyParty = () => ['bryn', 'wren', 'mira'].map((k) => ({ ...READY_HEROES[k](), level: 1 }))
 const maxHpOf = (m) => derive(m.ch).hp.value
@@ -44,7 +44,7 @@ const Pine = ({ s = 1 }) => <g transform={`scale(${s})`} fill={INK}><path d="M0 
 const Peak = ({ s = 1 }) => <g transform={`scale(${s})`}><path d="M-26 8 L-8 -16 L0 -6 L8 -18 L28 8Z" fill="#d9b98a" stroke={INK} strokeWidth="1.6" strokeLinejoin="round" /><path d="M-8 -16 L-12 8 M8 -18 L4 8 M-4 -10 l-6 6 M10 -12 l-4 8 M14 -8 l-3 7" stroke={INK} strokeWidth="1" fill="none" /></g>
 
 /** The parchment map: stages bottom (1) to top (boss), roads, doodles, the party's place, the stops you can go to. */
-function RunMap({ run, onPick }) {
+function RunMap({ run, onPick, picked }) {
   const W = 360, ROW = 66, TOP = 60, H = TOP + STAGES * ROW + 40
   const posOf = (n) => { const j = seeded(n.stage * 97 + Math.round(n.lane * 10))(); return { x: 60 + n.lane * 80 + (j - 0.5) * 18, y: TOP + (STAGES - n.stage) * ROW + 20 } }
   const nodes = Object.values(run.map.nodes)
@@ -87,8 +87,8 @@ function RunMap({ run, onPick }) {
         {nodes.map((n) => {
           const p = posOf(n), isDone = done.has(n.id), here = run.at === n.id, ok = can.has(n.id) && !run.over
           return (
-            <g key={n.id} className={`run-stop ${n.kind}${isDone ? ' done' : ''}${here ? ' here' : ''}${ok ? ' can' : ''}`} transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`}
-              {...(ok ? { role: 'button', tabIndex: 0, 'aria-label': `Stage ${n.stage}: ${KIND[n.kind].name}`, onClick: () => onPick(n), onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(n) } } } : {})}>
+            <g key={n.id} className={`run-stop ${n.kind}${isDone ? ' done' : ''}${here ? ' here' : ''}${ok ? ' can' : ''}${picked === n.id ? ' picked' : ''}`} transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`}
+              {...(ok ? { role: 'button', tabIndex: 0, 'aria-pressed': picked === n.id, 'aria-label': `Stage ${n.stage}: ${KIND[n.kind].name}${picked === n.id ? ', tap again to go' : ''}`, onClick: () => onPick(n), onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick(n) } } } : {})}>
               {ok && <circle className="run-ring" r="21" />}
               <circle r="18" fill="#d9b98a" opacity=".9" />
               <g transform={n.kind === 'boss' ? 'scale(1.35)' : undefined}><StopIcon kind={n.kind} /></g>
@@ -128,6 +128,8 @@ export function RunView({ chars, throwOn, onBack }) {
   const [run, setRunState] = useState(() => getSetting('run', null))
   const [fight, setFight] = useState(null) // { c, start, node, kind }
   const [sheet, setSheet] = useState(null) // { kind, ... }
+  const [picked, setPicked] = useState(null) // a stop tapped once: its line and Go show under the map
+  const [toast, setToast] = useState(null) // { lines, long }: a short line on the map instead of a sheet that only confirms
   const setRun = (r) => { setRunState(r); setSetting('run', r) }
   const heroes = (chars || []).filter((c) => !c.draft && c.classId)
   const fastMotion = getSetting('motion', 'full') === 'fast'
@@ -136,6 +138,7 @@ export function RunView({ chars, throwOn, onBack }) {
   useMotionClass(fastMotion)
   // every hook before the early returns below (the fight, no run yet)
   useEffect(() => { if (run?.loot?.length) feel('coins') }, [run?.loot?.length])
+  useEffect(() => { if (!toast) return; const k = setTimeout(() => setToast(null), toast.long ? 6500 : 4000); return () => clearTimeout(k) }, [toast])
 
   if (fight) {
     return <Board key={fight.key} c={fight.c} start={fight.start} throwOn={throwOn} run
@@ -146,7 +149,8 @@ export function RunView({ chars, throwOn, onBack }) {
           const xp = fightXp(final)
           const next = afterFight(run, final, { unitOf, xp })
           setRun(next)
-          setSheet({ kind: next.over === 'won' ? 'won' : 'result', xp, leveled: next.leveled || [] })
+          if (next.over === 'won') setSheet({ kind: 'won' })
+          else { const up = next.leveled || []; setToast({ long: up.length > 0, lines: [`Victory · +${xp * XP_MULT} XP · half HP back`, ...up.map((l) => `⬆ ${l.name}: level ${l.level}!`)] }) }
         } else {
           const again = partyFell(run)
           setRun(again)
@@ -162,14 +166,14 @@ export function RunView({ chars, throwOn, onBack }) {
       key: `${r.attempt}:${node.id}:${Date.now()}`, start: state, node,
       c: {
         id: 'run', n: node.stage, title: `Stage ${node.stage} · ${KIND[k].name}`, blurb: '', teaches: [], heroes: r.party.map(() => ({})),
-        tips: r.done.length ? [] : [{ when: 'start', text: 'Your training run: win to earn XP. Damage stays after the fight (a short rest gives half your HP back); camps heal everyone.' }],
+        tips: r.done.length ? [] : [{ when: 'start', text: 'Win for XP. Damage stays: a win gives back half your HP, a camp all of it.' }],
         starRules: ['Win', 'Nobody fell', '5 rounds or fewer'],
         stars: (s) => (s.over !== 'win' ? 0 : 1 + (Object.values(s.units).filter((u) => u.side === 'hero' && !u.ai).every((u) => !u.fell) ? 1 : 0) + (s.round <= 5 ? 1 : 0)),
         theme: encounter.theme,
       },
     })
   }
-  const pick = (node) => setSheet({ kind: 'stop', node })
+  const pick = (node) => { if (picked?.id === node.id) go(node); else { setPicked(node); setToast(null) } }
   /** Resolve an event option (with a check's hero and d20 when it has one). */
   const settle = (sh, option, check) => {
     const r = chooseEvent(sh.run, option, maxHpOf, check)
@@ -189,9 +193,9 @@ export function RunView({ chars, throwOn, onBack }) {
   const go = (node) => {
     const r = goTo(run, node.id)
     setRun(r)
-    setSheet(null)
+    setSheet(null); setPicked(null)
     if (['fight', 'elite', 'boss'].includes(node.kind)) startFightAt(r, node)
-    else if (node.kind === 'rest') { setRun(rest(r)); setSheet({ kind: 'note', title: 'Camp', text: 'A fire, a meal, a night\'s sleep: everyone is back to full HP, spell slots and uses.' }) }
+    else if (node.kind === 'rest') { setRun(rest(r)); setToast({ lines: ['🔥 Camp: full HP, slots and uses'] }) }
     else if (node.kind === 'treasure') { feel('latch'); setRun(takeTreasure(r).run); setSheet(null) } // the loot sheet opens by itself
     else if (node.kind === 'event') { feel('page'); setSheet({ kind: 'event', ev: eventAt(r, node.id), run: r }) }
   }
@@ -201,7 +205,7 @@ export function RunView({ chars, throwOn, onBack }) {
     const heal = rollDice(p.dice).total
     m.hp = Math.min(max, (m.hp ?? max) + heal); if (m.hp >= max) m.hp = null
     setRun(r)
-    setSheet({ kind: 'note', title: p.name, text: `${m.ch.name} drinks it: +${heal} HP.` })
+    setSheet(null); setToast({ lines: [`🧪 ${m.ch.name} +${heal} HP`] })
   }
 
   // ---- no run yet: pick a party ----
@@ -215,15 +219,19 @@ export function RunView({ chars, throwOn, onBack }) {
         <span className="muted small">{run.over ? 'Done!' : `Stage ${run.stage}/${STAGES}`}{run.attempt > 1 ? ` · try ${run.attempt}` : ''}</span>
       </header>
       <PartyBar run={run} onPotion={() => setSheet({ kind: 'potion' })} />
-      <RunMap run={run} onPick={pick} />
+      <div className="run-map-box">
+        <RunMap run={run} onPick={pick} picked={picked?.id} />
+        {toast && <button className="run-toast" role="status" onClick={() => setToast(null)} aria-label={`${toast.lines.join('. ')}. Tap to close`}>{toast.lines.map((l, i) => <span key={i}>{l}</span>)}</button>}
+      </div>
+      {picked && !run.over ? (
+        <div className="run-go" role="group" aria-label={`Stage ${picked.stage}: ${KIND[picked.kind].name}`}>
+          <svg viewBox="-16 -16 32 32" width="30" height="30" aria-hidden="true"><StopIcon kind={picked.kind} /></svg>
+          <span className="run-go-text"><strong>{KIND[picked.kind].name}</strong><small>Stage {picked.stage} · {KIND[picked.kind].what}</small></span>
+          <button className="btn primary" onClick={() => go(picked)}>Go</button>
+        </div>
+      ) : !run.over && <p className="muted small run-hint">Tap a ringed stop</p>}
       <button className="btn ghost wide run-quit" onClick={() => setSheet({ kind: 'quit' })}>Give up this run</button>
 
-      {sheet?.kind === 'stop' && (
-        <Sheet title={`Stage ${sheet.node.stage}: ${KIND[sheet.node.kind].name}`} onClose={() => setSheet(null)}>
-          <p>{KIND[sheet.node.kind].what}</p>
-          <button className="btn primary wide" onClick={() => go(sheet.node)}>Go</button>
-        </Sheet>
-      )}
       {sheet?.kind === 'event' && (
         <Sheet title={sheet.ev.title} onClose={() => {}}>
           <p>{sheet.ev.text}</p>
@@ -234,14 +242,14 @@ export function RunView({ chars, throwOn, onBack }) {
               settle(sheet, o.id)
             }}>
               <span>{o.label}</span>
-              {o.check && <small>{SKILL_NAME(o.check.skill)} check, DC {o.check.dc} · win: {o.win} · fail: {o.lose}</small>}
+              {o.check && <small>{SKILL_NAME(o.check.skill)} DC {o.check.dc} · ✓ {o.win} · ✗ {o.lose}</small>}
             </button>
           ))}
         </Sheet>
       )}
       {sheet?.kind === 'check' && (
-        <Sheet title={`Who makes the ${SKILL_NAME(sheet.opt.check.skill)} check?`} onClose={() => setSheet({ ...sheet, kind: 'event' })}>
-          <p className="muted small">d20 + the hero's {SKILL_NAME(sheet.opt.check.skill)} bonus, DC {sheet.opt.check.dc}. Win: {sheet.opt.win}. Fail: {sheet.opt.lose}.</p>
+        <Sheet title={`${SKILL_NAME(sheet.opt.check.skill)} DC ${sheet.opt.check.dc}: who rolls?`} onClose={() => setSheet({ ...sheet, kind: 'event' })}>
+          <p className="muted small">✓ {sheet.opt.win} · ✗ {sheet.opt.lose}</p>
           {sheet.run.party.map((m, i) => {
             const b = skillBonus(m.ch, sheet.opt.check.skill), p = checkChance(b, sheet.opt.check.dc)
             return (
@@ -252,25 +260,17 @@ export function RunView({ chars, throwOn, onBack }) {
           })}
         </Sheet>
       )}
-      {sheet?.kind === 'note' && <Sheet title={sheet.title} onClose={() => setSheet(null)}>{sheet.check && <p className={`check-line ${sheet.check.ok ? 'ok' : 'bad'}`}>{sheet.check.who}: {SKILL_NAME(sheet.check.skill)} {sheet.check.roll} {sheet.check.bonus >= 0 ? '+' : '−'} {Math.abs(sheet.check.bonus)} = {sheet.check.total} vs DC {sheet.check.dc}: {sheet.check.ok ? 'success!' : 'failed.'}</p>}<p>{sheet.text}</p><button className="btn primary wide" onClick={() => { const go = sheet.then; setSheet(null); if (go) go() }}>{sheet.then ? 'To arms!' : 'On the road'}</button></Sheet>}
-      {sheet?.kind === 'result' && (
-        <Sheet title="Victory!" onClose={() => setSheet(null)}>
-          <p>+{sheet.xp * XP_MULT} XP for the party (training runs give ×{XP_MULT} XP).</p>
-          {sheet.leveled.length > 0 && <ul className="run-levels">{sheet.leveled.map((l, i) => <li key={i}>⬆ {l.name} is now level {l.level}! (back to full HP)</li>)}</ul>}
-          <p className="muted small">A short rest: everyone gets back half their HP.{run.loot?.length ? ' And there is loot!' : ''}</p>
-          <button className="btn primary wide" onClick={() => setSheet(null)}>On the road</button>
-        </Sheet>
-      )}
+      {sheet?.kind === 'note' && <Sheet title={sheet.title} onClose={() => setSheet(null)}>{sheet.check && <p className={`check-line ${sheet.check.ok ? 'ok' : 'bad'}`}>{sheet.check.ok ? '✓' : '✗'} {sheet.check.who} · {SKILL_NAME(sheet.check.skill)} {sheet.check.roll} {sheet.check.bonus >= 0 ? '+' : '−'} {Math.abs(sheet.check.bonus)} = {sheet.check.total} vs DC {sheet.check.dc}</p>}<p>{sheet.text}</p><button className="btn primary wide" onClick={() => { const go = sheet.then; setSheet(null); if (go) go() }}>{sheet.then ? 'To arms!' : 'On the road'}</button></Sheet>}
       {sheet?.kind === 'fell' && (
         <Sheet title="The party fell" onClose={() => setSheet(null)}>
-          <p>You reached stage {sheet.at}. Your best: stage {run.best}.</p>
-          <p>Back to stage 1, at the level you started with, on a new road. Try another way!</p>
+          <p>Reached stage {sheet.at} · best {run.best}</p>
+          <p className="muted small">Back to stage 1 at your starting level, on a new road.</p>
           <button className="btn primary wide" onClick={() => setSheet(null)}>Start again</button>
         </Sheet>
       )}
       {sheet?.kind === 'won' && (
         <Sheet title="The run is won!" onClose={() => setSheet(null)}>
-          <p>The boss is down. {run.attempt > 1 ? `It took ${run.attempt} tries.` : 'On the first try!'}</p>
+          <p>The boss is down · {run.attempt > 1 ? `try ${run.attempt}` : 'first try!'}</p>
           <ul className="run-levels">{run.party.map((m, i) => <li key={i}>{m.ch.name}: level {m.ch.level}</li>)}</ul>
           <button className="btn primary wide" onClick={() => { setRun(null); setSheet(null) }}>A new run</button>
         </Sheet>
@@ -279,29 +279,29 @@ export function RunView({ chars, throwOn, onBack }) {
         <Sheet title={l.kind === 'potion' ? 'Found: a potion' : `Found: ${l.item.name}`} onClose={() => setRun(leaveLoot(run, 0))}>
           {l.kind === 'potion' ? (
             <>
-              <p>{l.potion.name}: drink it on the map to heal {l.potion.dice} HP.</p>
+              <p>{l.potion.name} · heals {l.potion.dice}</p>
               <button className="btn primary wide" onClick={() => setRun(giveLoot(run, 0))}>Into the bag</button>
             </>
           ) : (
             <>
               <p>{l.line}</p>
-              <p className="muted small">Who takes it? It is worn{l.item.attune ? ' and attuned' : ''} at once, for this run only.</p>
+              <p className="muted small">Who takes it? (this run only)</p>
               {run.party.map((m, i) => <button key={i} className="btn wide" onClick={() => setRun(giveLoot(run, 0, i))}>{m.ch.name} · {derive(m.ch).cls?.name || m.ch.classId}</button>)}
               <button className="btn ghost wide" onClick={() => setRun(leaveLoot(run, 0))}>Leave it</button>
             </>
           )}
-          {run.loot.length > 1 && <p className="muted small">{run.loot.length - 1} more after this.</p>}
+          {run.loot.length > 1 && <p className="muted small">+{run.loot.length - 1} more</p>}
         </Sheet>
       ) })()}
       {sheet?.kind === 'potion' && (
-        <Sheet title="Potion of Healing (2d4+2)" onClose={() => setSheet(null)}>
-          <p>Who drinks it?</p>
+        <Sheet title={`${run.bag[0]?.name || 'Potion'} (${run.bag[0]?.dice || '2d4+2'}): who drinks?`} onClose={() => setSheet(null)}>
+          
           {run.party.map((m, i) => <button key={i} className="btn wide" onClick={() => drink(i)}>{m.ch.name} · {m.hp ?? maxHpOf(m)}/{maxHpOf(m)} HP</button>)}
         </Sheet>
       )}
       {sheet?.kind === 'quit' && (
         <Sheet title="Give up this run?" onClose={() => setSheet(null)}>
-          <p>The run ends here. Your heroes' real sheets were never changed.</p>
+          <p className="muted small">Your real sheets never change.</p>
           <button className="btn danger wide" onClick={() => { setRun(null); setSheet(null) }}>Give up</button>
           <button className="btn ghost wide" onClick={() => setSheet(null)}>Keep going</button>
         </Sheet>
@@ -320,17 +320,17 @@ function RunStart({ heroes, onStart, onBack }) {
         {onBack && <button className="icon-btn" onClick={onBack} aria-label="Back to the quests">‹</button>}
         <h1>Training run</h1>
       </header>
-      <p>20 stages on a map, harder as you go. Win fights for XP and level up; find potions; camp to rest. If the whole party falls, you start over from stage 1. Your heroes' real sheets never change.</p>
+      <p className="muted">20 stages, harder as you go. Win XP, level up, find loot. All fall: back to stage 1.</p>
       <section className="run-pick">
         <h2>The ready party</h2>
-        <p className="muted small">Bryn (fighter), Wren (rogue) and Mira (cleric), level 1: a balanced start.</p>
+        <p className="muted small">Bryn (fighter), Wren (rogue), Mira (cleric) · level 1</p>
         <button className="btn primary wide" onClick={() => onStart(readyParty(), 'ready')}>Start with them</button>
       </section>
       <section className="run-pick">
         <h2>Your heroes</h2>
         {heroes.length === 0 ? <p className="muted small">Make a hero in the Tavern to bring them here.</p> : (
           <>
-            <p className="muted small">Pick one, or up to 4 for a party. They go at their own level; the monsters match it.</p>
+            <p className="muted small">1 to 4, at their own level</p>
             <ul className="run-mine">
               {heroes.map((h) => (
                 <li key={h.id}><label><input type="checkbox" checked={mine.includes(h.id)} onChange={() => toggle(h.id)} /> {h.name || 'Hero'} · level {h.level}</label></li>

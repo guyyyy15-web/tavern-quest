@@ -34,7 +34,7 @@ const ok = (c, w) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${w}`); if (!c) faile
     await p.click('.quest-entry button:has-text("Training run")')
     for (const n of pick) await p.click(`.run-mine label:has-text("${n}")`)
     await p.click('button:has-text("Start with th")'); await p.waitForSelector('.run-map svg')
-    await p.locator('.run-stop.can').first().click({ force: true }); await p.click('.sheet button:has-text("Go")')
+    await p.locator('.run-stop.can').first().click({ force: true }); await p.click('.run-go button:has-text("Go")')
     const board = await p.waitForSelector('svg.board', { timeout: 15000 }).then(() => true).catch(() => false)
     ok(board, `${label}: the fight opens on the board`)
     if (board) {

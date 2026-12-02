@@ -22,6 +22,35 @@ import { ForgeView, DmCard, DmAdd } from './forge.jsx'
 import { dmEdit } from '../forge-core.js'
 import { useBack } from './back.js'
 
+/** Columns of the action bar: 4 on a phone, 8 on a wide screen (so the bar stays within 2 rows). */
+function useCols() {
+  const q = '(min-width: 700px)'
+  const [wide, setWide] = useState(() => typeof matchMedia === 'function' && matchMedia(q).matches)
+  useEffect(() => {
+    if (typeof matchMedia !== 'function') return
+    const m = matchMedia(q), on = () => setWide(m.matches)
+    m.addEventListener?.('change', on)
+    return () => m.removeEventListener?.('change', on)
+  }, [])
+  return wide ? 8 : 4
+}
+
+/** One button of the action bar. A long press (or hover on a desktop) tells what it does, in one line, instead of
+ *  always-on text; a tap does it. */
+function Act({ info, onTap, onInfo, className = '', children, ...rest }) {
+  const timer = useRef(null), held = useRef(false)
+  const clear = () => { clearTimeout(timer.current); timer.current = null }
+  return (
+    <button {...rest} className={`act ${className}`.trim()} title={info || undefined}
+      onPointerDown={() => { held.current = false; clear(); if (info) timer.current = setTimeout(() => { held.current = true; onInfo?.(info) }, 450) }}
+      onPointerUp={clear} onPointerLeave={clear} onPointerCancel={clear}
+      onContextMenu={(e) => { if (info) e.preventDefault() }}
+      onClick={(e) => { if (held.current) { held.current = false; e.preventDefault(); return } onTap?.(e) }}>
+      {children}
+    </button>
+  )
+}
+
 const S = 40 // one square, in board units
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 // Animations on the board: 'full' (walking, dice rolling, effects) by default, even when the phone asks to reduce motion
@@ -38,6 +67,13 @@ export function useMotionClass(fast) {
 const where = (c) => `${String.fromCharCode(65 + c.x)}${c.y + 1}`
 const spellName = (id) => id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())
 const players = (s) => Object.values(s.units).filter((u) => u.side === 'hero' && !u.ai)
+
+// A line after a lost quest: the way through, in short
+const LOSE_TIP = {
+  wolves: 'Fight from the nook between the trees: one wolf at a time, no Pack Tactics.',
+  goblins: 'Fight next to Biscuit for Sneak Attack; Disengage before you walk away.',
+  bridge: 'Bless first; keep Healing Word for whoever falls.',
+}
 
 // Quests still to come (shown locked on the map, from the plan)
 const LATER = [
@@ -74,13 +110,12 @@ export function QuestView({ chars, throwOn, onBack, startRun = false, startForge
       </header>
       <button className="run-entry forge-entry" onClick={() => setInForge(true)}>
         <strong>DM: build a fight</strong>
-        <small>Any map, any heroes, any SRD creature. Change the fight as it runs.</small>
+        <small>Any map, heroes and creatures</small>
       </button>
       <button className="run-entry" onClick={() => setInRun(true)}>
         <strong>Training run</strong>
-        <small>20 stages, rising danger: XP, level ups, potions. Practise between games.</small>
+        <small>20 stages · XP · level ups</small>
       </button>
-      <p className="muted">Short fights on a board. Monsters move by themselves; each quest teaches a piece of a turn.</p>
       <ol className="journey" aria-label="The road">
         {stops.map((st, k) => {
           const c = st.c, l = st.later
@@ -105,7 +140,7 @@ export function QuestView({ chars, throwOn, onBack, startRun = false, startForge
         <Sheet title={`Quest ${open.n}: ${open.title}`} onClose={() => setOpen(null)}>
           <p>{open.blurb}</p>
           <p className="chips">{open.teaches.map((t) => <span key={t} className="chip">{t}</span>)}</p>
-          <p className="muted small">Stars: {open.starRules.map((r) => `★ ${r}`).join(' · ')}</p>
+          <p className="muted small">{open.starRules.map((r) => `★ ${r}`).join('  ')}</p>
           <button className="btn primary wide" onClick={() => { setOpen(null); setPlay({ c: open, ch: null, n: 1 }) }}>
             Play{open.heroes.length > 1 ? ' with the ready heroes' : ''}
           </button>
@@ -146,49 +181,51 @@ function Conditions({ u, markedBy }) {
 /** One line in words for an event (the log under the board). */
 function describe(e, s) {
   const n = (id) => s.units[id]?.name || id
-  if (e.t === 'move') return `${n(e.id)} moves ${e.ft} ft${e.stopped ? ' and is stopped' : ''}.`
-  if (e.t === 'dash') return `${n(e.id)} dashes${e.bonus ? ' (bonus action)' : ''}: ${e.ft} ft to move.`
-  if (e.t === 'disengage') return `${n(e.id)} disengages${e.bonus ? ' (bonus action)' : ''}: no opportunity attacks this turn.`
-  if (e.t === 'opportunity') return `${n(e.target)} leaves ${n(e.id)}'s reach: opportunity attack!`
+  const bonus = e.bonus ? ' (bonus)' : ''
+  if (e.t === 'move') return `${n(e.id)} moves ${e.ft} ft${e.stopped ? ', stopped' : ''}`
+  if (e.t === 'dash') return `${n(e.id)} dashes${bonus}: ${e.ft} ft`
+  if (e.t === 'disengage') return `${n(e.id)} disengages${bonus}`
+  if (e.t === 'opportunity') return `${n(e.id)}: opportunity attack on ${n(e.target)}!`
   if (e.t === 'attack') {
-    const roll = e.d20.length > 1 ? `d20 ${e.d20.join(' / ')} (${e.mode === 'adv' ? 'advantage' : 'disadvantage'}) → ${e.kept}` : `d20 ${e.kept}`
-    const vs = `vs AC ${e.ac}${e.cover ? ' (cover)' : ''}${e.high ? ', from high ground' : ''}`
-    if (e.parried) return `${n(e.id)} · ${e.attack} → ${n(e.target)}: ${e.total} would hit, but ${n(e.target)} parries (+2 AC). Miss.`
-    const extra = [e.sneak && 'Sneak Attack', e.smite && 'Divine Smite', e.rage && 'Rage', e.resisted && 'halved by Rage'].filter(Boolean).join(', ')
-    return `${n(e.id)} · ${e.attack} → ${n(e.target)}: ${roll} +${e.toHit}${e.bless ? ` +${e.bless} Bless` : ''} = ${e.total} ${vs}. ${e.crit ? `Critical! ${e.damage} damage${extra ? ` (${extra})` : ''}.` : e.fumble ? 'Natural 1, miss.' : e.hit ? `Hit, ${e.damage} damage${extra ? ` (${extra})` : ''}.` : 'Miss.'}`
+    const roll = e.d20.length > 1 ? `${e.d20.join('/')} ${e.mode === 'adv' ? 'adv' : 'dis'}` : `${e.kept}`
+    const sum = `${roll} +${e.toHit}${e.bless ? ` +${e.bless}` : ''} = ${e.total} vs AC ${e.ac}${e.cover ? ' (cover)' : ''}${e.high ? ' (high ground)' : ''}`
+    const head = `${n(e.id)} · ${e.attack} → ${n(e.target)}`
+    if (e.parried) return `${head}: parried`
+    const extra = [e.sneak && 'Sneak Attack', e.smite && 'Smite', e.rage && 'Rage', e.resisted && 'halved'].filter(Boolean).join(', ')
+    return `${head}: ${sum} · ${e.crit ? `Crit! −${e.damage}` : e.fumble ? 'Nat 1, miss' : e.hit ? `Hit −${e.damage}` : 'Miss'}${(e.crit || e.hit) && extra ? ` (${extra})` : ''}`
   }
-  if (e.t === 'cast') return `${n(e.id)} casts ${e.name}${e.target && e.target !== e.id ? ` at ${n(e.target)}` : ''}.`
-  if (e.t === 'save') return `${n(e.id)} rolls a ${e.ability} save${e.area ? ` against ${e.spell}` : ''}: ${e.roll}${e.bless ? ` +${e.bless} Bless` : ''} → ${e.total} vs DC ${e.dc}. ${e.saved ? (e.damage ? `Saved: half, ${e.damage} ${e.type}.` : 'Saved.') : `Failed: ${e.damage} ${e.type}${e.mocked ? ', and disadvantage on its next attack' : ''}.`}`
+  if (e.t === 'cast') return `${n(e.id)} casts ${e.name}${e.target && e.target !== e.id ? ` → ${n(e.target)}` : ''}`
+  if (e.t === 'save') return `${n(e.id)} · ${e.ability} save ${e.total} vs DC ${e.dc}: ${e.saved ? (e.damage ? `half −${e.damage}` : 'saved') : `failed −${e.damage} ${e.type}${e.mocked ? ', disadvantage next' : ''}`}`
   if (e.t === 'dm') return e.text
   if (e.t === 'area') return `${n(e.id)} casts ${e.name}!`
-  if (e.t === 'aura') return `${n(e.id)} calls Spirit Guardians: foes nearby move at half speed and take radiant damage at the end of their turns.`
-  if (e.t === 'pushed') return `${n(e.id)} is pushed back.`
-  if (e.t === 'breath') return `${n(e.id)} uses ${e.name}: a cone of ${e.type}!`
-  if (e.t === 'web') return `${n(e.id)} shoots a web at ${n(e.target)}: DEX save ${e.total} vs DC ${e.dc}. ${e.saved ? 'Dodged.' : 'Restrained until the web is torn.'}`
-  if (e.t === 'break') return `${n(e.id)} tears at ${e.target === e.id ? 'the web' : `${n(e.target)}'s web`}: ${e.hit ? `${e.damage} damage${e.freed ? ', free!' : ', it holds.'}` : 'missed.'}`
-  if (e.t === 'cond') return `${n(e.id)} rolls a ${e.ability} save: ${e.total} vs DC ${e.dc}. ${e.saved ? 'Shrugs it off.' : `${e.cond[0].toUpperCase()}${e.cond.slice(1)} until the end of its next turn!`}`
-  if (e.t === 'paralyzed') return `${n(e.id)} is paralyzed and can't act this turn.`
-  if (e.t === 'prone') return `${n(e.id)} is knocked Prone.`
-  if (e.t === 'stand') return `${n(e.id)} stands up (half its speed).`
-  if (e.t === 'exposed') return `${n(e.id)} is exposed: the next attack against it has advantage.`
-  if (e.t === 'drained') return `${n(e.id)}'s HP maximum drops by ${e.amount}.`
-  if (e.t === 'fortitude') return `${n(e.id)} won't stay down (CON ${e.total} vs DC ${e.dc}): 1 HP.`
+  if (e.t === 'aura') return `${n(e.id)}: Spirit Guardians (foes nearby slowed, hurt each turn)`
+  if (e.t === 'pushed') return `${n(e.id)} is pushed back`
+  if (e.t === 'breath') return `${n(e.id)}: ${e.name}, a cone of ${e.type}!`
+  if (e.t === 'web') return `${n(e.id)} webs ${n(e.target)}: DEX ${e.total} vs DC ${e.dc} · ${e.saved ? 'dodged' : 'restrained'}`
+  if (e.t === 'break') return `${n(e.id)} tears ${e.target === e.id ? 'the web' : `${n(e.target)}'s web`}: ${e.hit ? `−${e.damage}${e.freed ? ', free!' : ', holds'}` : 'missed'}`
+  if (e.t === 'cond') return `${n(e.id)} · ${e.ability} save ${e.total} vs DC ${e.dc}: ${e.saved ? 'resisted' : `${e.cond} till its next turn`}`
+  if (e.t === 'paralyzed') return `${n(e.id)} is paralyzed: no turn`
+  if (e.t === 'prone') return `${n(e.id)} is knocked prone`
+  if (e.t === 'stand') return `${n(e.id)} stands up (half speed)`
+  if (e.t === 'exposed') return `${n(e.id)} is exposed: next attack has advantage`
+  if (e.t === 'drained') return `${n(e.id)}: max HP −${e.amount}`
+  if (e.t === 'fortitude') return `${n(e.id)} won't stay down (CON ${e.total} vs DC ${e.dc}): 1 HP`
   if (e.t === 'rampage') return `${n(e.id)} rampages: one more Rend!`
-  if (e.t === 'recharge') return `${n(e.id)}'s ${e.what} is ready again (rolled ${e.roll}).`
-  if (e.t === 'blessed') return `Blessed: ${e.who.map(n).join(', ')} add 1d4 to attack rolls.`
-  if (e.t === 'conc') return `${n(e.id)} keeps concentration? CON save ${e.total} vs DC ${e.dc}: ${e.kept ? 'kept' : 'lost'}.`
-  if (e.t === 'conc-end') return `${n(e.id)}'s ${spellName(e.spell || 'spell')} ends.`
-  if (e.t === 'heal') return `${n(e.id)} ${e.by && e.by !== e.id ? `is healed by ${n(e.by)}'s ${e.name}` : `uses ${e.name}`}: +${e.amount} HP${e.up ? ', back on their feet' : ''}.`
-  if (e.t === 'down') return `${n(e.id)} falls.`
-  if (e.t === 'flee') return `${n(e.id)} is hurt and tries to run.`
-  if (e.t === 'fled') return `${n(e.id)} runs off.`
-  if (e.t === 'turn') return `Round ${e.round}: ${n(e.id)}'s turn.`
-  if (e.t === 'surge') return `${n(e.id)} uses Action Surge: one more action.`
-  if (e.t === 'rage') return `${n(e.id)} rages: more damage up close, half damage from weapons.`
-  if (e.t === 'smite-ready') return e.on ? `${n(e.id)} readies Divine Smite for the next hit.` : `${n(e.id)} holds the smite.`
-  if (e.t === 'auto') return `${n(e.id)} · ${e.name} → ${n(e.target)}: ${e.darts > 1 ? `${e.darts} darts, ` : e.darts === 1 ? '1 dart, ' : ''}${e.damage} ${e.type} (darts never miss).`
-  if (e.t === 'leap') return `${n(e.id)}'s ${e.name} leaps from ${n(e.from)} to ${n(e.target)} (matching dice)!`
-  if (e.t === 'marked') return e.moved ? `${n(e.id)} moves ${e.name} to ${n(e.target)} (no new slot).` : `${n(e.id)} casts ${e.name} on ${n(e.target)}: +1d6 on each hit.`
+  if (e.t === 'recharge') return `${n(e.id)}: ${e.what} ready (rolled ${e.roll})`
+  if (e.t === 'blessed') return `Blessed: ${e.who.map(n).join(', ')} (+1d4)`
+  if (e.t === 'conc') return `${n(e.id)} · concentration CON ${e.total} vs DC ${e.dc}: ${e.kept ? 'kept' : 'lost'}`
+  if (e.t === 'conc-end') return `${n(e.id)}: ${spellName(e.spell || 'spell')} ends`
+  if (e.t === 'heal') return `${n(e.id)} +${e.amount} HP (${e.name}${e.by && e.by !== e.id ? `, from ${n(e.by)}` : ''})${e.up ? ', back up!' : ''}`
+  if (e.t === 'down') return `${n(e.id)} falls`
+  if (e.t === 'flee') return `${n(e.id)} is hurt and runs`
+  if (e.t === 'fled') return `${n(e.id)} runs off`
+  if (e.t === 'turn') return `Round ${e.round} · ${n(e.id)}`
+  if (e.t === 'surge') return `${n(e.id)}: Action Surge, one more action`
+  if (e.t === 'rage') return `${n(e.id)} rages: +damage, half weapon damage taken`
+  if (e.t === 'smite-ready') return e.on ? `${n(e.id)} readies Divine Smite` : `${n(e.id)} holds the smite`
+  if (e.t === 'auto') return `${n(e.id)} · ${e.name} → ${n(e.target)}: ${e.darts > 1 ? `${e.darts} darts, ` : ''}−${e.damage} ${e.type} (never misses)`
+  if (e.t === 'leap') return `${n(e.id)}: ${e.name} leaps from ${n(e.from)} to ${n(e.target)}!`
+  if (e.t === 'marked') return e.moved ? `${n(e.id)} moves ${e.name} → ${n(e.target)}` : `${n(e.id)}: ${e.name} on ${n(e.target)} (+1d6 a hit)`
   return null
 }
 
@@ -232,6 +269,11 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
   const [dmCard, setDmCard] = useState(null) // a creature's id
   const [dmMove, setDmMove] = useState(null) // a creature waiting for a square
   const [dmAdd, setDmAdd] = useState(false)
+  const [logOpen, setLogOpen] = useState(false) // the whole fight log (the board shows only the last line)
+  const [helpOpen, setHelpOpen] = useState(false) // "?": how to play and this quest's tips
+  const [moreOpen, setMoreOpen] = useState(false) // the action bar's rarer actions
+  const [explain, setExplain] = useState(null) // what a long-pressed button does, one line
+  const cols = useCols()
   useMotionClass(fast)
   const seen = useRef(new Set())
   const viewRef = useRef(s), queue = useRef([]), playing = useRef(false), mounted = useRef(true), popsRef = useRef([])
@@ -250,10 +292,15 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
   const scaleOf = (u, at = u.pos) => { const ps = bodyOf(u, at); return (ps.reduce((a, c) => a + v.scale(c), 0) / ps.length) * (1 + ((u.size || 1) - 1) * 0.9) }
   const nearOf = (u, at = u.pos) => Math.max(...bodyOf(u, at).map((c) => v.shown(c).y))
 
+  // a quest's tips show once per player (remembered in tq.tipsSeen); "?" lists them all again
   const showTip = (when) => {
     if (seen.current.has(when)) return
-    const t = c.tips.filter((x) => x.when === when)
-    if (t.length) { seen.current.add(when); setTips((q) => [...q, ...t.map((x) => x.text)]) }
+    seen.current.add(when)
+    const t = (c.tips || []).filter((x) => x.when === when)
+    const done = getSetting('tipsSeen', {}), mine = done[c.id] || []
+    if (!t.length || mine.includes(when)) return
+    setSetting('tipsSeen', { ...done, [c.id]: [...mine, when] })
+    setTips((q) => [...q, ...t.map((x) => x.text)])
   }
   useEffect(() => { showTip('start') }, [])
 
@@ -529,8 +576,9 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
     return () => { stop = true }
   }, [turnKey])
   // a new turn: back to moving
-  useEffect(() => { setMode('move'); setPreview(null); setAimAt(null); setPicks([]) }, [turnKey])
-  useEffect(() => { setPicks([]) }, [mode])
+  useEffect(() => { setMode('move'); setPreview(null); setAimAt(null); setPicks([]); setMoreOpen(false); setExplain(null) }, [turnKey])
+  useEffect(() => { setPicks([]); setExplain(null) }, [mode])
+  useEffect(() => { if (!explain) return; const t = setTimeout(() => setExplain(null), 4000); return () => clearTimeout(t) }, [explain])
   // the end screen waits until the last blow has landed and its numbers have floated away
   useEffect(() => {
     if (!view.over || busy) return
@@ -551,6 +599,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
   const previewPath = useMemo(() => (preview && myTurn ? path(s.board, cur.pos, preview, { blocked: blockers(s, cur).blocked, maxCost: cur.ft }) : null), [preview, s])
 
   const tapCell = (cell) => {
+    setMoreOpen(false)
     if (dmMove) { doDm({ op: 'move', id: dmMove, to: cell }); setDmMove(null); return }
     // an area spell: the first tap shows the template, a second tap on the same spot casts it
     if (myTurn && spell?.kind === 'area') { if (aimAt && same(aimAt, cell)) { act({ t: 'cast', spell: spell.id, at: cell }); setAimAt(null); setMode('move') } else setAimAt(cell); return }
@@ -562,6 +611,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
     }
   }
   const tapUnit = async (u) => {
+    setMoreOpen(false)
     if (dmOn) { setDmCard(u.id); return }
     if (myTurn && spell?.kind === 'area') { tapCell(u.pos); return }
     if (myTurn && mode === 'potion' && targets.includes(u.id)) { act({ t: 'potion', target: u.id }); setMode('move'); return }
@@ -716,18 +766,104 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
     const k0 = isCover(s.board, terrainAt) ? (s.board.built ? 'crate' : 'log') : s.board.built && z > 0 && !isStairs(s.board, terrainAt) ? 'roof' : kindOf(s.board, terrainAt, bridge)
     const kind = cave ? ({ tree: 'rock', brambles: 'webs', grass: 'stone' }[k0] || k0) : k0
     const who = unitsShown.find((u) => same(u.pos, terrainAt))
-    return `${where(terrainAt)} · ${TERRAIN[kind].name}: ${TERRAIN[kind].what}${z ? ` · level ${z} (${z * 5} ft up${isStairs(s.board, terrainAt) ? '' : '; climbing up costs 5 ft more a level'})` : ''}${who ? ` · ${who.name}` : ''}`
+    return `${where(terrainAt)} · ${TERRAIN[kind].name}: ${TERRAIN[kind].what}${z ? ` · ▲ ${z * 5} ft${isStairs(s.board, terrainAt) ? '' : ' (climb +5 ft a level)'}` : ''}${who ? ` · ${who.name}` : ''}`
   })()
 
+  // ---- the action bar: one list, the main actions shown, the rarer ones (and any overflow) behind "More" ----
+  // Each entry: { key, rare, on, node }. New actions (reactions, Focus, Inspiration, Shove…) go in this list:
+  // rare: true sends one behind More; the bar keeps to 2 rows (4 columns on a phone, End turn takes the rest).
+  const tell = (t) => setExplain(t)
+  const turnNote = (txt) => { setMsg(txt) }
+  const acts = []
+  if (cur.restrained && myTurn) acts.push({ key: 'tear', node: (
+    <Act key="tear" className="on" info="Tear the web: your action, AC 10" onInfo={tell} aria-disabled={!cur.action} onTap={() => act({ t: 'break' })}>
+      <GameIcon id="board.disengage" size={22} /><span>Tear web</span><small>{cur.restrained.hp} HP left</small>
+    </Act>) })
+  if (myTurn) for (const f of Object.values(s.units).filter((f) => f.side === cur.side && f.id !== cur.id && f.restrained && alive(f) && gapOf(cur, f) <= 1)) acts.push({ key: `web-${f.id}`, node: (
+    <Act key={`web-${f.id}`} info={`Free ${f.name}: tear the web (your action)`} onInfo={tell} aria-disabled={!cur.action} onTap={() => act({ t: 'break', target: f.id })}>
+      <GameIcon id="board.disengage" size={22} /><span>Free {f.name}</span><small>tear web</small>
+    </Act>) })
+  for (const a of me.attacks) acts.push({ key: a.id, on: mode === a.id, node: (
+    <Act key={a.id} className={mode === a.id ? 'on' : ''} aria-pressed={mode === a.id} aria-disabled={!myTurn || !canSwing(a)} onInfo={tell}
+      info={`${a.name}: +${a.toHit} to hit, ${a.damage}${a.type ? ` ${a.type}` : ''}${a.range ? `, ${a.range.normal}/${a.range.long} ft` : ', melee'}${a.ammo != null ? `, ${a.ammo} left` : ''}`}
+      onTap={() => { if (!myTurn) return; if (!canSwing(a)) { turnNote('Action used'); return } setMode(mode === a.id ? 'move' : a.id); setPreview(null) }}>
+      <GameIcon id={`w.${a.id}`} size={22} /><span>{a.name}{swingLabel(a)}</span><OddsLine o={bestOdds(s, me, (tg) => weaponOdds(s, me, a, tg), a.damage)} />{a.ammo != null && <i className="act-badge" aria-label={`${a.ammo} left`}>×{a.ammo}</i>}
+    </Act>) })
+  for (const sp of me.spells || []) {
+    const part = sp.time === 'bonus' ? cur.bonus : cur.action
+    const off = !myTurn || !part || (sp.level > 0 && !hasSlot(me, sp.level))
+    const on = mode === `spell:${sp.id}`
+    const what = sp.kind === 'bless' ? '+1d4 to hit and saves, 3 allies (concentration)' : sp.kind === 'mark' ? `+${sp.dice} on each hit (concentration)` : sp.darts ? `${sp.darts} darts of ${sp.dice}, never miss` : sp.kind === 'area' ? `${sp.dice}, ${sp.size}-ft ${sp.shape}` : sp.kind === 'aura' ? `${sp.dice} to foes near you each turn` : sp.kind === 'heal' ? `heals ${sp.dice}${sp.addMod && me.spellMod ? `+${me.spellMod}` : ''}` : sp.dice ? `${sp.dice}` : ''
+    acts.push({ key: `spell:${sp.id}`, on, node: (
+      <Act key={sp.id} className={`spell${on ? ' on' : ''}`} aria-pressed={on} aria-disabled={off} onInfo={tell}
+        info={`${spellName(sp.id)}: ${what}${sp.range ? ` · ${sp.range} ft` : ''} · ${sp.time === 'bonus' ? 'bonus action' : 'action'}${sp.level ? ', a slot' : ''}`}
+        onTap={() => {
+          if (!myTurn) return
+          if (off) { turnNote(sp.level > 0 && !hasSlot(me, sp.level) ? 'No slots left' : sp.time === 'bonus' ? 'Bonus action used' : 'Action used'); return }
+          if (sp.aim === 'self') { act({ t: 'cast', spell: sp.id }); setMode('move'); return }
+          setMode(on ? 'move' : `spell:${sp.id}`); setPreview(null)
+        }}>
+        <GameIcon id={`spell.${sp.id}`} size={22} /><span>{spellName(sp.id)}</span>{sp.kind === 'bless' ? <small className="odds-line">+1d4 · 3 allies</small> : sp.kind === 'mark' ? <small className="odds-line">+{sp.dice} a hit</small> : sp.darts ? <small className="odds-line">{sp.darts}×{sp.dice} · <b className="odds sure">Sure</b></small> : sp.kind === 'area' || sp.kind === 'aura' ? <small className="odds-line">{diceRange(sp.dice).join('–')} · {sp.kind === 'aura' ? 'aura' : sp.shape}</small> : sp.kind === 'heal' ? <OddsLine heal o={(() => { const [lo, hi] = diceRange(`${sp.dice}${sp.addMod && me.spellMod ? `+${me.spellMod}` : ''}`); return { lo, hi } })()} /> : <OddsLine o={bestOdds(s, me, (tg) => spellOdds(s, me, sp, tg), sp.dice)} />}<i className="act-badge">{sp.time === 'bonus' ? 'bonus' : sp.level ? 'slot' : 'free'}</i>
+      </Act>) })
+  }
+  for (const h of me.heals || []) acts.push({ key: `heal-${h.id}`, node: (
+    <Act key={h.id} info={`${h.name}: heal ${h.expr} · ${h.kind === 'bonus' ? 'bonus action' : 'action'} · ${h.uses} left`} onInfo={tell} aria-disabled={!myTurn || h.uses < 1 || !(h.kind === 'bonus' ? cur.bonus : cur.action)} onTap={() => myTurn && act({ t: 'heal', heal: h.id })}>
+      <GameIcon id="board.heal" size={22} /><span>{h.name}</span><OddsLine heal o={(() => { const [lo, hi] = diceRange(h.expr); return { lo, hi } })()} /><i className="act-badge" aria-label={`${h.uses} left`}>×{h.uses}</i>
+    </Act>) })
+  if (me.rage) acts.push({ key: 'rage', on: !!cur.raging, node: (
+    <Act key="rage" className={cur.raging ? 'on' : ''} aria-pressed={!!cur.raging} info={`Rage: +${me.rage.bonus} melee damage, half weapon damage taken · bonus action · ${me.rage.uses} left`} onInfo={tell} aria-disabled={!myTurn || cur.raging || !cur.bonus || me.rage.uses < 1} onTap={() => myTurn && act({ t: 'rage' })}>
+      <GameIcon id="board.heal" size={22} /><span>{cur.raging ? 'Raging' : 'Rage'}</span><small>+{me.rage.bonus} dmg</small><i className="act-badge">×{me.rage.uses}</i>
+    </Act>) })
+  if (me.smite) acts.push({ key: 'smite', on: !!cur.smiteArmed, node: (
+    <Act key="smite" className={`spell${cur.smiteArmed ? ' on' : ''}`} aria-pressed={!!cur.smiteArmed} info="Divine Smite: +2d8 on your next melee hit · bonus action and a slot" onInfo={tell} aria-disabled={!myTurn || (!cur.smiteArmed && (!hasSlot(me, 1) || !cur.bonus))} onTap={() => myTurn && act({ t: 'smite' })}>
+      <GameIcon id="spell.guiding-bolt" size={22} /><span>Smite</span><small>{cur.smiteArmed ? 'next hit' : '+2d8'}</small><i className="act-badge">bonus</i>
+    </Act>) })
+  if (me.surge > 0) acts.push({ key: 'surge', rare: true, node: (
+    <Act key="surge" info="Action Surge: one more action this turn" onInfo={tell} aria-disabled={!myTurn || cur.surged || cur.action || cur.attacksLeft > 0} onTap={() => myTurn && act({ t: 'surge' })}>
+      <GameIcon id="board.dash" size={22} /><span>Action Surge</span><small>+1 action</small><i className="act-badge">×{me.surge}</i>
+    </Act>) })
+  if (s.bag?.length > 0) acts.push({ key: 'potion', rare: true, on: mode === 'potion', node: (
+    <Act key="potion" className={mode === 'potion' ? 'on' : ''} aria-pressed={mode === 'potion'} info={`${s.bag[0].name}: heal ${s.bag[0].dice}, you or a friend next to you · bonus action`} onInfo={tell} aria-disabled={!myTurn || !cur.bonus}
+      onTap={() => { if (!myTurn) return; if (!cur.bonus) { turnNote('Bonus action used'); return } setMode(mode === 'potion' ? 'move' : 'potion'); setPreview(null) }}>
+      <GameIcon id="board.heal" size={22} /><span>Potion</span><small>{s.bag[0].dice}</small><i className="act-badge">×{s.bag.length}</i>
+    </Act>) })
+  acts.push({ key: 'dash', rare: true, node: (
+    <Act key="dash" info={`Dash: +${me.speed} ft of movement this turn · ${canBonusMove ? 'bonus action' : 'action'}`} onInfo={tell} aria-disabled={moveBtnOff} onTap={() => myTurn && act({ t: 'dash', bonus: canBonusMove && cur.bonus })}>
+      <GameIcon id="board.dash" size={22} /><span>Dash</span><small>+{me.speed} ft</small>{canBonusMove && <i className="act-badge">bonus</i>}
+    </Act>) })
+  acts.push({ key: 'disengage', rare: true, node: (
+    <Act key="disengage" info={`Disengage: walk away with no opportunity attacks · ${canBonusMove ? 'bonus action' : 'action'}`} onInfo={tell} aria-disabled={moveBtnOff || cur.disengaged} onTap={() => myTurn && act({ t: 'disengage', bonus: canBonusMove && cur.bonus })}>
+      <GameIcon id="board.disengage" size={22} /><span>Disengage</span><small>safe exit</small>{canBonusMove && <i className="act-badge">bonus</i>}
+    </Act>) })
+  const mainActs = acts.filter((a) => !a.rare), rareActs = acts.filter((a) => a.rare)
+  const fit = cols * 2 - 2 // two rows, End turn takes at least two cells
+  const hasMore = rareActs.length > 0 || mainActs.length > fit
+  const shownActs = hasMore ? mainActs.slice(0, fit - 1) : mainActs
+  const moreActs = [...mainActs.slice(shownActs.length), ...rareActs]
+  const used = shownActs.length + (hasMore ? 1 : 0), col = used % cols
+  const endSpan = col && cols - col >= 2 ? cols - col : cols
+  // one short line under the board: what a held button does, else what to tap now
+  const hint = explain ? { text: explain } : dmOn ? null
+    : !myTurn ? null
+    : cur.paralyzed ? { text: 'Paralyzed: no move, no action. End the turn.' }
+    : cur.restrained ? { text: 'Webbed: no moving. Tear the web (action).' }
+    : preview && previewPath ? { text: `Tap again to walk · ${pathCost(s.board, previewPath, cur.pos)} ft`, ok: true }
+    : attack ? { text: targets.length ? `${attack.name}: tap a red ring` : attack.ammo === 0 && !Object.values(s.units).some((t) => t.side !== cur.side && alive(t) && canAttack(s, cur, attack, t).ok) ? `No ${attack.name.toLowerCase()}s left` : Object.values(s.units).some((t) => t.side !== cur.side && alive(t) && canAttack(s, cur, attack, t).why === 'No line of sight') ? `${attack.name}: no line of sight` : `${attack.name}: nobody in reach, move closer` }
+    : mode === 'potion' ? { text: 'Potion: tap a green ring' }
+    : spell?.kind === 'area' ? { text: aimAt ? (() => { const who = caughtIn(s, cur, spell, areaCells(s, cur, spell, aimAt)); const mine = who.filter((x) => x.side === cur.side); return `Hits: ${who.length ? who.map((x) => x.name).join(', ') : 'nobody'}${mine.length ? ' (friends too!)' : ''} · tap again to cast` })() : `${spellName(spell.id)}: tap a square (${spell.shape === 'sphere' ? `${spell.size}-ft radius, ${spell.range} ft` : `${spell.size}-ft ${spell.shape}`})` }
+    : spell && !(shotsOf(spell) > 1 && targets.length > 0) ? { text: targets.length ? `${spellName(spell.id)}: tap a ${spell.aim === 'foe' ? 'red' : 'green'} ring` : `${spellName(spell.id)}: nobody in range (${spell.range} ft)` }
+    : null
+
+
   return (
-    <main className={`board-screen${busy ? ' busy' : ''}${fast ? ' fast' : ''}${dmOn && !dmMove ? ' dm-pick' : ''}`}>
+    <main className={`board-screen${busy ? ' busy' : ''}${tip && !s.over ? ' has-tip' : ''}${fast ? ' fast' : ''}${dmOn && !dmMove ? ' dm-pick' : ''}`}>
       <header className="board-top">
         <button className="icon-btn" onClick={() => onExit(null)} aria-label={run ? 'Back to the map (this fight waits)' : 'Leave the quest'}>‹</button>
         <div className="board-title"><h1>{c.title}</h1><small className="muted">Round {V.round} · {s.over ? 'over' : !isAI(cur) ? (rolling ? 'rolling…' : players(s).length > 1 ? `${cur.name}'s turn` : 'your turn') : `${cur.name}'s turn`}</small></div>
         {dm && <button className={`icon-btn motion-btn${dmOn ? ' on' : ''}`} onClick={() => { setDmOn(!dmOn); setDmMove(null) }} aria-pressed={dmOn} aria-label={dmOn ? 'DM tools on. Tap to turn off' : 'DM tools'}>🛠</button>}
         <button className="icon-btn motion-btn" onClick={() => { const v2 = !sound; setSound(v2); setSounds(v2) }} aria-pressed={sound} aria-label={sound ? 'Sounds on. Tap to mute' : 'Sounds off. Tap to turn on'}>{sound ? '🔊' : '🔇'}</button>
         <button className="icon-btn motion-btn" onClick={() => { const v = !fast; setFast(v); setSetting('motion', v ? 'fast' : 'full') }} aria-pressed={fast} aria-label={fast ? 'Animations: fast. Tap for full' : 'Animations: full. Tap for fast'}>{fast ? '⏩' : '▶'}</button>
-        <button className="icon-btn" onClick={() => setTips(c.tips.map((t) => t.text))} aria-label="How to play">?</button>
+        <button className="icon-btn" onClick={() => setHelpOpen(true)} aria-label="How to play">?</button>
       </header>
 
       <ol className="fight-order" aria-label="Fight order" tabIndex={0}>
@@ -758,101 +894,64 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
         </svg>
         {/* tips and what a tapped square is float over the board, so the board keeps its size */}
         {tip && !s.over && (
-          <div className="tip-bubble tip-inline" role="status">
-            <p style={{ whiteSpace: 'pre-line' }}>{tip}</p>
-            <button className="btn ghost" onClick={() => setTips((q) => q.slice(1))}>{tips.length > 1 ? `Next (${tips.length - 1})` : 'Got it'}</button>
+          <div className="tip-inline" role="status">
+            <span className="tip-mark" aria-hidden="true">💡</span>
+            <p>{tip}</p>
+            <button className="icon-btn tip-x" onClick={() => setTips((q) => q.slice(1))} aria-label={tips.length > 1 ? `Next tip (${tips.length - 1} more)` : 'Dismiss the tip'}>{tips.length > 1 ? '›' : '✕'}</button>
           </div>
         )}
         <p className="terrain-probe" aria-live="polite" onClick={() => setTerrainAt(null)} hidden={!probe}>{probe}</p>
       </div>
 
-      <div className="board-hud" aria-live="polite">
-        <span className="hud-hero"><strong>{meV.name}</strong> {meV.hp}/{meV.maxHp} HP · AC {meV.ac}{me.spells?.length ? ` · ${me.slots} slot${me.slots === 1 ? '' : 's'}` : ''}{meV.conc ? ` · ${spellName(meV.conc)}` : ''}</span>
-        {myTurn && <span className="hud-turn"><span className={cur.action || cur.attacksLeft > 0 ? 'turn-pip on' : 'turn-pip'}>{cur.attacksLeft > 0 ? `Attacks ${cur.attacksLeft}` : 'Action'}</span><span className={cur.bonus ? 'turn-pip on' : 'turn-pip'}>Bonus</span><span className="turn-pip on">Move {cur.ft} ft</span></span>}
-      </div>
-      {dmOn && <p className="board-msg dm-bar">{dmMove ? 'DM: tap a square to put it there.' : 'DM mode: tap any creature to change it.'} <button className="btn ghost" onClick={() => setDmAdd(true)}>+ Add a creature</button></p>}
+      <ol className="board-log" aria-label="What happened">
+        {log[0] && <li><button className="log-last" onClick={() => setLogOpen(true)} aria-haspopup="dialog" title="The whole fight log">{log[0]}<span className="log-more" aria-hidden="true"> ›</span></button></li>}
+      </ol>
       {msg && <p className="board-msg" role="alert">{msg}</p>}
-      {myTurn && cur.paralyzed && <p className="board-msg">{cur.name} is paralyzed: no moving or acting this turn. End the turn.</p>}
-      {myTurn && cur.restrained && <p className="board-msg">{cur.name} is caught in a web: no moving; attacks on it have advantage. Tear the web (your action).</p>}
-      {preview && previewPath && <p className="board-msg ok">Tap the square again to walk there ({pathCost(s.board, previewPath, cur.pos)} ft).</p>}
-      {attack && myTurn && <p className="board-msg">{targets.length ? `${attack.name}: tap a red-ringed enemy.` : attack.ammo === 0 && !Object.values(s.units).some((t) => t.side !== cur.side && alive(t) && canAttack(s, cur, attack, t).ok) ? `No ${attack.name.toLowerCase()}s left to throw.` : Object.values(s.units).some((t) => t.side !== cur.side && alive(t) && canAttack(s, cur, attack, t).why === 'No line of sight') ? `${attack.name}: trees block your view. Step out, or wait for them to come.` : `${attack.name}: no enemy in reach. Move closer first.`}</p>}
-      {mode === 'potion' && myTurn && <p className="board-msg">{s.bag?.[0]?.name}: tap yourself, or a friend next to you (green ring).</p>}
-      {spell?.kind === 'area' && myTurn && <p className="board-msg">{aimAt ? (() => { const who = caughtIn(s, cur, spell, areaCells(s, cur, spell, aimAt)); const mine = who.filter((x) => x.side === cur.side); return `${spellName(spell.id)} catches ${who.length ? who.map((x) => x.name).join(', ') : 'nobody'}${mine.length ? ' (friends too!)' : ''}. Tap the same square again to cast.` })() : `${spellName(spell.id)}: tap a square to aim (${spell.shape === 'sphere' ? `${spell.size}-ft radius, up to ${spell.range} ft away` : `${spell.size}-ft ${spell.shape} from you`}).`}</p>}
+      {dmOn && <p className="board-msg dm-bar">{dmMove ? 'DM: tap a square.' : 'DM: tap a creature.'} <button className="btn ghost" onClick={() => setDmAdd(true)}>+ Add a creature</button></p>}
+      {hint && <p className={`board-msg${hint.ok ? ' ok' : ''}`}>{hint.text}</p>}
       {shotsOf(spell) > 1 && myTurn && targets.length > 0 && (
-        <p className="board-msg pick-bar">{spellName(spell.id)}: {spell.darts ? 'dart' : 'beam'} {picks.length + 1} of {shotsOf(spell)}, tap a target{picks.length ? ` (so far: ${Object.entries(picks.reduce((m, id) => ({ ...m, [id]: (m[id] || 0) + 1 }), {})).map(([id, n]) => `${s.units[id].name} ×${n}`).join(', ')})` : ''}.
+        <p className="board-msg pick-bar">{spellName(spell.id)}: {spell.darts ? 'dart' : 'beam'} {picks.length + 1}/{shotsOf(spell)}, tap a target{picks.length ? ` (${Object.entries(picks.reduce((m, id) => ({ ...m, [id]: (m[id] || 0) + 1 }), {})).map(([id, n]) => `${s.units[id].name} ×${n}`).join(', ')})` : ''}
           {picks.length > 0 && <button className="btn ghost" onClick={() => { act({ t: 'cast', spell: spell.id, target: picks[0], targets: picks }); setPicks([]); setMode('move') }}>Rest on {s.units[picks[picks.length - 1]].name}</button>}
         </p>
       )}
-      {spell && spell.kind !== 'area' && !(shotsOf(spell) > 1 && targets.length > 0) && myTurn && <p className="board-msg">{targets.length ? `${spellName(spell.id)}: tap a ${spell.aim === 'foe' ? 'red' : 'green'}-ringed ${spell.aim === 'foe' ? 'enemy' : 'friend'} (${spell.range} ft).` : `${spellName(spell.id)}: nobody in range (${spell.range} ft).`}</p>}
 
-      <nav className="action-bar" aria-label="Your turn">
-        {me.attacks.map((a) => (
-          <button key={a.id} className={`act${mode === a.id ? ' on' : ''}`} aria-pressed={mode === a.id} aria-disabled={!myTurn || !canSwing(a)}
-            onClick={() => { if (!myTurn) return; if (!canSwing(a)) { setMsg('Action already used this turn'); return } setMode(mode === a.id ? 'move' : a.id); setPreview(null) }}>
-            <GameIcon id={`w.${a.id}`} size={22} /><span>{a.name}{swingLabel(a)}</span><OddsLine o={bestOdds(s, me, (tg) => weaponOdds(s, me, a, tg), a.damage)} />{a.ammo != null && <i className="act-badge" aria-label={`${a.ammo} left`}>×{a.ammo}</i>}
-          </button>
-        ))}
-        {(me.spells || []).map((sp) => {
-          const part = sp.time === 'bonus' ? cur.bonus : cur.action
-          const off = !myTurn || !part || (sp.level > 0 && !hasSlot(me, sp.level))
-          return (
-            <button key={sp.id} className={`act spell${mode === `spell:${sp.id}` ? ' on' : ''}`} aria-pressed={mode === `spell:${sp.id}`} aria-disabled={off}
-              onClick={() => {
-                if (!myTurn) return
-                if (off) { setMsg(sp.level > 0 && !hasSlot(me, sp.level) ? 'No spell slots left' : sp.time === 'bonus' ? 'Bonus action already used' : 'Action already used'); return }
-                if (sp.aim === 'self') { act({ t: 'cast', spell: sp.id }); setMode('move'); return }
-                setMode(mode === `spell:${sp.id}` ? 'move' : `spell:${sp.id}`); setPreview(null)
-              }}>
-              <GameIcon id={`spell.${sp.id}`} size={22} /><span>{spellName(sp.id)}</span>{sp.kind === 'bless' ? <small className="odds-line">+1d4 to hit · 3 allies</small> : sp.kind === 'mark' ? <small className="odds-line">+{sp.dice} on each hit</small> : sp.darts ? <small className="odds-line">{sp.darts} darts × {sp.dice} · <b className="odds sure">Sure</b></small> : sp.kind === 'area' || sp.kind === 'aura' ? <small className="odds-line">{diceRange(sp.dice).join('–')} · {sp.kind === 'aura' ? 'aura' : sp.shape}</small> : sp.kind === 'heal' ? <OddsLine heal o={(() => { const [lo, hi] = diceRange(`${sp.dice}${sp.addMod && me.spellMod ? `+${me.spellMod}` : ''}`); return { lo, hi } })()} /> : <OddsLine o={bestOdds(s, me, (tg) => spellOdds(s, me, sp, tg), sp.dice)} />}<i className="act-badge">{sp.time === 'bonus' ? 'bonus' : sp.level ? 'slot' : 'free'}</i>
-            </button>
-          )
-        })}
-        {cur.restrained && myTurn && (
-          <button className="act on" aria-disabled={!cur.action} onClick={() => act({ t: 'break' })}>
-            <GameIcon id="board.disengage" size={22} /><span>Tear the web</span><small>AC 10 · {cur.restrained.hp} HP left</small>
+      {/* the turn row: who you play and what is left this turn (room here for more resource chips) */}
+      <div className="board-hud" aria-live="polite">
+        <span className="hud-hero"><strong>{meV.name}</strong> {meV.hp}/{meV.maxHp} HP · AC {meV.ac}{me.spells?.length ? ` · ${me.slots} slot${me.slots === 1 ? '' : 's'}` : ''}{meV.conc ? ` · ${spellName(meV.conc)}` : ''}</span>
+        {myTurn && <span className="hud-turn"><span className={cur.action || cur.attacksLeft > 0 ? 'turn-pip on' : 'turn-pip'}>{cur.attacksLeft > 0 ? `Attacks ${cur.attacksLeft}` : 'Action'}</span><span className={cur.bonus ? 'turn-pip on' : 'turn-pip'}>Bonus</span><span className="turn-pip on">{cur.ft} ft</span></span>}
+      </div>
+
+      <nav className="action-bar" aria-label="Your turn" style={{ '--cols': cols }}>
+        {shownActs.map((a) => a.node)}
+        {hasMore && (
+          <button className={`act more${moreOpen ? ' open' : ''}${moreActs.some((a) => a.on) ? ' on' : ''}`} aria-expanded={moreOpen} aria-controls="more-acts" onClick={() => setMoreOpen(!moreOpen)}>
+            <span className="more-dots" aria-hidden="true">•••</span><span>More</span><small>{moreActs.length} more</small>
           </button>
         )}
-        {myTurn && Object.values(s.units).filter((f) => f.side === cur.side && f.id !== cur.id && f.restrained && alive(f) && gapOf(cur, f) <= 1).map((f) => (
-          <button key={`web-${f.id}`} className="act" aria-disabled={!cur.action} onClick={() => act({ t: 'break', target: f.id })}>
-            <GameIcon id="board.disengage" size={22} /><span>Free {f.name}</span><small>tear the web</small>
-          </button>
-        ))}
-        {s.bag?.length > 0 && (
-          <button className={`act${mode === 'potion' ? ' on' : ''}`} aria-pressed={mode === 'potion'} aria-disabled={!myTurn || !cur.bonus}
-            onClick={() => { if (!myTurn) return; if (!cur.bonus) { setMsg('Bonus action already used'); return } setMode(mode === 'potion' ? 'move' : 'potion'); setPreview(null) }}>
-            <GameIcon id="board.heal" size={22} /><span>Potion</span><small>{s.bag[0].dice} · bonus</small><i className="act-badge">×{s.bag.length}</i>
-          </button>
+        <button className={`act end${turnSpent ? ' ready' : ''}`} style={{ gridColumn: `span ${endSpan}` }} aria-disabled={!myTurn} onClick={() => { if (myTurn) { act({ t: 'end' }); setMode('move'); setMoreOpen(false) } }}><span>{turnSpent ? 'End turn ›' : 'End turn'}</span></button>
+        {hasMore && moreOpen && (
+          <div className="act-more" id="more-acts" role="group" aria-label="More actions" onClick={(e) => { if (!e.defaultPrevented && e.target.closest('.act')) setMoreOpen(false) }}>
+            {moreActs.map((a) => a.node)}
+          </div>
         )}
-        {(me.heals || []).map((h) => (
-          <button key={h.id} className="act" aria-disabled={!myTurn || h.uses < 1 || !(h.kind === 'bonus' ? cur.bonus : cur.action)} onClick={() => myTurn && act({ t: 'heal', heal: h.id })}>
-            <GameIcon id="board.heal" size={22} /><span>{h.name}</span><OddsLine heal o={(() => { const [lo, hi] = diceRange(h.expr); return { lo, hi } })()} /><i className="act-badge" aria-label={`${h.uses} left`}>×{h.uses}</i>
-          </button>
-        ))}
-        {me.surge > 0 && (
-          <button className="act" aria-disabled={!myTurn || cur.surged || cur.action || cur.attacksLeft > 0} onClick={() => myTurn && act({ t: 'surge' })}>
-            <GameIcon id="board.dash" size={22} /><span>Action Surge</span><small>one more action</small><i className="act-badge">×{me.surge}</i>
-          </button>
-        )}
-        {me.rage && (
-          <button className={`act${cur.raging ? ' on' : ''}`} aria-pressed={!!cur.raging} aria-disabled={!myTurn || cur.raging || !cur.bonus || me.rage.uses < 1} onClick={() => myTurn && act({ t: 'rage' })}>
-            <GameIcon id="board.heal" size={22} /><span>{cur.raging ? 'Raging' : 'Rage'}</span><small>+{me.rage.bonus} dmg · resist</small><i className="act-badge">×{me.rage.uses}</i>
-          </button>
-        )}
-        {me.smite && (
-          <button className={`act spell${cur.smiteArmed ? ' on' : ''}`} aria-pressed={!!cur.smiteArmed} aria-disabled={!myTurn || (!cur.smiteArmed && (!hasSlot(me, 1) || !cur.bonus))} onClick={() => myTurn && act({ t: 'smite' })}>
-            <GameIcon id="spell.guiding-bolt" size={22} /><span>Divine Smite</span><small>{cur.smiteArmed ? 'on your next hit' : '+2d8 on a hit'}</small><i className="act-badge">bonus</i>
-          </button>
-        )}
-        <button className="act" aria-disabled={moveBtnOff} onClick={() => myTurn && act({ t: 'dash', bonus: canBonusMove && cur.bonus })}>
-          <GameIcon id="board.dash" size={22} /><span>Dash</span><small>+{me.speed} ft{canBonusMove ? ' · bonus' : ''}</small>
-        </button>
-        <button className="act" aria-disabled={moveBtnOff || cur.disengaged} onClick={() => myTurn && act({ t: 'disengage', bonus: canBonusMove && cur.bonus })}>
-          <GameIcon id="board.disengage" size={22} /><span>Disengage</span><small>walk away safely{canBonusMove ? ' · bonus' : ''}</small>
-        </button>
-        <button className={`act end${turnSpent ? ' ready' : ''}`} aria-disabled={!myTurn} onClick={() => { if (myTurn) { act({ t: 'end' }); setMode('move') } }}><span>{turnSpent ? 'End turn ›' : 'End turn'}</span></button>
       </nav>
 
-      <ol className="board-log" aria-label="What happened">{log.slice(0, 6).map((l, i) => <li key={i} className={i ? 'muted' : ''}>{l}</li>)}</ol>
+      {logOpen && (
+        <Sheet title="Fight log" onClose={() => setLogOpen(false)}>
+          <ol className="log-full">{log.map((l, i) => <li key={i} className={i ? 'muted' : ''}>{l}</li>)}</ol>
+        </Sheet>
+      )}
+      {helpOpen && (
+        <Sheet title="How to play" onClose={() => setHelpOpen(false)}>
+          <ul className="help-list">
+            <li><b>Walk</b> tap a lit square, tap again</li>
+            <li><b>Attack</b> tap a button, then a ringed target</li>
+            <li><b>What is it?</b> hold a button; tap a creature or a square</li>
+            <li><b>Log</b> tap the line under the board</li>
+          </ul>
+          {c.tips?.length > 0 && <><h3 className="help-h">This fight</h3><ul className="help-tips">{c.tips.map((t, i) => <li key={i}>{t.text}</li>)}</ul></>}
+        </Sheet>
+      )}
 
       {dmCard && s.units[dmCard] && <DmCard u={s.units[dmCard]} onEdit={doDm} onMove={() => { setDmMove(dmCard); setDmCard(null) }} onClose={() => setDmCard(null)} />}
       {dmAdd && <DmAdd onAdd={(id) => { doDm({ op: 'add', monster: id }); setDmAdd(false) }} onClose={() => setDmAdd(false)} />}
@@ -868,11 +967,9 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
       {s.over && showOver && (
         <div className="board-over" role="dialog" aria-label={s.over === 'win' ? 'Victory' : 'Defeated'}>
           <h2>{s.over === 'win' ? 'Victory!' : 'Defeated'}</h2>
-          <p className="quest-stars big" aria-label={`${stars} of 3 stars`}>{[1, 2, 3].map((n) => <span key={n} className={n <= stars ? 'on' : ''} style={{ animationDelay: `${n * 0.25}s` }}>★</span>)}</p>
-          <ul className="star-rules">{c.starRules.map((r, i) => <li key={r} className={i < stars ? 'on' : ''}>★ {r}</li>)}</ul>
-          {s.over === 'lose' && c.id === 'wolves' && <p className="muted">Tip: the nook between the trees lets only one wolf reach you, so no Pack Tactics.</p>}
-          {s.over === 'lose' && c.id === 'goblins' && <p className="muted">Tip: fight next to Biscuit for Sneak Attack, and Disengage before you walk away.</p>}
-          {s.over === 'lose' && c.id === 'bridge' && <p className="muted">Tip: Bless first, and keep Healing Word for whoever falls.</p>}
+          {!run && <p className="quest-stars big" aria-label={`${stars} of 3 stars`}>{[1, 2, 3].map((n) => <span key={n} className={n <= stars ? 'on' : ''} style={{ animationDelay: `${n * 0.25}s` }}>★</span>)}</p>}
+          {!run && <ul className="star-rules" aria-label="Stars">{c.starRules.map((r, i) => <li key={r} className={i < stars ? 'on' : ''}>★ {r}</li>)}</ul>}
+          {s.over === 'lose' && LOSE_TIP[c.id] && <p className="muted small over-tip">💡 {LOSE_TIP[c.id]}</p>}
           {run ? <button className="btn primary wide" onClick={() => onExit(s)}>{s.over === 'win' ? 'Collect XP' : 'Back to the start'}</button> : (
             <>
               {s.over === 'win' && onNext && <button className="btn primary wide" onClick={onNext}>Next quest</button>}
