@@ -66,7 +66,7 @@ export function ResourceSheet({ s, u, onClose, onPrefs }) {
   const r = resourcesOf(u)
   const acts = turnActions(s, u)
   const attackCost = (u.perAction || 1) > 1 ? `action (${u.perAction} attacks)` : 'action'
-  const spells = (u.spells || []).map((sp) => ({ id: sp.id, name: sp.id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase()), cost: `${sp.time === 'bonus' ? 'bonus' : 'action'}${sp.level ? ` · level ${sp.level} slot` : ' · cantrip'}`, ok: (sp.time === 'bonus' ? u.bonus : u.action) && (!sp.level || (hasSlot(u, sp.level) && !u.slotUsed)) }))
+  const spells = (u.spells || []).map((sp) => ({ id: sp.id, name: sp.id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase()), cost: `${sp.time === 'bonus' ? 'bonus' : sp.time === 'reaction' ? 'reaction' : 'action'}${sp.level ? (sp.uses > 0 ? ` · free (${sp.uses})` : ` · level ${sp.level} slot`) : ' · cantrip'}${sp.kind === 'dm' ? ' · DM decides' : ''}`, ok: (sp.time === 'bonus' ? u.bonus : u.action) && (!sp.level || (hasSlot(u, sp.level) && !u.slotUsed)) }))
   return (
     <Sheet title={`${u.name}: this turn`} onClose={onClose}>
       <ul className="res-list">

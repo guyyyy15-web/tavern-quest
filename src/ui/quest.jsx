@@ -4,7 +4,7 @@
 // pick an attack or a spell and tap a ringed target. Dice are thrown on screen when 3D dice are on.
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { CHALLENGES, startChallenge } from '../challenges.js'
-import { apply, current, moves, canAttack, attackPlan, d20Outcome, damageSides, alive, blockers, isAI, spellTargets, gap, hasSlot, areaCells, caughtIn, opportunityRisk } from '../rules-core.js'
+import { apply, current, moves, canAttack, attackPlan, d20Outcome, damageSides, alive, blockers, isAI, spellTargets, gap, hasSlot, areaCells, caughtIn, opportunityRisk, upcast } from '../rules-core.js'
 import { nextIntent } from '../monster-ai.js'
 import { footprint, key, same, path, pathCost, distance, level, isStairs, isWall, isDifficult, isWater, isCover, FT } from '../board-core.js'
 import { makeView, pts, INK, TERRAIN, groundFill, GroundMarks, Prop, Fx, weaponFx } from './board-art.jsx'
@@ -202,7 +202,7 @@ function describe(e, s) {
     const extra = [e.sneak && 'Sneak Attack', e.smite && 'Smite', e.rage && 'Rage', e.resisted && 'halved'].filter(Boolean).join(', ')
     return `${head}: ${sum} · ${e.crit ? `Crit! −${e.damage}` : e.fumble ? 'Nat 1, miss' : e.hit ? `Hit −${e.damage}` : 'Miss'}${(e.crit || e.hit) && extra ? ` (${extra})` : ''}`
   }
-  if (e.t === 'cast') return `${n(e.id)} casts ${e.name}${e.target && e.target !== e.id ? ` → ${n(e.target)}` : ''}`
+  if (e.t === 'cast') return `${n(e.id)} casts ${e.name}${e.target && e.target !== e.id ? ` → ${n(e.target)}` : ''}${e.slot && e.dm ? ` (L${e.slot})` : ''}${e.free ? ' (free)' : ''}${e.dm ? ' · DM decides' : ''}`
   if (e.t === 'save') return `${n(e.id)} · ${e.ability} save ${e.total} vs DC ${e.dc}: ${e.saved ? (e.damage ? `half −${e.damage}` : 'saved') : `failed −${e.damage} ${e.type}${e.mocked ? ', disadvantage next' : ''}`}`
   if (e.t === 'dm') return e.text
   if (e.t === 'area') return `${n(e.id)} casts ${e.name}!`
@@ -282,6 +282,7 @@ function kindOf(b, cell, bridge) {
 
 import { ReactionAsk, ResourceRow, ResourceSheet, ReactionPrefs, OptionSheet, MetaBar, withPrefs } from './turn-panel.jsx'
 import { turnActions, costText } from '../turn-actions.js'
+import { SpellSheet } from './spell-sheet.jsx'
 
 /** A fight on the board. `start`: a ready fight state (the training run builds its own); `run`: the end screen only goes back, with the final state. */
 export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext }) {
@@ -306,6 +307,8 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
   const [resOpen, setResOpen] = useState(false)
   const [prefsOpen, setPrefsOpen] = useState(false)
   const [meta, setMeta] = useState([]) // Metamagic for the next spell
+  const [spellsOpen, setSpellsOpen] = useState(false) // every spell (the Spells sheet)
+  const [castAt, setCastAt] = useState(null) // { id, level }: the next cast of that spell uses a higher slot
   const [fast, setFast] = useState(() => reduced())
   const [sound, setSound] = useState(() => soundsOn())
   const [aimAt, setAimAt] = useState(null) // an area spell's spot
@@ -669,6 +672,8 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
   const act = async (intent) => {
     try {
       if (intent.t === 'cast' && meta.length) { intent = { ...intent, meta }; setMeta([]) }
+      if (intent.t === 'cast' && !intent.slot && castAt?.id === intent.spell) intent = { ...intent, slot: castAt.level }
+      if (intent.t === 'cast') setCastAt(null)
       const r = await applyAsking(s, { ...intent, id: cur.id })
       record(r.state)
       setS(r.state)
@@ -703,7 +708,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
     return () => { stop = true }
   }, [turnKey])
   // a new turn: back to moving
-  useEffect(() => { setMode('move'); setPreview(null); setAimAt(null); setPicks([]); setMoreOpen(false); setExplain(null); setClsPick(null); setMeta([]) }, [turnKey])
+  useEffect(() => { setMode('move'); setPreview(null); setAimAt(null); setPicks([]); setMoreOpen(false); setExplain(null); setClsPick(null); setMeta([]); setCastAt(null); setSpellsOpen(false) }, [turnKey])
   useEffect(() => { setPicks([]); setExplain(null) }, [mode])
   useEffect(() => { if (!explain) return; const t = setTimeout(() => setExplain(null), 4000); return () => clearTimeout(t) }, [explain])
   // the end screen waits until the last blow has landed and its numbers have floated away
@@ -715,7 +720,8 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
 
   const reach = useMemo(() => (myTurn && mode === 'move' ? moves(s, cur.id) : new Map()), [s, mode, myTurn])
   const attack = mode !== 'move' && !mode.startsWith('spell:') ? me.attacks.find((a) => a.id === mode) : null
-  const spell = mode.startsWith('spell:') ? (me.spells || []).find((x) => `spell:${x.id}` === mode) : null
+  const spell0 = mode.startsWith('spell:') ? (me.spells || []).find((x) => `spell:${x.id}` === mode) : null
+  const spell = spell0 && castAt?.id === spell0.id ? upcast(spell0, castAt.level) : spell0
   const targets = useMemo(() => {
     if (!myTurn) return []
     if (attack) return Object.values(s.units).filter((t) => canAttack(s, cur, attack, t).ok).map((t) => t.id)
@@ -953,7 +959,12 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
       onTap={() => { if (!myTurn) return; if (!canSwing(a)) { turnNote('Action used'); return } setMode(mode === a.id ? 'move' : a.id); setPreview(null) }}>
       <GameIcon id={`w.${a.id}`} size={22} /><span>{a.name}{swingLabel(a)}</span><OddsLine o={bestOdds(s, me, (tg) => weaponOdds(s, me, a, tg), a.damage)} />{a.ammo != null && <i className="act-badge" aria-label={`${a.ammo} left`}>×{a.ammo}</i>}
     </Act>) })
-  for (const sp of me.spells || []) {
+  // the bar shows the spells the board plays; every spell (and the slot to cast it with) is in the Spells sheet
+  if ((me.spells || []).length) acts.push({ key: 'spells', on: spellsOpen, node: (
+    <Act key="spells" className="spell" info="All your fight spells: what each costs, slots left, cast with a higher slot" onInfo={tell} onTap={() => setSpellsOpen(true)}>
+      <GameIcon id="board.spells" size={22} /><span>Spells</span><small>{me.spells.length} · {Object.values(cur.slotsBy || me.slotsBy || {}).reduce((a, b) => a + b, 0)} slots</small>
+    </Act>) })
+  for (const sp of (me.spells || []).filter((x) => x.kind !== 'dm')) {
     const part = sp.time === 'bonus' ? cur.bonus : cur.action
     const off = !myTurn || !part || (sp.level > 0 && !hasSlot(me, sp.level))
     const on = mode === `spell:${sp.id}`
@@ -1026,7 +1037,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
     : attack ? { text: targets.length ? `${attack.name}: tap a red ring` : attack.ammo === 0 && !Object.values(s.units).some((t) => t.side !== cur.side && alive(t) && canAttack(s, cur, attack, t).ok) ? `No ${attack.name.toLowerCase()}s left` : Object.values(s.units).some((t) => t.side !== cur.side && alive(t) && canAttack(s, cur, attack, t).why === 'No line of sight') ? `${attack.name}: no line of sight` : `${attack.name}: nobody in reach, move closer` }
     : mode === 'potion' ? { text: 'Potion: tap a green ring' }
     : spell?.kind === 'area' ? { text: aimAt ? (() => { const who = caughtIn(s, cur, spell, areaCells(s, cur, spell, aimAt)); const mine = who.filter((x) => x.side === cur.side); return `Hits: ${who.length ? who.map((x) => x.name).join(', ') : 'nobody'}${mine.length ? ' (friends too!)' : ''} · tap again to cast` })() : `${spellName(spell.id)}: tap a square (${spell.shape === 'sphere' ? `${spell.size}-ft radius, ${spell.range} ft` : `${spell.size}-ft ${spell.shape}`})` }
-    : spell && !(shotsOf(spell) > 1 && targets.length > 0) ? { text: targets.length ? `${spellName(spell.id)}: tap a ${spell.aim === 'foe' ? 'red' : 'green'} ring` : `${spellName(spell.id)}: nobody in range (${spell.range} ft)` }
+    : spell && spell.kind !== 'dm' && !(shotsOf(spell) > 1 && targets.length > 0) ? { text: targets.length ? `${spellName(spell.id)}: tap a ${spell.aim === 'foe' ? 'red' : 'green'} ring` : `${spellName(spell.id)}: nobody in range (${spell.range} ft)` }
     : null
 
 
@@ -1064,7 +1075,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
           <g className="xray">{xrayCells.map((cell) => <g key={key(cell)}>{lvl(cell) > 0 && drawCell(cell, true)}{drawProps(cell, 'x')}</g>)}</g>
           {targets.map((id) => {
             const tg = s.units[id], m = midOf(tg), k = scaleOf(tg)
-            const o = attack ? weaponOdds(s, cur, attack, tg) : spell ? spellOdds(s, cur, spell, tg) : null
+            const o = attack ? weaponOdds(s, cur, attack, tg) : spell && spell.kind !== 'dm' ? spellOdds(s, cur, spell, tg) : null
             if (!o) return null
             const label = `${o.heal ? '+' : ''}${o.lo}–${o.hi}${o.word ? ` · ${o.word}` : ''}`
             return <text key={`odds-${id}`} x={m.x} y={m.y - 60 * k} className={`target-odds ${(o.word || 'heal').toLowerCase()}`} textAnchor="middle" aria-hidden="true">{label}</text>
@@ -1090,6 +1101,12 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
       {msg && <p className="board-msg" role="alert">{msg}</p>}
       {dmOn && <p className="board-msg dm-bar">{dmMove ? 'DM: tap a square.' : 'DM: tap a creature.'} <button className="btn ghost" onClick={() => setDmAdd(true)}>+ Add a creature</button></p>}
       {hint && <p className={`board-msg${hint.ok ? ' ok' : ''}`}>{hint.text}</p>}
+      {spell?.kind === 'dm' && myTurn && (
+        <p className="board-msg pick-bar">{spellName(spell.id)}{castAt?.id === spell.id ? ` (L${castAt.level})` : ''}: tap who it's on{targets.length ? '' : ' (nobody in range)'}, or
+          <button className="btn ghost" onClick={() => { act({ t: 'cast', spell: spell.id }); setMode('move') }}>Cast it (no target)</button>
+          <button className="btn ghost" onClick={() => { setMode('move'); setCastAt(null) }}>Cancel</button>
+        </p>
+      )}
       {shotsOf(spell) > 1 && myTurn && targets.length > 0 && (
         <p className="board-msg pick-bar">{spellName(spell.id)}: {spell.darts ? 'dart' : 'beam'} {picks.length + 1}/{shotsOf(spell)}, tap a target{picks.length ? ` (${Object.entries(picks.reduce((m, id) => ({ ...m, [id]: (m[id] || 0) + 1 }), {})).map(([id, n]) => `${s.units[id].name} ×${n}`).join(', ')})` : ''}
           {picks.length > 0 && <button className="btn ghost" onClick={() => { act({ t: 'cast', spell: spell.id, target: picks[0], targets: picks }); setPicks([]); setMode('move') }}>Rest on {s.units[picks[picks.length - 1]].name}</button>}
@@ -1106,6 +1123,11 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext 
       {ask && <ReactionAsk ask={ask.ask} s={s} onAnswer={(yes) => { const res = ask.res; setAsk(null); res(yes) }} />}
       {resOpen && <ResourceSheet s={s} u={myTurn ? cur : s.units[me.id]} onClose={() => setResOpen(false)} onPrefs={() => { setResOpen(false); setPrefsOpen(true) }} />}
       {prefsOpen && <ReactionPrefs u={s.units[me.id]} onClose={() => setPrefsOpen(false)} />}
+      {spellsOpen && <SpellSheet u={myTurn ? cur : s.units[me.id]} myTurn={myTurn} dm={!!dm} onClose={() => setSpellsOpen(false)} onCast={(sp, level) => {
+        setSpellsOpen(false); setCastAt(level && level !== sp.level ? { id: sp.id, level } : null)
+        if (sp.aim === 'self') { act({ t: 'cast', spell: sp.id, slot: level || undefined }); setMode('move'); return }
+        setMode(`spell:${sp.id}`); setPreview(null)
+      }} />}
       {optFor && <OptionSheet x={optFor} onClose={() => setOptFor(null)} onPick={(o) => { const x = optFor; setOptFor(null); pickCls(x, o.patch) }} />}
       <nav className="action-bar" aria-label="Your turn" style={{ '--cols': cols }}>
         {shownActs.map((a) => a.node)}

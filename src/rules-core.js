@@ -15,6 +15,7 @@
 import { rollDice, diceNeeded } from './dice.js'
 import { FT, key, same, distance, adjacent, reachable, path, pathCost, lineOfSight, hasCover, highGround, inBounds, footprint, cellDistance, sightBetween, coverBetween, cone, sphere, cube, fits, line as lineCells, level as levelOf, isWall } from './board-core.js'
 import { MONSTER_ACTIONS, MONSTER_SAVES } from './content/monster-actions.js'
+import { isFightSpell, dmSpell, upcastOf, BY_FEATURE } from './content/spell-board.js'
 
 // --- seeded random (mulberry32): the state keeps the number, so a fight can be replayed from its seed ---
 export function rngFrom(state) {
@@ -124,6 +125,24 @@ function wants(r, kind, info, ctx) {
   throw new Ask({ key: k, id: r.id, kind, name: REACTIONS[kind], ...info })
 }
 
+const spellTitle = (id) => id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())
+
+/**
+ * A spell cast with a higher slot (SRD "Using a Higher-Level Spell Slot"): more dice, darts or targets by its `up`.
+ * `slot` remembers the level, so the cast spends that slot.
+ */
+export function upcast(sp, L) {
+  const above = Math.max(0, L - sp.level), out = { ...sp, slot: L }
+  if (!above || !sp.up) return out
+  if (sp.up.dice && sp.dice) {
+    const m = /^(\d+)d(\d+)(.*)$/.exec(sp.dice), u = /^(\d+)d(\d+)$/.exec(sp.up.dice)
+    if (m && u) out.dice = u[2] === m[2] ? `${+m[1] + +u[1] * above}d${m[2]}${m[3]}` : `${sp.dice}+${+u[1] * above}d${u[2]}`
+  }
+  if (sp.up.darts && sp.darts) out.darts = sp.darts + sp.up.darts * above
+  if (sp.up.targets) out.targets = (sp.targets || 1) + sp.up.targets * above
+  return out
+}
+
 /** Spell slots by level: casting a spell of a level takes the lowest slot of that level or higher. */
 export const hasSlot = (u, level = 1) => (u.slotsBy ? Object.entries(u.slotsBy).some(([L, n]) => Number(L) >= level && n > 0) : u.slots > 0)
 export function spendSlot(u, level = 1) {
@@ -139,6 +158,27 @@ export function scaleCantrip(sp, level = 1) {
   return { ...sp, dice: sp.dice.replace(/^(\d+)d/, (m, n) => `${Number(n) * tier}d`) }
 }
 const RAGE_DAMAGE = (level) => (level >= 16 ? 4 : level >= 9 ? 3 : 2)
+
+/**
+ * Every spell a hero can cast in a fight (2026-12-02): the prepared list from derive() (always-prepared ones too) and
+ * the feats' spells. The board's own spells (BOARD_SPELLS) play fully; every other fight spell is "DM decides" (kind
+ * 'dm'); Light, Mending and the other non-fight spells stay on the sheet. Each carries `up` for higher slots.
+ */
+function boardSpellsOf(d, cls, topSlot, left) {
+  const sc = d.spellcasting, L = d.level || 1, out = new Map()
+  const add = (s, extra = null) => {
+    if (!s || out.has(s.id) || BY_FEATURE.has(s.id)) return
+    if (s.level > 0 && s.level > topSlot && !(extra?.uses > 0)) return
+    const b = BOARD_SPELLS[s.id]
+    if (b && !extra) { if (b.kind !== 'reaction') out.set(s.id, scaleCantrip({ id: s.id, ...b, up: upcastOf(s) || undefined }, L)); return }
+    if (isFightSpell(s)) out.set(s.id, { ...dmSpell(s), ...(extra || {}) })
+  }
+  if (sc) for (const s of [...(sc.cantrips || []), ...(sc.prepared || [])]) add(s)
+  if (sc && cls === 'ranger' && topSlot >= 1 && !out.has('hunters-mark')) out.set('hunters-mark', { id: 'hunters-mark', ...BOARD_SPELLS['hunters-mark'] })
+  // a feat's spell: cast with the feat's own ability, so the DM decides; its free cast (once a long rest) counted
+  for (const f of d.featSpells || []) add(f.spell, { feat: f.from, uses: f.free ? left(f.free) : undefined })
+  return [...out.values()]
+}
 
 /** A hero on the board from a derived character sheet (derive()): the same numbers as the sheet. `ch` gives the spells. */
 export function heroUnit({ id, name, d, pos, icon = null, charId = null, ch = null }) {
@@ -179,7 +219,7 @@ export function heroUnit({ id, name, d, pos, icon = null, charId = null, ch = nu
     }),
     sneak: sneak || null,
     cunning: (d.actions || []).some((a) => a.id === 'cunning-action'),
-    spells: sc ? [...new Set([...known, ...(cls === 'ranger' ? ['hunters-mark'] : [])])].filter((sid) => BOARD_SPELLS[sid] && BOARD_SPELLS[sid].kind !== 'reaction' && BOARD_SPELLS[sid].level <= topSlot).map((sid) => scaleCantrip({ id: sid, ...BOARD_SPELLS[sid] }, d.level || 1)) : [],
+    spells: boardSpellsOf(d, cls, topSlot, left),
     level: d.level || 1, classId: cls,
     // the turn's features: Extra Attack, Action Surge, Rage, the paladin's smite, the monk's bonus Unarmed Strike
     perAction: d.attacksPerAction || 1,
@@ -785,6 +825,14 @@ function applyIntent(prev, intent) {
     let sp = (u.spells || []).find((x) => x.id === intent.spell)
     if (!sp) throw new Error('Not a spell you know')
     if (u.shape) throw new Error('No spells in Wild Shape')
+    // a higher slot (2026-12-02): intent.slot picks the slot's level and the spell grows by its `up`
+    const slotAt = sp.level > 0 && intent.slot && Number(intent.slot) !== sp.level ? Number(intent.slot) : null
+    if (slotAt) {
+      if (slotAt < sp.level || slotAt > 9) throw new Error("Pick a slot of the spell's level or higher")
+      if (!(u.slotsBy?.[slotAt] > 0)) throw new Error(`No level ${slotAt} slot left`)
+      sp = upcast(sp, slotAt)
+    }
+    const freeCast = sp.level > 0 && sp.uses > 0 && !slotAt // a feat's free cast: no slot, doesn't count as the turn's slot
     const metas = [...new Set(intent.meta || [])]
     if (metas.length) {
       if (!u.sorcery) throw new Error('Only sorcerers use Metamagic')
@@ -796,8 +844,8 @@ function applyIntent(prev, intent) {
     const part = sp.time === 'bonus' || metas.includes('quickened') ? 'bonus' : 'action'
     if (!u[part]) throw new Error(part === 'bonus' ? 'Bonus action already used' : 'Action already used')
     const freeMark = sp.id === 'hunters-mark' && u.freeMarks > 0
-    if (sp.level > 0 && u.slotUsed && !freeMark && !(sp.kind === 'mark' && u.conc === sp.id && u.markTarget && !alive(s.units[u.markTarget]))) throw new Error('One spell slot a turn')
-    if (sp.level > 0 && !freeMark && !hasSlot(u, sp.level) && !(sp.kind === 'mark' && u.conc === sp.id && u.markTarget && !alive(s.units[u.markTarget]))) throw new Error('No spell slots left')
+    if (sp.level > 0 && u.slotUsed && !freeMark && !freeCast && !(sp.kind === 'mark' && u.conc === sp.id && u.markTarget && !alive(s.units[u.markTarget]))) throw new Error('One spell slot a turn')
+    if (sp.level > 0 && !freeMark && !freeCast && !hasSlot(u, sp.level) && !(sp.kind === 'mark' && u.conc === sp.id && u.markTarget && !alive(s.units[u.markTarget]))) throw new Error('No spell slots left')
     if (metas.length) { u.sorcery.left -= metas.reduce((n, m) => n + META_COST[m], 0); events.push({ t: 'meta', id: u.id, meta: metas.join(',') }) }
     if (metas.includes('distant')) sp = { ...sp, range: sp.range <= 5 ? 30 : sp.range * 2 }
     const dc = u.spellDC + (u.innateOn ? 1 : 0)
@@ -806,12 +854,28 @@ function applyIntent(prev, intent) {
     if (sp.level > 0) u.castLeveled = true
     // Empowered Spell: reroll up to CHA mod damage dice that came up low (below the die's average)
     const roll = (expr) => { const r = rollDice(expr, { rng: rnd, faces: take(q, expr) }); if (!metas.includes('empowered')) return r; let n = Math.max(1, u.sorcery.cha); for (const g of r.rolls) g.faces = g.faces.map((v) => (n > 0 && v < (g.sides + 1) / 2 ? (n--, Math.floor(rnd() * g.sides) + 1) : v)); r.total = r.rolls.reduce((tt, g) => tt + g.sign * g.faces.reduce((a2, b2) => a2 + b2, 0), 0) + r.bonus; return r }
+    // a spell the board doesn't play yet: it takes its part of the turn, a slot and concentration; the DM decides the rest
+    if (sp.kind === 'dm') {
+      if (sp.time === 'reaction') throw new Error('A reaction spell: cast it when it happens (tell the DM)')
+      const t = intent.target ? s.units[intent.target] : null
+      if (intent.target && !t) throw new Error('Pick a target')
+      if (t && t.id !== u.id && gap(s, u, t) * FT > sp.range) throw new Error('Out of range')
+      u[part] = false
+      let slot
+      if (freeCast) u.spells.find((x) => x.id === sp.id).uses--
+      else if (sp.level > 0) { slot = spendSlot(u, sp.slot || sp.level); u.slotUsed = true }
+      if (sp.conc) { if (u.conc) endConcentration(s, u, events); u.conc = sp.id }
+      events.push({ t: 'cast', id: u.id, spell: sp.id, name: spellTitle(sp.id), target: t?.id, dm: true, slot, free: freeCast || undefined, conc: sp.conc })
+      if (u.hidden && t && t.side !== u.side) { u.hidden = null; events.push({ t: 'seen', id: u.id, why: 'spell' }) }
+      push(s, events)
+      return { state: s, events }
+    }
     if (sp.kind === 'area') {
       const at = intent.at
       if (!at || !inBounds(s.board, at)) throw new Error('Pick a spot')
       if (sp.shape === 'sphere' && (cellDistance(s.board, cellsOf(s, u), [at]) * FT > sp.range || !sightBetween(s.board, cellsOf(s, u), [at]))) throw new Error('Out of range')
       u[part] = false
-      if (sp.level > 0) { spendSlot(u, sp.level); u.slotUsed = true }
+      if (sp.level > 0) { spendSlot(u, sp.slot || sp.level); u.slotUsed = true }
       const name = sp.id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())
       const cells = areaCells(s, u, sp, at)
       events.push({ t: 'area', id: u.id, spell: sp.id, name, cells: cells.map(key), type: sp.type, shape: sp.shape, at })
@@ -839,7 +903,7 @@ function applyIntent(prev, intent) {
     if (sp.kind === 'aura') {
       if (u.conc) endConcentration(s, u, events)
       u[part] = false
-      spendSlot(u, sp.level); u.slotUsed = true
+      spendSlot(u, sp.slot || sp.level); u.slotUsed = true
       u.conc = sp.id; u.aura = { size: sp.size, save: sp.save, dice: sp.dice, type: sp.type, dc, name: 'Spirit Guardians' }
       events.push({ t: 'aura', id: u.id, name: 'Spirit Guardians' })
       push(s, events)
@@ -868,7 +932,7 @@ function applyIntent(prev, intent) {
     u[part] = false
     // moving a Hunter's Mark or Hex whose creature has dropped: a bonus action, no new slot
     const moving = sp.kind === 'mark' && u.conc === sp.id && u.markTarget && !alive(s.units[u.markTarget])
-    if (sp.level > 0 && !moving) { if (freeMark) u.freeMarks--; else { spendSlot(u, sp.level); u.slotUsed = true } }
+    if (sp.level > 0 && !moving) { if (freeMark) u.freeMarks--; else { spendSlot(u, sp.slot || sp.level); u.slotUsed = true } }
     const name = sp.id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())
     events.push({ t: 'cast', id: u.id, spell: sp.id, name, target: t.id })
     if (u.hidden && sp.aim === 'foe') { u.hidden = null; events.push({ t: 'seen', id: u.id, why: 'spell' }) }
@@ -1191,7 +1255,7 @@ const MORE = {
 export function spellTargets(s, u, sp) {
   if (sp.aim === 'self') return [u.id]
   return Object.values(s.units).filter((t) => {
-    if (sp.aim === 'foe' ? (t.side === u.side || !alive(t)) : (t.side !== u.side || t.gone)) return false
+    if (sp.aim === 'any' ? t.gone : sp.aim === 'foe' ? (t.side === u.side || !alive(t)) : (t.side !== u.side || t.gone)) return false
     if (gap(s, u, t) * FT > sp.range) return false
     return sp.aim !== 'foe' || sightBetween(s.board, cellsOf(s, u), cellsOf(s, t))
   }).map((t) => t.id)
