@@ -94,7 +94,7 @@ export function handle(room, who, msg, { online = new Set(), now = Date.now(), e
     if (who.role !== 'dm' && room.mode !== 'quest') return err('DM only')
     if (room.pending) return err('Waiting for a reaction')
     const cur = current(room.state)
-    if (roomPlays(cur)) return err('The monsters play by themselves')
+    if (roomPlays(cur, room)) return err('The monsters play by themselves')
     return step(room, { t: 'end', id: cur.id }, {}, { online, now, out })
   }
   if (msg.t === 'take') {
@@ -110,7 +110,7 @@ export function handle(room, who, msg, { online = new Set(), now = Date.now(), e
   }
   if (msg.t === 'dm') {
     if (who.role !== 'dm') return err('DM only')
-    if (room.pending || roomPlays(current(room.state))) return err('Wait until the monsters finish their turn')
+    if (room.pending || roomPlays(current(room.state), room)) return err('Wait until the monsters finish their turn')
     try {
       if (!edit) throw new Error('No DM tools here')
       const r = edit(room.state, msg.op) // forge-core's dmEdit, passed in by the caller
@@ -156,7 +156,7 @@ function step(room, intent, react, { online, now, out, ai = false }) {
 }
 
 function runAI(room, { online, now, out }) {
-  for (let i = 0; i < MAX_AI_STEPS && !room.over && !room.pending && roomPlays(current(room.state)); i++) {
+  for (let i = 0; i < MAX_AI_STEPS && !room.over && !room.pending && roomPlays(current(room.state), room); i++) {
     const intent = nextIntent(room.state)
     step1(room, intent, { online, now, out })
   }
@@ -196,5 +196,14 @@ function cleanPrefs(p) {
   return o
 }
 
-/** A unit the room plays itself: monsters and helpers, unless the DM took it over. */
-export const roomPlays = (u) => !!u && isAI(u) && !u.dm
+/**
+ * A unit the room plays itself: monsters and helpers, unless the DM plays them, and the DM's creatures too while no
+ * DM is connected (`room.dmHere === false`, set by the Durable Object) so a fight never waits for a DM who left.
+ */
+export const roomPlays = (u, room = null) => !!u && isAI(u) && (!u.dm || room?.dmHere === false)
+
+/** Let the room play what is its to play now (the DM just left on a creature's turn). */
+export function resume(room, { online = new Set(), now = Date.now() } = {}) {
+  if (room.over || room.pending) return { out: [] }
+  return runAI(room, { online, now, out: [] })
+}

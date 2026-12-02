@@ -174,3 +174,17 @@ test('a quest together: no DM, anyone plays a hero whose player is away, reactio
   assert.equal(errors(handle(r, ANN, { t: 'skip' }, { online: both })).length, 0, 'anyone may skip in a quest')
   assert.equal(handle(r, ANN, { t: 'hello' }, { online: onlyAnn }).out[0].msg.mode, 'quest')
 })
+
+test("the DM's creatures: the computer plays them while no DM is connected, and the DM again when back", () => {
+  let r = null
+  for (let seed = 1; seed < 800 && !r; seed++) {
+    const s = newFight({ board: makeBoard({ kind: 'square', w: 10, h: 10 }), seed, units: [hero('ann', 'c-ann', { classId: 'rogue', level: 5 }, { x: 1, y: 1 }), foe('g', { x: 6, y: 6 })] })
+    if (current(s).id === 'ann') r = openRoom(s, { dmCreatures: true })
+  }
+  r.dmHere = false
+  handle(r, ANN, { t: 'intent', intent: { t: 'end' } }, { online: both })
+  assert.equal(current(r.state).id, 'ann', 'no DM: the goblin played by itself and it is Ann again')
+  r.dmHere = true
+  handle(r, ANN, { t: 'intent', intent: { t: 'end' } }, { online: both })
+  assert.equal(current(r.state).id, 'g', 'the DM is back: the goblin waits for the DM')
+})
