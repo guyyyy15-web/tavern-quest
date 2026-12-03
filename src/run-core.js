@@ -1,4 +1,5 @@
-// Training Run: a solo roguelike campaign of 20 stages on a branching map. Pure (no DOM), seeded, tested in
+// Training Run: a solo roguelike campaign of 30 stages in 5 acts (2026-12-03, Guy: four themed bosses and a fifth, the
+// last and hardest) on a branching map. Pure (no DOM), seeded, tested in
 // tests/run.test.mjs. Guy's rules (2026-12-01): the run plays on COPIES of the heroes (the real sheets never change);
 // if the whole party falls, the run starts over from stage 1 at the level the heroes came in with, on a new map.
 // The map: stages 1–20 bottom to top, 2–3 stops a stage, roads to the next stage's near stops; stop kinds fight,
@@ -13,8 +14,49 @@ import { recommend, recommendAsi } from './engine/advice.js'
 import { weaponById, armorById } from './content/basics.js'
 import { cleanItem, itemLine } from './content/items.js'
 
-export const STAGES = 20
+export const STAGES = 30
 export const LANES = 4
+/** Stages in an act: the act's boss stands on its last stage (6, 12, 18, 24; the final boss on 30). */
+export const ACT_LEN = 6
+
+/**
+ * The five acts (our own places and names; the creatures are SRD 5.2). Each has the theme its fights come from, the
+ * look of its maps, and a boss with its guards and a second phase at half HP (help arrives, it hits harder). The last
+ * boss also has legendary actions (one after each hero's turn, back on its own turn) and lair actions (each new round).
+ */
+export const ACTS = [
+  {
+    n: 1, id: 'wildwood', name: 'The Wildwood', theme: 'woods', look: null, blurb: 'Old trees, hungry beasts, and something big nesting in the dark.',
+    boss: { monster: 'owlbear', name: 'Rotclaw', title: 'Rotclaw, the old owlbear', guards: ['wolf', 'giant-wolf-spider'], intro: 'The nest is a ring of broken trees. Rotclaw rises from it, feathers bristling.',
+      phase2: { summon: ['wolf'], dmg: 1, say: 'Rotclaw shrieks: wolves answer from the trees!' } },
+  },
+  {
+    n: 2, id: 'warrens', name: 'The Goblin Warrens', theme: 'goblins', look: 'cave', blurb: 'Tunnels full of goblins, worgs and traps, ruled by a hobgoblin.',
+    boss: { monster: 'hobgoblin-captain', name: 'Grask', title: 'Captain Grask', guards: ['goblin-boss', 'goblin-warrior', 'hobgoblin-warrior'], intro: 'A cave hall of stolen banners. Captain Grask draws a greatsword and barks orders.',
+      phase2: { summon: ['goblin-warrior', 'goblin-warrior'], hit: 2, say: 'Grask blows a war horn: the warren pours in!' } },
+  },
+  {
+    n: 3, id: 'fort', name: 'The Bandit Fort', theme: 'bandits', look: null, built: true, blurb: 'A timber fort on the hill: bandits, sellswords, and a hired mage.',
+    boss: { monster: 'bandit-captain', name: 'Red Maren', title: 'Red Maren, the bandit queen', guards: ['mage', 'bandit', 'scout'], intro: "The fort's yard. Red Maren cocks her pistol; her mage's hands already glow.",
+      phase2: { summon: ['bandit', 'bandit'], dmg: 2, say: 'Red Maren whistles: more blades on the walls!' } },
+  },
+  {
+    n: 4, id: 'crypt', name: 'The Sunken Crypt', theme: 'dead', look: 'crypt', blurb: 'Below the ruins the dead walk, and a vampire spawn keeps court.',
+    boss: { monster: 'vampire-spawn', name: 'Lady Vesna', title: 'Lady Vesna, the pale', guards: ['mummy', 'ghast', 'skeleton'], intro: 'Cold stone and candles. Lady Vesna smiles from her throne of coffins.',
+      phase2: { summon: ['skeleton', 'skeleton'], temp: 0.25, say: 'Vesna drinks deep: her bones rise from the floor!' } },
+  },
+  {
+    n: 5, id: 'lair', name: 'The Ember Lair', theme: 'lair', look: 'lair', blurb: 'A mountain of fire, its kobolds and cultists, and the red dragon they worship.',
+    boss: { monster: 'young-red-dragon', name: 'Cindermaw', title: 'Cindermaw, the red dragon', final: true, guards: ['kobold-warrior', 'cultist-fanatic'], intro: 'Heat shimmers over the lava. Cindermaw uncoils from a hoard of molten gold.',
+      phase2: { dmg: 2, recharge: true, say: 'Cindermaw roars and the mountain shakes: its fire is back!' },
+      legendary: { max: 2, sweep: { name: 'Tail Sweep', save: 'DEX', dc: 16, dice: '2d8+6', type: 'bludgeoning', prone: true, reach: 15 }, glare: { name: 'Cinder Spit', save: 'DEX', dc: 16, dice: '4d6', type: 'fire', range: 60 } },
+      lair: { name: 'Magma Burst', save: 'DEX', dc: 15, dice: '3d6', type: 'fire', count: 2 } },
+  },
+]
+/** The act of a stage (1–5). */
+export const actOf = (stage) => ACTS[Math.min(ACTS.length, Math.max(1, Math.ceil((stage || 1) / ACT_LEN))) - 1]
+/** Is this stage an act's boss? */
+export const isBossStage = (stage) => stage % ACT_LEN === 0
 
 /** A seeded random number generator (mulberry32): the same seed, the same run on every phone. */
 export function seeded(seed) {
@@ -31,15 +73,15 @@ const pickOne = (r, list) => list[Math.floor(r() * list.length)]
 const clone = (o) => JSON.parse(JSON.stringify(o))
 
 // ---- the map ----
-/** The kind of a stop, by stage: the first two are fights, a rest at 10 and 19 for sure, the boss at 20. */
+/** The kind of a stop, by stage: the first two are fights, a boss closes each act, a camp sure before each boss. */
 function kindFor(r, stage) {
-  if (stage === STAGES) return 'boss'
+  if (isBossStage(stage)) return 'boss'
   if (stage <= 2) return 'fight'
   const roll = r()
   if (stage >= 4 && roll < 0.14) return 'elite'
   if (roll < 0.3) return 'event'
-  if (roll < 0.42) return 'rest'
-  if (roll < 0.52) return 'treasure'
+  if (roll < 0.37) return 'rest'
+  if (roll < 0.48) return 'treasure'
   return 'fight'
 }
 
@@ -48,16 +90,16 @@ export function makeMap(seed) {
   const r = seeded(seed ^ 0x9e3779b9)
   const nodes = {}, stages = [[]]
   for (let st = 1; st <= STAGES; st++) {
-    const n = st === STAGES ? 1 : st === 1 ? 2 : 2 + (r() < 0.55 ? 1 : 0)
-    const lanes = st === STAGES ? [1.5] : [0, 1, 2, 3].sort(() => r() - 0.5).slice(0, n).sort((a, b) => a - b)
+    const n = isBossStage(st) ? 1 : st === 1 ? 2 : 2 + (r() < 0.55 ? 1 : 0)
+    const lanes = isBossStage(st) ? [1.5] : [0, 1, 2, 3].sort(() => r() - 0.5).slice(0, n).sort((a, b) => a - b)
     stages.push(lanes.map((lane, i) => {
       const id = `${st}-${i}`
       nodes[id] = { id, stage: st, lane, kind: kindFor(r, st), next: [] }
       return id
     }))
   }
-  // a rest before the boss, and one in the middle
-  for (const st of [10, 19]) { const id = pickOne(r, stages[st]); nodes[id].kind = 'rest' }
+  // a camp before each boss
+  for (let st = ACT_LEN - 1; st < STAGES; st += ACT_LEN) { const id = pickOne(r, stages[st]); nodes[id].kind = 'rest' }
   // roads: each stop goes to the next stage's stops within one lane (at least the nearest); each stop has a road in
   for (let st = 1; st < STAGES; st++) {
     const here = stages[st].map((id) => nodes[id]), there = stages[st + 1].map((id) => nodes[id])
@@ -79,7 +121,7 @@ export function makeMap(seed) {
 /** A new run for these heroes (characters; they are copied). `from`: 'ready' | 'hero' | 'party'. */
 export function newRun({ seed = (Date.now() >>> 0) || 1, heroes, from = 'ready', attempt = 1, best = 0 }) {
   return {
-    v: 1, seed, from, attempt, best,
+    v: 2, seed, from, attempt, best,
     map: makeMap(seed),
     at: null, // the stop the party stands on (null: before stage 1)
     stage: 0,
@@ -89,6 +131,12 @@ export function newRun({ seed = (Date.now() >>> 0) || 1, heroes, from = 'ready',
     done: [], // stops cleared, in order
     over: null, // 'won' when the boss falls
   }
+}
+
+/** A run saved before the five acts (20 stages): the same party, bag and loot on a new 30-stage road from stage 1. */
+export function upgradeRun(run) {
+  if (!run || run.v >= 2) return run
+  return { ...clone(run), v: 2, map: makeMap(run.seed), at: null, stage: 0, done: [], over: null, best: 0, upgraded: true }
 }
 
 /** The stops the party may go to now. */
@@ -138,9 +186,10 @@ export const POTION = { id: 'potion-healing', name: 'Potion of Healing', dice: '
 /** Change a hero's HP between fights (never below `floor`, never above the maximum; full = null). */
 function hpBy(m, d, maxHpOf, floor = 1) { const max = maxHpOf(m); m.hp = Math.max(floor, Math.min(max, (m.hp ?? max) + d)); if (m.hp >= max) m.hp = null }
 const avgLevel = (run) => Math.round(run.party.reduce((s, m) => s + m.ch.level, 0) / run.party.length)
-/** XP for the party (shared, times XP_MULT), and level ups. */
+/** XP for the party (shared, times xpMultFor each hero's level), and level ups. n.gained: what the first hero got. */
 export function gainXp(n, xp) {
-  for (const m of n.party) m.xp += Math.floor((xp * XP_MULT) / n.party.length)
+  n.gained = 0
+  n.party.forEach((m, i) => { const g = Math.floor((xp * xpMultFor(m.ch.level)) / n.party.length); m.xp += g; if (!i) n.gained = g })
   n.leveled = n.leveled || []
   for (const m of n.party) while (m.ch.level < 20 && m.xp >= XP_AT[m.ch.level + 1]) { m.ch = levelUp(m.ch); m.hp = null; n.leveled.push({ name: m.ch.name, level: m.ch.level }) }
 }
@@ -227,7 +276,7 @@ function lootTable(run) {
   const weapons = [...new Set(run.party.flatMap((m) => m.ch.equipment?.weapons || []))].filter(weaponById)
   const armors = [...new Set(run.party.map((m) => m.ch.equipment?.armor).filter(Boolean))].filter(armorById)
   return [
-    ...POTIONS_BY.map((p) => ({ rarity: p.rarity, weight: p.rarity ? 2 : 4, make: () => ({ kind: 'potion', potion: { id: p.id, name: p.name, dice: p.dice } }) })),
+    ...POTIONS_BY.map((p) => ({ potion: true, rarity: p.rarity, weight: p.rarity ? 2 : 4, make: () => ({ kind: 'potion', potion: { id: p.id, name: p.name, dice: p.dice } }) })),
     ...weapons.map((w) => ({ rarity: 1, weight: 3 / weapons.length, make: () => ({ kind: 'item', item: { kind: 'weapon', base: w, bonus: 1, name: `+1 ${weaponById(w).name}` } }) })),
     { rarity: 1, weight: 1, make: () => ({ kind: 'item', item: { kind: 'shield', bonus: 1, name: '+1 Shield' } }) },
     { rarity: 1, weight: 1.5, make: () => ({ kind: 'item', item: { kind: 'wondrous', ac: 1, save: 1, attune: true, name: 'Cloak of Protection' } }) },
@@ -239,9 +288,9 @@ function lootTable(run) {
 export function rollLoot(run, node, r = seeded(run.seed + hashId(node.id) + 9)) {
   const chance = node.kind === 'fight' ? 0.45 : 1
   if (r() >= chance) return []
-  const maxR = Math.min(2, (node.stage < 4 ? 0 : node.stage < 12 ? 1 : 2) + (node.kind === 'elite' ? 1 : 0))
-  const minR = node.kind === 'elite' ? Math.min(1, maxR) : 0
-  const table = lootTable(run).filter((e) => e.rarity <= maxR && e.rarity >= minR)
+  const maxR = Math.min(2, (node.stage < 4 ? 0 : node.stage < 12 ? 1 : 2) + (node.kind === 'elite' || node.kind === 'boss' ? 1 : 0))
+  const minR = node.kind === 'boss' ? maxR : node.kind === 'elite' ? Math.min(1, maxR) : 0
+  const table = lootTable(run).filter((e) => e.rarity <= maxR && e.rarity >= minR && !(node.kind === 'boss' && e.potion)) // a boss: an item (its potion comes apart)
   const total = table.reduce((s, e) => s + e.weight, 0)
   let x = r() * total, pick = table[0]
   for (const e of table) { if ((x -= e.weight) <= 0) { pick = e; break } }
@@ -278,12 +327,17 @@ export const THEMES = {
   bandits: ['bandit', 'guard', 'tough', 'scout', 'spy', 'bandit-captain'],
   dead: ['zombie', 'skeleton', 'shadow', 'ghoul', 'specter', 'minotaur-skeleton', 'ogre-zombie', 'wight'],
   kobolds: ['kobold-warrior', 'cultist', 'priest-acolyte', 'gnoll-warrior', 'harpy'],
+  // the acts' own (2026-12-03)
+  lair: ['kobold-warrior', 'cultist', 'magmin', 'cultist-fanatic', 'hell-hound', 'red-dragon-wyrmling', 'salamander'],
 }
-const BOSSES = [
-  { theme: 'giants', boss: 'ogre', guards: ['goblin-warrior', 'worg'] },
-  { theme: 'dragon', boss: 'green-dragon-wyrmling', guards: ['kobold-warrior'] },
-  { theme: 'dead', boss: 'wight', guards: ['zombie', 'skeleton'] },
-]
+// each act's fights: mostly its own theme, sometimes a neighbor
+const ACT_THEMES = { wildwood: ['woods', 'woods', 'woods', 'goblins'], warrens: ['goblins', 'goblins', 'goblins', 'kobolds'], fort: ['bandits', 'bandits', 'bandits', 'kobolds'], crypt: ['dead', 'dead', 'dead', 'kobolds'], lair: ['lair', 'lair', 'lair', 'kobolds'] }
+THEMES.goblins.push('bugbear-warrior')
+THEMES.bandits.push('berserker', 'warrior-veteran', 'priest')
+THEMES.dead.push('ghast', 'mummy')
+/** A boss fight's budget against a normal fight's (tuned with bots), and the boss's part of it. */
+export const BOSS_MULT = { 1: 1.15, 2: 1.05, 3: 1.55, 4: 2.5, 5: 1.8 }
+const BOSS_SHARE = 0.62
 /** Monster XP a fight may spend per hero, by level (our own curve, tuned with bots; not a book table). */
 export const budgetFor = (level) => Math.round(50 * Math.pow(level, 1.3))
 const CR = (cr) => (typeof cr === 'string' && cr.includes('/') ? Number(cr.split('/')[0]) / Number(cr.split('/')[1]) : Number(cr))
@@ -293,25 +347,33 @@ export function encounterFor(run, node, r = seeded(run.seed + hashId(node.id) + 
   const levels = run.party.map((m) => m.ch.level)
   const avg = levels.reduce((a, b) => a + b, 0) / levels.length
   const grow = 0.5 + 0.5 * (node.stage / STAGES) // later stages, harder fights
-  const kindMult = node.kind === 'elite' ? 1.5 : node.kind === 'boss' ? 1.9 : 1
+  const act = actOf(node.stage)
+  const kindMult = node.kind === 'elite' ? 1.5 : node.kind === 'boss' ? BOSS_MULT[act.n] : 1
   let budget = levels.reduce((t, l) => t + budgetFor(l), 0) * grow * kindMult
   const maxCount = Math.min(6, run.party.length + 1 + (node.kind === 'fight' ? 0 : 1)) // not too many: every extra creature is an extra turn
   const out = []
   let theme
   if (node.kind === 'boss') {
-    const b = pickOne(r, BOSSES)
-    theme = b.theme
-    const boss = monsterById(b.boss)
-    out.push({ monster: boss.id, boss: true })
-    budget -= boss.xp
-    while (budget > 0 && out.length < maxCount) {
-      const g = monsterById(pickOne(r, b.guards))
-      if (g.xp > budget && out.length > 1) break
-      out.push({ monster: g.id }); budget -= g.xp
+    // the act's boss takes most of the budget (scaled to it: HP, to hit, damage), its guards the rest, each at least once
+    const b = act.boss, boss = monsterById(b.monster)
+    const share = budget * BOSS_SHARE
+    out.push({ monster: boss.id, boss: true, act: act.n, scale: Math.round((share / boss.xp) * 1000) / 1000 })
+    let left = budget - share
+    for (const id of b.guards) {
+      const g = monsterById(id)
+      if (out.length >= maxCount) break
+      // a guard too strong for the budget comes scaled down to it (the bandit queen's mage at stage 18)
+      const sc = g.xp > left ? Math.max(0.25, Math.round((Math.max(left, budget * 0.12) / g.xp) * 1000) / 1000) : 1
+      out.push({ monster: id, ...(sc < 1 ? { scale: sc } : {}) }); left -= g.xp * sc
     }
-    return { theme, creatures: out }
+    while (left > 0 && out.length < maxCount) {
+      const g = monsterById(pickOne(r, b.guards.slice(1)))
+      if (!g || g.xp > left) break
+      out.push({ monster: g.id }); left -= g.xp
+    }
+    return { theme: act.theme, creatures: out, boss: b, act: act.n }
   }
-  theme = pickOne(r, Object.keys(THEMES))
+  theme = pickOne(r, ACT_THEMES[act.id] || Object.keys(THEMES))
   const capCR = Math.max(0.25, avg * 0.5 + (node.kind === 'elite' ? 0.75 : 0.25)) // no one-shot giants for low levels
   const pool = THEMES[theme].map(monsterById).filter((m) => m && CR(m.cr) <= capCR).sort((a, b) => b.xp - a.xp)
   // an elite fight starts with its strongest creature that fits; then random picks that still fit
@@ -332,9 +394,10 @@ export function encounterFor(run, node, r = seeded(run.seed + hashId(node.id) + 
  * through. Returns { board (makeBoard input), heroAt: [cells], foeAt: [cells] }.
  */
 export function battleMap(run, node, theme, count, heroes, sizes = []) {
+  const act = node.stage ? actOf(node.stage) : null
   for (let tries = 0; tries < 30; tries++) {
     const r = seeded(run.seed + hashId(node.id) * 7 + tries)
-    const hex = ['woods', 'goblins', 'kobolds'].includes(theme) && r() < 0.6
+    const hex = ['woods', 'goblins', 'kobolds'].includes(theme) && !act?.built && r() < 0.6
     const w = 8, h = 11
     const walls = [], difficult = [], cover = [], height = {}, stairs = []
     const busy = new Set()
@@ -353,9 +416,15 @@ export function battleMap(run, node, theme, count, heroes, sizes = []) {
       for (let y = cy; y < cy + 3; y++) for (let x = cx; x < cx + 3; x++) if (free(x, y)) height[`${x},${y}`] = y === cy + 2 ? 1 : 2
       if (free(cx + 1, cy + 3)) { stairs.push(`${cx + 1},${cy + 2}`) }
     }
+    // the lair: two pools of lava in the middle rows (water to the rules: no walking in, sight goes over)
+    const water = []
+    if (act?.look === 'lair') for (let p = 0; p < 2; p++) {
+      const cx = 1 + Math.floor(r() * (w - 3)), cy = 4 + Math.floor(r() * 3)
+      for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const x = cx + dx, y = cy + dy; if (free(x, y) && !height[`${x},${y}`] && r() < 0.85) { water.push(`${x},${y}`); busy.add(`${x},${y}`) } }
+    }
     const spots = (rows) => { const out = []; for (const y of rows) for (let x = 0; x < w; x++) if (free(x, y)) out.push({ x, y }); return out.sort(() => r() - 0.5) }
     const heroAt = spots([h - 1, h - 2]).slice(0, heroes)
-    const board = { kind: hex ? 'hex' : 'square', w, h, walls, difficult, cover, height, stairs }
+    const board = { kind: hex ? 'hex' : 'square', w, h, walls, difficult, cover, height, stairs, water, ...(act?.look ? { theme: act.look } : {}), ...(act?.built ? { built: true } : {}) }
     const b = makeBoard(board)
     // foes: the big ones first, each where its whole body fits (Large 2×2, Huge 3×3…), in the far rows
     const taken = new Set(heroAt.map(key))
@@ -378,6 +447,28 @@ export function battleMap(run, node, theme, count, heroes, sizes = []) {
   return { board: { kind: 'square', w: 8, h: 11 }, heroAt, foeAt }
 }
 
+/** n dice for every NdM in an expression, times mul (at least one die each). */
+const scaleDice = (expr, mul) => String(expr).replace(/(\d+)d(\d+)/g, (m, n, d) => `${Math.max(1, Math.round(+n * mul))}d${d}`)
+/**
+ * A creature scaled to f (its share of the fight's budget / its XP): HP × f^0.75 (0.4–3), damage dice × f^0.5
+ * (0.45–1.6), to hit and save DCs ± log2 f (−4…+3). Our rule for run bosses; never applied outside runs.
+ */
+export function scaleFoe(u, f) {
+  if (!f || Math.abs(f - 1) < 0.05) return u
+  const hpMul = Math.min(3, Math.max(0.4, Math.pow(f, 0.75))), dMul = Math.min(1.6, Math.max(0.45, Math.pow(f, 0.5)))
+  const step = Math.max(-4, Math.min(3, Math.round(Math.log2(f) * 1.2)))
+  u.hp = u.maxHp = Math.max(1, Math.round(u.maxHp * hpMul))
+  u.attacks = u.attacks.map((a) => ({ ...a, toHit: a.toHit + step, damage: scaleDice(a.damage, dMul) }))
+  for (const k of ['breath', 'web']) if (u[k]) u[k] = { ...u[k], dc: (u[k].dc || 10) + step, ...(u[k].dice ? { dice: scaleDice(u[k].dice, dMul) } : {}) }
+  if (u.boss) {
+    const L = u.boss.legendary
+    if (L) for (const k of ['sweep', 'glare']) L[k] = { ...L[k], dc: L[k].dc + step, dice: scaleDice(L[k].dice, dMul) }
+    if (u.boss.lair) u.boss.lair = { ...u.boss.lair, dc: u.boss.lair.dc + step, dice: scaleDice(u.boss.lair.dice, dMul) }
+  }
+  u.scaled = Math.round(f * 100) / 100
+  return u
+}
+
 /** After a fight: HP and spent uses carry over; XP shared; fallen heroes stand with 1 HP. Returns the new run. */
 export function afterFight(run, final, { unitOf, xp }) {
   const n = clone(run)
@@ -395,8 +486,16 @@ export function afterFight(run, final, { unitOf, xp }) {
   if (Array.isArray(final.bag)) n.bag = clone(final.bag)
   n.done.push(n.at)
   const node = n.map.nodes[n.at]
-  if (node.kind === 'boss') n.over = 'won'
-  else n.loot = [...(n.loot || []), ...rollLoot(n, node)]
+  if (node.kind === 'boss') {
+    const act = actOf(node.stage)
+    n.acts = [...new Set([...(n.acts || []), act.n])]
+    if (act.boss.final) n.over = 'won'
+    else {
+      for (const m of n.party) { m.hp = null; m.used = {} } // the act is done: a long rest
+      n.loot = [...(n.loot || []), ...rollLoot(n, node), { kind: 'potion', potion: { id: 'potion-greater', name: 'Potion of Greater Healing', dice: '4d4+4' } }]
+      n.actDone = act.n
+    }
+  } else n.loot = [...(n.loot || []), ...rollLoot(n, node)]
   return n
 }
 
@@ -423,16 +522,20 @@ export function startRunFight(run, node, { seed = run.seed + hashId(node.id) + 3
     return u
   })
   const count = {}
-  const label = (c) => (c.boss ? `${monsterById(c.monster).name} (boss)` : monsterById(c.monster).name)
+  const label = (c) => (c.boss ? enc.boss?.name || `${monsterById(c.monster).name} (boss)` : monsterById(c.monster).name)
   enc.creatures.forEach((c, i) => {
     const mon = monsterById(c.monster)
     const name = label(c)
     count[name] = (count[name] || 0) + 1
     const many = enc.creatures.filter((x) => label(x) === name).length > 1
     const u = monsterUnit(mon, { id: `${mon.id}-${i + 1}`, name: `${name}${many ? ` ${count[name]}` : ''}`, pos: m.foeAt[i] })
+    if (c.boss && enc.boss) u.boss = clone({ title: enc.boss.title, final: !!enc.boss.final, phase2: enc.boss.phase2, legendary: enc.boss.legendary ? { ...enc.boss.legendary, left: enc.boss.legendary.max } : undefined, lair: enc.boss.lair })
+    if (c.scale) scaleFoe(u, c.scale)
+    if (u.boss?.phase2?.temp) u.boss.phase2.temp = Math.round(u.maxHp * u.boss.phase2.temp)
     units.push({ ...u, look: { kind: mon.id }, xp: mon.xp })
   })
   const state = newFight({ board: makeBoard(m.board), units, seed })
+  if (enc.boss) state.boss = { act: enc.act, name: enc.boss.name, title: enc.boss.title, final: !!enc.boss.final }
   state.bag = clone(run.bag || []) // potions: a bonus action to drink (or give to a friend next to you)
   return { state, encounter: enc, map: m }
 }
@@ -442,6 +545,11 @@ export const unitOf = (state, i) => state.units[i ? `hero-${i + 1}` : 'hero']
 // ---- levels ----
 /** Training runs give triple XP (our rule for the mode: a level every 2–3 fights). */
 export const XP_MULT = 3
+/**
+ * The 30-stage run (2026-12-03): a hero gains about a level every two fights, so the party meets the act bosses near
+ * levels 3, 5, 7, 9 and 11. The multiplier grows with the level as the SRD steps get longer (never below XP_MULT).
+ */
+export const xpMultFor = (level) => Math.min(16, Math.max(XP_MULT, ((XP_AT[level + 1] || 1e9) - XP_AT[level]) / (1.4 * budgetFor(level))))
 /** Total XP to reach each level (SRD 5.2 character advancement). */
 export const XP_AT = [0, 0, 300, 900, 2700, 6500, 14000, 23000, 34000, 48000, 64000, 85000, 100000, 120000, 140000, 165000, 195000, 225000, 265000, 305000, 355000]
 

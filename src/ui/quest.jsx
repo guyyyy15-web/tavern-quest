@@ -231,6 +231,9 @@ function describe(e, s) {
   if (e.t === 'cond') return `${n(e.id)} · ${e.ability} save ${e.total} vs DC ${e.dc}: ${e.saved ? 'resisted' : `${e.cond} till its next turn`}`
   if (e.t === 'paralyzed') return `${n(e.id)} is paralyzed: no turn`
   if (e.t === 'prone') return `${n(e.id)} is knocked prone`
+  if (e.t === 'phase') return `${n(e.id)} is bloodied! ${e.say}`.trim()
+  if (e.t === 'legendary') return `${n(e.id)}: ${e.name} (legendary)`
+  if (e.t === 'lair') return `The lair: ${e.name}!`
   if (e.t === 'stand') return `${n(e.id)} stands up (half speed)`
   if (e.t === 'exposed') return `${n(e.id)} is exposed: next attack has advantage`
   if (e.t === 'drained') return `${n(e.id)}: max HP −${e.amount}`
@@ -581,6 +584,32 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
           await wait(480)
         }
         pop(e.id, e.name, 'spell')
+      } else if (e.t === 'phase') {
+        // half HP: the boss roars, help steps out next to it
+        const A = at(e.id)
+        feel('roar'); if (!fast) spawn({ kind: 'sunburst', at: A.foot, k: A.k * 1.4, dur: 700 })
+        pop(e.id, 'Bloodied!', 'hit')
+        if (e.temp) show(e.id, { temp: e.temp })
+        await wait(fast ? 150 : 520)
+        for (const x of e.summoned || []) {
+          const u = final?.units?.[x.id]
+          if (!u) continue
+          show(x.id, { ...u, hp: u.maxHp, pos: x.pos })
+          if (!fast) { const B = at(x.id); spawn({ kind: 'puff', at: B.foot, k: B.k, dur: 520 }) }
+          pop(x.id, 'Joins the fight!', 'spell')
+          await wait(fast ? 80 : 300)
+        }
+      } else if (e.t === 'legendary') {
+        const A = at(e.id)
+        feel(/fire|cinder/i.test(e.name) ? 'fire' : 'swing')
+        pop(e.id, e.name, 'spell')
+        if (!fast) for (const id of e.who) { const T = at(id); spawn({ kind: /fire|cinder/i.test(e.name) ? 'fire' : 'slash', from: A.chest, to: T.chest, at: T.chest, k: T.k, dur: 380 }) }
+        await wait(fast ? 120 : 420)
+      } else if (e.t === 'lair') {
+        feel('fire')
+        if (!fast) { spawn({ kind: 'area', cells: e.cells.map((c) => v.tile(c)), color: '#ff5a1a', dur: 1000 }); await wait(420) }
+        if (e.id && sh.units[e.id]) pop(e.id, e.name, 'spell')
+        await wait(fast ? 80 : 200)
       } else if (e.t === 'web') {
         const A = at(e.id), T = at(e.target)
         feel('web')
@@ -959,7 +988,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
         {v.faces(cell).map((f, i) => <polygon key={i} className={`cliff${f.front ? ' front' : ''}${f.edge && z <= 0 ? ' slab' : ''}${s.board.built && z > 0 ? ' wall' : ''}`} points={pts(f.p)} />)}
         <polygon className="ground-cell" points={pts(T)} fill={roof ? (z >= 3 ? '#8a6a48' : '#9a7650') : groundFill(kind, cell, s.board.theme)} />
         {z > 0 && <polygon className="raised" points={pts(T)} style={{ opacity: Math.min(0.24, z * 0.08) }} />}
-        <g className="marks"><GroundMarks v={v} c={cell} kind={roof ? 'bridge' : cave && (kind === 'grass' || kind === 'tree') ? 'stone' : kind} north={north} across={kind === 'bridge' && (isWater(s.board, up) || isWater(s.board, down))} /></g>
+        <g className={`marks${s.board.theme === 'lair' ? ' lava' : ''}`}><GroundMarks v={v} c={cell} kind={roof ? 'bridge' : cave && (kind === 'grass' || kind === 'tree') ? 'stone' : kind} north={north} across={kind === 'bridge' && (isWater(s.board, up) || isWater(s.board, down))} /></g>
       </>
     )
     if (xray) return <g key={`x${k}`}>{body}</g>
@@ -974,7 +1003,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
     )
   }
   // the things standing on a cell: a tree, a log, brambles, bridge rails
-  const cave = s.board.theme === 'cave'
+  const cave = ['cave', 'crypt', 'lair'].includes(s.board.theme) // stone floors: rocks for trees, rubble or webs for brambles
   const drawProps = (cell, pre = '') => {
     const k = key(cell), kind = kindOf(s.board, cell, bridge), m = v.mid(cell), sc = v.scale(cell)
     const out = []
@@ -1038,7 +1067,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
   const probe = terrainAt && (() => {
     const z = lvl(terrainAt)
     const k0 = isCover(s.board, terrainAt) ? (s.board.built ? 'crate' : 'log') : s.board.built && z > 0 && !isStairs(s.board, terrainAt) ? 'roof' : kindOf(s.board, terrainAt, bridge)
-    const kind = cave ? ({ tree: 'rock', brambles: 'webs', grass: 'stone' }[k0] || k0) : k0
+    const kind = cave ? ({ tree: 'rock', brambles: 'webs', grass: 'stone', ...(s.board.theme === 'lair' ? { water: 'lava' } : {}) }[k0] || k0) : k0
     const who = unitsShown.find((u) => same(u.pos, terrainAt))
     return `${where(terrainAt)} · ${TERRAIN[kind].name}: ${TERRAIN[kind].what}${z ? ` · ▲ ${z * 5} ft${isStairs(s.board, terrainAt) ? '' : ' (climb +5 ft a level)'}` : ''}${who ? ` · ${who.name}` : ''}`
   })()
@@ -1157,6 +1186,13 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
         <button className="icon-btn motion-btn" onClick={() => { const v2 = !sound; setSound(v2); setSounds(v2) }} aria-pressed={sound} aria-label={sound ? 'Sounds on. Tap to mute' : 'Sounds off. Tap to turn on'}>{sound ? '🔊' : '🔇'}</button>
         <button className="icon-btn motion-btn" onClick={() => { const v = !fast; setFast(v); setSetting('motion', v ? 'fast' : 'full') }} aria-pressed={fast} aria-label={fast ? 'Animations: fast. Tap for full' : 'Animations: full. Tap for fast'}>{fast ? '⏩' : '▶'}</button>
         <button className="icon-btn" onClick={() => setHelpOpen(true)} aria-label="How to play">?</button>
+        {(() => { const b = Object.values(V.units).find((u) => u.boss && !u.gone); if (!b) return null; const pct = Math.max(0, Math.min(100, (100 * b.hp) / b.maxHp)); return (
+          <div className={`boss-bar${b.boss.final ? ' final' : ''}${b.boss.phase2?.done ? ' bloodied' : ''}`} role="group" aria-label={`${b.boss.title || b.name}: ${b.hp} of ${b.maxHp} HP${b.boss.phase2?.done ? ', bloodied' : ''}${b.boss.legendary ? `, ${b.boss.legendary.left} legendary actions left` : ''}`}>
+            <span className="boss-name">{b.name}</span>
+            <span className="boss-hp" aria-hidden><i style={{ width: `${pct}%` }} /><b className="boss-half" /></span>
+            {b.boss.legendary && <span className="boss-leg" aria-hidden>{Array.from({ length: b.boss.legendary.max }, (_, i) => <i key={i} className={i < b.boss.legendary.left ? 'on' : ''} />)}</span>}
+          </div>
+        ) })()}
       </header>
 
       {live && <p className={`live-bar${live.status === 'open' ? '' : ' off'}`} role="status" aria-label="Who is connected"><span className="live-dot" aria-hidden />{live.status === 'open' ? 'Live' : live.status === 'ended' ? 'Ended' : 'Reconnecting…'}{!s.over && !ended && (() => { const sec = Math.floor((Date.now() - turnAt) / 1000); return <span className={`turn-clock${sec >= 90 ? ' slow' : ''}`} aria-label={`This turn: ${sec} seconds`}> ⏱ {Math.floor(sec / 60)}:{String(sec % 60).padStart(2, '0')}</span> })()} · {[...players(s).filter((u) => u.charId && live.online.has(u.charId)).map((u) => u.name), ...(live.info?.role === 'dm' ? ['you (DM)'] : [])].join(', ') || 'just you'}

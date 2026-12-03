@@ -622,6 +622,7 @@ function startTurn(s, events) {
     if (o.halfSpeed === u.id) o.halfSpeed = null
     if (o.sapped?.by === u.id) o.sapped = null // Sap: until the start of the attacker's next turn
   }
+  if (u.boss?.legendary) u.boss.legendary.left = u.boss.legendary.max
   events.push({ t: 'turn', id: u.id, round: s.round })
   for (const h of foes(s, u)) if (h.hidden && sightBetween(s.board, cellsOf(s, u), cellsOf(s, h)) && !coverBetween(s.board, cellsOf(s, u), cellsOf(s, h)) && passive(u) >= h.hidden.total) { h.hidden = null; events.push({ t: 'seen', id: h.id, by: u.id }) }
   // Prone: standing up costs half the speed. Restrained (a web): no moving. Paralyzed: no moving, no actions.
@@ -919,6 +920,7 @@ function hurt(s, t, dmg, by, { face, events }, info = {}) {
     checkOver(s, events)
     return
   }
+  if (t.boss?.phase2 && !t.boss.phase2.done && t.hp <= t.maxHp / 2) bossPhase(s, t, events)
   if (t.conc) {
     const dc = Math.min(30, Math.max(10, Math.floor(dmg / 2)))
     const sv = saveRoll(t, 'CON', face)
@@ -927,6 +929,80 @@ function hurt(s, t, dmg, by, { face, events }, info = {}) {
   }
   if (t.beast && t.side === 'enemy' && t.hp <= t.maxHp / 4 && !t.fleeing) { t.fleeing = true; events.push({ t: 'flee', id: t.id }) }
 }
+// ---- bosses (training run, 2026-12-03; our own rules, numbers set by run-core's ACTS) ----
+// u.boss = { title, final, phase2: { summon: [monster ids], hit, dmg, temp, recharge, say, done },
+//            legendary: { max, left, sweep: { name, save, dc, dice, type, prone, reach }, glare: { …, range } },
+//            lair: { name, save, dc, dice, type, count } }
+/** Half HP: the boss's second phase (once): help arrives next to it, it hits harder, temp HP, its breath back. */
+function bossPhase(s, t, events) {
+  const p = t.boss.phase2
+  p.done = true
+  if (p.hit || p.dmg) t.attacks = t.attacks.map((a) => ({ ...a, toHit: a.toHit + (p.hit || 0), damage: p.dmg ? `${a.damage}+${p.dmg}` : a.damage }))
+  if (p.temp) t.temp = Math.max(t.temp || 0, p.temp)
+  if (p.recharge) for (const k of ['breath', 'web']) if (t[k]) t[k].ready = true
+  const ids = []
+  ;(p.summon || []).forEach((mid, i) => {
+    const m = MONSTER_BY_ID?.(mid)
+    const id = `${mid}-help${i + 1}`
+    if (!m || s.units[id]) return
+    const v = monsterUnit(m, { id, name: `${m.name} (help)`, pos: t.pos })
+    v.pos = freeSpotNear(s, v, t.pos)
+    s.units[id] = { ...v, look: { kind: m.id }, xp: m.xp, roll: 0, ft: 0, action: false, bonus: false, reaction: true, fleeing: false, summoned: true }
+    ids.push(id)
+  })
+  // they act right after the boss
+  const at = s.order.indexOf(t.id)
+  s.order.splice(at + 1, 0, ...ids)
+  if (at < s.turn) s.turn += ids.length
+  events.push({ t: 'phase', id: t.id, say: p.say || '', hit: p.hit || 0, dmg: p.dmg || 0, temp: p.temp || 0, summoned: ids.map((id) => ({ id, name: s.units[id].name, pos: s.units[id].pos, monster: s.units[id].monster })) })
+}
+/** One boss save effect on some heroes: one roll for all, half on a save, maybe Prone. */
+function bossBlast(s, b, who, what, ctx, tag) {
+  const r = rollDice(what.dice, { rng: ctx.rnd, faces: take(ctx.q, what.dice) })
+  for (const v of who) {
+    if (!alive(v)) continue
+    const sv = saveVs(v, what.save, what.dc, ctx.face, { events: ctx.events })
+    const dmg = sv.saved ? Math.floor(r.total / 2) : r.total
+    ctx.events.push({ t: 'save', id: v.id, by: b.id, spell: what.name, ability: what.save, ...sv, dc: what.dc, saved: sv.saved, damage: dmg, type: what.type, area: who.length > 1, [tag]: true })
+    if (dmg > 0) hurt(s, v, dmg, b, ctx, { type: what.type })
+    if (!sv.saved && what.prone && alive(v) && !v.prone) { v.prone = true; ctx.events.push({ t: 'prone', id: v.id, by: b.id }) }
+  }
+  checkOver(s, ctx.events)
+}
+/** After a hero's turn: a boss with legendary actions left uses one (a sweep at heroes in reach, else a spit at the nearest one it sees). */
+function legendaryAfter(s, ended, ctx) {
+  if (s.over || isAI(ended)) return
+  for (const b of Object.values(s.units)) {
+    const L = b.boss?.legendary
+    if (!L || !(L.left > 0) || !alive(b) || b.side === ended.side || b.paralyzed || b.stunned || b.incap || b.unconscious || b.banished || b.turned) continue
+    const them = foes(s, b)
+    const near = them.filter((v) => gap(s, b, v) * FT <= (L.sweep.reach || 10))
+    const seen = them.filter((v) => gap(s, b, v) * FT <= (L.glare.range || 60) && sightBetween(s.board, cellsOf(s, b), cellsOf(s, v))).sort((x, y) => gap(s, b, x) - gap(s, b, y) || x.hp - y.hp)
+    const what = near.length ? L.sweep : seen.length ? L.glare : null
+    if (!what) continue
+    L.left--
+    const who = near.length ? near : [seen[0]]
+    ctx.events.push({ t: 'legendary', id: b.id, name: what.name, who: who.map((v) => v.id), left: L.left })
+    bossBlast(s, b, who, what, ctx, 'legendary')
+    return
+  }
+}
+/** A new round: each boss with a lair makes it erupt under some heroes (each one's square and the squares around it). */
+function lairActions(s, ctx) {
+  for (const b of Object.values(s.units)) {
+    const L = b.boss?.lair
+    if (!L || !alive(b) || s.over) continue
+    const them = foes(s, b)
+    if (!them.length) continue
+    const picks = [...them].sort((x, y) => x.id.localeCompare(y.id)).map((v) => ({ v, k: ctx.rnd() })).sort((x, y) => x.k - y.k).slice(0, L.count || 1).map((x) => x.v)
+    const area = new Map()
+    for (const v of picks) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const c = { x: v.pos.x + dx, y: v.pos.y + dy }; if (inBounds(s.board, c)) area.set(key(c), c) }
+    const caught = Object.values(s.units).filter((v) => alive(v) && v.side !== b.side && cellsOf(s, v).some((c) => area.has(key(c))))
+    ctx.events.push({ t: 'lair', id: b.id, name: L.name, cells: [...area.values()], who: caught.map((v) => v.id) })
+    bossBlast(s, b, caught, L, ctx, 'lair')
+  }
+}
+
 function endConcentration(s, u, events) {
   const was = u.conc
   u.conc = null
@@ -1506,12 +1582,13 @@ function applyIntent(prev, intent) {
     if (u.paralyzed && !(u.conds || []).some((c) => c.id === 'paralyzed')) { u.paralyzed = false; events.push({ t: 'unparalyzed', id: u.id }) } // a ghoul's claw: until the end of its next turn
     if (u.mocked) u.mocked = false // Vicious Mockery: only until the end of its next turn
     for (const o of Object.values(s.units)) if (o.marked?.by === u.id && o.marked.until === 'end') { if (o.marked.age >= 1) o.marked = false; else o.marked.age = 1 }
+    legendaryAfter(s, u, ctx)
     // the next one to act; a dying hero's turn is only its death save (startTurn rolls it), then the turn moves on
     let guard = s.order.length * 3
     do {
       do {
         s.turn = (s.turn + 1) % s.order.length
-        if (s.turn === 0) s.round++
+        if (s.turn === 0) { s.round++; lairActions(s, ctx) }
       } while (!takesTurn(current(s)) && guard-- > 0)
       startTurn(s, events)
     } while ((current(s).dying || current(s).hp <= 0) && !s.over && guard-- > 0)
