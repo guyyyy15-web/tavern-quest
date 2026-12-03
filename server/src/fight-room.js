@@ -9,7 +9,7 @@
 // Pings are answered by Cloudflare without waking the room (setWebSocketAutoResponse), so an open tab neither costs
 // anything nor keeps a room alive.
 import { DurableObject } from 'cloudflare:workers'
-import { openRoom, handle, tick } from '../../src/live-core.js'
+import { openRoom, handle, tick, resume } from '../../src/live-core.js'
 import { dmEdit } from '../../src/forge-core.js'
 import { useBestiary } from '../../src/rules-core.js'
 import { monsterById } from '../../src/content/monsters.js'
@@ -130,6 +130,7 @@ export class FightRoom extends DurableObject {
     const a = ws.deserializeAttachment() || {}
     if (msg.t === 'ping') { ws.send('{"t":"pong"}'); return } // (normally answered at the edge, see the constructor)
     if (!(await this.load())) { ws.send(JSON.stringify({ t: 'closed', why: 'ended' })); return }
+    this.room.dmHere = this.dmOnline() // the DM's creatures are the computer's while no DM is connected
     const res = handle(this.room, a.who || {}, msg, { online: this.online(), now: Date.now(), edit: dmEdit })
     this.room.lastAt = Date.now() // a phone did something: the room isn't idle
     if (msg.t !== 'hello' || res.out.length > 1) await this.save()
@@ -141,6 +142,7 @@ export class FightRoom extends DurableObject {
     if (!(await this.load())) { await this.ctx.storage.deleteAll(); return } // nothing left: clear stray tickets
     const now = Date.now()
     if (this.room.pending && now >= this.room.pending.until) {
+      this.room.dmHere = this.dmOnline()
       const res = tick(this.room, { online: this.online(), now })
       if (res.out.length) { this.room.lastAt = now; await this.save(); this.send(null, res.out) }
     }
@@ -149,6 +151,14 @@ export class FightRoom extends DurableObject {
     await this.schedule()
   }
 
-  async webSocketClose(ws) { this.presence(ws) }
+  async webSocketClose(ws) {
+    this.presence(ws)
+    // the DM left on a creature's turn: the computer plays on (and until the DM is back)
+    if (!(await this.load())) return
+    this.room.dmHere = this.dmOnline(ws)
+    if (this.room.dmHere) return
+    const res = resume(this.room, { online: this.online(ws), now: Date.now() })
+    if (res.out.length) { await this.save(); this.send(null, res.out); await this.schedule() }
+  }
   async webSocketError(ws) { this.presence(ws) }
 }

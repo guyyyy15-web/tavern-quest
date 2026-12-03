@@ -83,6 +83,17 @@ const call = async (p, { method = 'GET', k, owner, body } = {}) => {
     b2.ws.close()
     await sleep(9000)
     ok(!(await status()).open, 'then idle again: closed')
+    // 4. the DM plays the creatures (the default) but isn't connected: the fight doesn't freeze, the computer plays them
+    await call(`/rooms/${room.id}/live`, { method: 'POST', k: g.dmKey, body: { state: fight() } })
+    const c = await connect()
+    c.ws.send('{"t":"hello"}')
+    await sleep(1500)
+    for (let i = 0; i < 3; i++) { c.ws.send(JSON.stringify({ t: 'intent', intent: { t: 'end' } })); await sleep(1000) }
+    const goblinActed = c.got.some((m) => m.t === 'events' && m.events.some((e) => e.t === 'turn' && /goblin/.test(e.id)))
+    const backToAria = c.got.filter((m) => m.t === 'events' && m.events.some((e) => e.t === 'turn' && e.id === 'hero')).length
+    ok(goblinActed && backToAria >= 1, `no DM connected: the goblin's turns are played (${goblinActed}, Aria's turns again: ${backToAria})`)
+    c.ws.close()
+    await call(`/rooms/${room.id}/live`, { method: 'DELETE', k: g.dmKey })
   } catch (e) { ok(false, e.stack || e.message) } finally { stop() }
   console.log(fails ? `\n${fails} failed` : '\nlive idle: all passed'); process.exit(fails ? 1 : 0)
 })()
