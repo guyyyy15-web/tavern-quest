@@ -1225,7 +1225,8 @@ button.fight-banner { flex-direction: row; align-items: center; min-height: 48px
 .spell-go .tag { margin-right: auto; font-size: .72rem; padding: 2px 6px; border-radius: 6px; background: rgba(255,255,255,.07); display: inline-flex; gap: 4px; align-items: center; }
 .spell-go .tag + .tag { margin-right: auto; margin-left: 0; }
 .spell-go .dm-tag { background: rgba(246,215,122,.16); color: #f6d77a; }
-.slot-seg button { min-width: 40px; min-height: 36px; }
+.slot-seg button, .form-seg button { min-width: 40px; min-height: 36px; }
+.form-seg { flex-wrap: wrap; }
 .btn.small { min-height: 36px; padding: 4px 14px; }
 .pick-bar .btn.ghost + .btn.ghost { margin-left: 4px; }
 

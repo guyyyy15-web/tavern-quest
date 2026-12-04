@@ -185,7 +185,7 @@ export function RunView({ chars, throwOn, onBack }) {
         id: 'run', n: node.stage, title: k === 'boss' ? actOf(node.stage).boss.title : `Stage ${node.stage} · ${KIND[k].name}`, blurb: '', teaches: [], heroes: r.party.map(() => ({})),
         tips: r.done.length ? [] : [{ when: 'start', text: 'Win for XP. Damage stays: a win gives back half your HP, a camp all of it.' }],
         starRules: ['Win', 'Nobody fell', '5 rounds or fewer'],
-        stars: (s) => (s.over !== 'win' ? 0 : 1 + (Object.values(s.units).filter((u) => u.side === 'hero' && !u.ai).every((u) => !u.fell) ? 1 : 0) + (s.round <= 5 ? 1 : 0)),
+        stars: (s) => (s.over !== 'win' ? 0 : 1 + (Object.values(s.units).filter((u) => u.side === 'hero' && !u.ai && !u.summon).every((u) => !u.fell) ? 1 : 0) + (s.round <= 5 ? 1 : 0)),
         theme: encounter.theme,
       },
     })

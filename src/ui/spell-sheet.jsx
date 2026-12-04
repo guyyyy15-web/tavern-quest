@@ -30,6 +30,7 @@ export const slotChoices = (u, sp) => (sp.level > 0 ? Object.entries(u.slotsBy |
 
 export function SpellSheet({ u, myTurn, dm, onCast, onClose }) {
   const [pick, setPick] = useState({}) // spell id → chosen slot level
+  const [forms, setForms] = useState({}) // spell id → a summon's form
   const list = u.spells || []
   const levels = [...new Set(list.map((x) => x.level))].sort((a, b) => a - b)
   const slots = Object.entries(u.slotsBy || {}).filter(([, n]) => n > 0)
@@ -65,8 +66,13 @@ export function SpellSheet({ u, myTurn, dm, onCast, onClose }) {
                         {choices.map((c) => <button key={c} role="radio" aria-checked={c === at} aria-pressed={c === at} onClick={() => setPick({ ...pick, [sp.id]: c })}>L{c}</button>)}
                       </span>
                     )}
+                    {!why && sp.forms && (
+                      <span className="seg form-seg" role="radiogroup" aria-label={`Form for ${title(sp.id)}`}>
+                        {sp.forms.map((fm) => <button key={fm} role="radio" aria-checked={(forms[sp.id] || sp.forms[0]) === fm} aria-pressed={(forms[sp.id] || sp.forms[0]) === fm} onClick={() => setForms({ ...forms, [sp.id]: fm })}>{fm[0].toUpperCase() + fm.slice(1)}</button>)}
+                      </span>
+                    )}
                     {why ? <small className="muted">{why}</small>
-                      : <button className="btn primary small" onClick={() => onCast(sp, sp.level > 0 && !(sp.uses > 0) && !again ? at : null)}>{again ? 'Again' : 'Cast'}{!again && sp.level > 0 && at > sp.level ? ` at L${at}` : ''}</button>}
+                      : <button className="btn primary small" onClick={() => onCast(sp, sp.level > 0 && !(sp.uses > 0) && !again ? at : null, sp.forms ? forms[sp.id] || sp.forms[0] : null)}>{again ? 'Again' : 'Cast'}{!again && sp.level > 0 && at > sp.level ? ` at L${at}` : ''}</button>}
                   </div>
                 </li>
               )

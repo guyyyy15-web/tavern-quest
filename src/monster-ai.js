@@ -62,6 +62,20 @@ function heroSpells(s, u) {
       if (h) return { t: 'cast', id: u.id, spell: again.id, at: h.pos }
     }
   }
+  // a summon (Giant Insect, Animate Objects, Summon Dragon) when not concentrating: on a free spot toward the nearest foe
+  const sum = !u.conc && u.action && u.spells.filter((x) => x.kind === 'summon' && ok(x)).sort((a, b) => b.level - a.level)[0]
+  if (sum && foes(s, u).length) {
+    const h = foes(s, u).sort((a, b) => gap(s, u, a) - gap(s, u, b))[0], others = new Set(Object.values(s.units).filter((x) => alive(x)).flatMap((x) => cellsOf(s, x).map(key)))
+    const n = sum.range / FT
+    let pick = null, pv = Infinity
+    for (let y = u.pos.y - n; y <= u.pos.y + n; y++) for (let x = u.pos.x - n; x <= u.pos.x + n; x++) {
+      const c = { x, y }
+      if (!inBounds(s.board, c) || !fits(s.board, c, 2, others) || !seePoint(s.board, cellsOf(s, u), c) || cellDistance(s.board, cellsOf(s, u), [c]) * FT > sum.range) continue
+      const v = cellDistance(s.board, [c], cellsOf(s, h))
+      if (v < pv) { pv = v; pick = c }
+    }
+    if (pick) return { t: 'cast', id: u.id, spell: sum.id, at: pick, form: sum.forms?.[0] }
+  }
   // Spiritual Weapon early: a bonus action
   const sw = u.spells.find((x) => x.id === 'spiritual-weapon')
   if (sw && !u.conc && ok(sw)) { const t = spellTargets(s, u, sw)[0]; if (t) return { t: 'cast', id: u.id, spell: sw.id, target: t } }
@@ -144,6 +158,8 @@ export function nextIntent(s) {
   if (u.restrained && u.action) return { t: 'break', id: u.id }
   const caught = friends(s, u).find((f) => f.restrained && gap(s, u, f) <= 1)
   if (caught && u.action && !nextToFoe) return { t: 'break', id: u.id, target: caught.id }
+  // a giant centipede's Venomous Spew (bonus action): a foe within 10 ft that isn't Poisoned yet
+  if (u.spew && u.bonus) { const h = foes(s, u).find((x) => gap(s, u, x) * FT <= u.spew.range && !x.poisoned && sightBetween(s.board, cellsOf(s, u), cellsOf(s, x))); if (h) return { t: 'spew', id: u.id, target: h.id } }
   // a breath weapon: the direction that catches the most foes (and fewest friends)
   if (u.breath?.ready && u.action) {
     let pick = null, pv = 0

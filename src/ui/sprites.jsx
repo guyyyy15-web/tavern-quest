@@ -260,6 +260,11 @@ const MONSTERS = {
   magmin: human({ s: '#e07a2a', S: '#a8401c', h: '#ffd04a', E: '#fff1a8', a: '#a8401c', A: '#7a2a14', b: '#3a1c10', l: '#a8401c', f: '#3a1c10' }, { scale: 0.75, look: { head: 'wild' } }),
   'hell-hound': beast('#2c1c1c', '#7a2a1c', '#1a1010', '#ff7a2a', { scale: 1.15 }),
   salamander: { body: 'dragon', scale: 1.25, pal: { g: '#c0502a', G: '#f2a65a', h: '#a8401c', w: '#c0502a', E: '#fff1a8', n: INK, T: '#f4f1e8', t: '#c0502a', f: '#7a2a14', p: '#ffd04a', x: INK } },
+  // summons (step 7): the giant insects, a draconic spirit, an animated suit of armor
+  'giant-centipede': { body: 'spider', scale: 1.3, pal: { b: '#7a2e1c', B: '#d0733a', h: '#5a1f12', E: '#f2d04a', l: '#4a1c10', p: '#8fd06b', x: INK } },
+  'giant-wasp': { body: 'spider', scale: 1.3, pal: { b: '#2a2420', B: '#f2c22a', h: '#1f1a16', E: '#e0533f', l: '#2a2420', p: '#bfe3f2', x: INK } },
+  'draconic-spirit': { body: 'dragon', scale: 1.3, pal: { g: '#7a8fb8', G: '#d6e2f5', h: '#5f7398', w: '#9fb4dc', E: '#bff2ff', n: INK, T: '#f4f1e8', t: '#7a8fb8', f: '#4a5a7a', p: '#bff2ff', x: INK } },
+  'animated-object': human({ s: '#8e99a8', S: '#6b7584', h: '#4a5260', a: '#8e99a8', A: '#6b7584', b: '#7a5230', l: '#6b7584', f: '#3a3f48', m: '#b7c0cc' }, { scale: 0.95, look: { head: 'helmet' }, shield: true }),
   'young-red-dragon': { body: 'dragon', scale: 1.65, pal: { g: '#9a2a24', G: '#e8a040', h: '#7a1c18', w: '#5a1210', E: '#ffd04a', n: INK, T: '#f4f1e8', t: '#9a2a24', f: '#5a1210', p: '#ffd04a', x: INK } },
   'red-dragon-wyrmling': { body: 'dragon', scale: 1.45, pal: { g: '#a8322c', G: '#e0a040', h: '#8a2a24', w: '#6a1c18', E: '#f2d04a', n: INK, T: '#f4f1e8', t: '#a8322c', f: '#6a1c18', p: '#f2d04a', x: INK } },
 }

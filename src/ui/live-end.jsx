@@ -11,7 +11,7 @@ export function LiveEnd({ s, live, ended, chars, onSaveChar, onDmPatch, onExit }
   const [saved, setSaved] = useState({})
   const [err, setErr] = useState(null)
   const myChars = new Set(live.info?.chars || [])
-  const heroes = Object.values(s.units).filter((u) => u.side === 'hero' && !u.ai && u.charId)
+  const heroes = Object.values(s.units).filter((u) => u.side === 'hero' && !u.ai && !u.summon && u.charId)
   // what changed, worked out once from the sheets as they were when the fight ended (saving updates the sheet)
   const first = useRef({})
   const mine = heroes.filter((u) => myChars.has(u.charId)).map((u) => {

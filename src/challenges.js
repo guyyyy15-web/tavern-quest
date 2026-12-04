@@ -60,7 +60,7 @@ export function parseMap(rows, levels = null) {
   return out
 }
 
-const players = (s) => Object.values(s.units).filter((u) => u.side === 'hero' && !u.ai)
+const players = (s) => Object.values(s.units).filter((u) => u.side === 'hero' && !u.ai && !u.summon)
 
 export const CHALLENGES = [
   {

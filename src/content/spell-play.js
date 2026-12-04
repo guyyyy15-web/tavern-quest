@@ -270,3 +270,11 @@ Object.assign(SPELL_PLAY, {
   'hellish-rebuke': { kind: 'react', time: 'reaction', level: 1, range: 60, aim: 'self', note: 'When a foe you see hurts you: it makes a DEX save, 2d10 fire or half. Uses your reaction and a level 1 slot.' },
   'feather-fall': { kind: 'react', time: 'reaction', level: 1, range: 60, aim: 'self', note: 'When you or a friend within 60 ft falls: no falling damage. Uses your reaction and a level 1 slot.' },
 })
+
+// Step 7 (2026-12-04): summons with their own stat blocks (rules-core `summonBodies`, SRD 5.2.1): units on your side that
+// act right after you, scaled by the slot, gone at 0 HP or when your concentration ends. `forms`: picked in the spell sheet.
+Object.assign(SPELL_PLAY, {
+  'giant-insect': { kind: 'summon', summon: 'insect', forms: ['spider', 'centipede', 'wasp'], time: 'action', level: 4, range: 60, aim: 'square', conc: true, note: 'A Large insect fights for you, right after your turn (you play it). Spider: Web Bolt (Speed 0). Centipede: Venomous Spew (Poisoned). Wasp: flies. More AC, HP and attacks with a higher slot. The jab\'s 1d4 poison is counted with its piercing.' },
+  'animate-objects': { kind: 'summon', summon: 'object', forms: ['medium', 'large', 'huge'], time: 'action', level: 5, range: 120, aim: 'square', conc: true, note: 'Objects fight for you, right after your turn (you play them): as many Medium ones as your spellcasting modifier (Large count 2, Huge 3). Commanding them needs no bonus action here.' },
+  'summon-dragon': { kind: 'summon', summon: 'dragon', forms: ['fire', 'cold', 'lightning', 'acid', 'poison'], time: 'action', level: 5, range: 60, aim: 'square', conc: true, note: 'A Large draconic spirit flies in and fights right after your turn (you play it): Rend attacks and a 30-ft breath every turn of the type you pick. You resist that type too while it stays.' },
+})

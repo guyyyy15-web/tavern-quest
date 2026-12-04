@@ -33,7 +33,7 @@ enemy casters) and summons with their own stat blocks; quests together scaled to
    - A few can't change a board fight in a meaningful way (Wish, Time Stop, Plane Shift, Maze, Etherealness, Mislead…): each gets the nearest honest effect on the board, and the spell sheet says what it does here.
 6. **Enemy casters + Counterspell** (one round) — done 2026-12-04 (mage, archmage, lich, priest, acolyte, druid, cultist fanatic)
    - Spell lists for SRD casters (mage, priest, lich and new run casters), the AI casts them; heroes get Counterspell, Hellish Rebuke and Feather Fall as reactions (the same Ask / Always / Never prefs), and a mage can counterspell the heroes.
-7. **Summons with their own stat blocks** (one round)
+7. **Summons with their own stat blocks** (one round) — done 2026-12-04 (Giant Insect, Animate Objects, Summon Dragon; the other conjure spells of the SRD 5.2 are zones/auras, done in steps 4–5)
    - Animate Objects, Summon Dragon, Giant Insect, Conjure Fey and the other summons: units on the board in our own words, scaled by the slot, played by the caster's player (or the bot), gone when concentration ends.
 8. **Bigger maps that tell a story, and moving around them** (two rounds; Guy, 2026-12-04: "make the maps bigger, tell a story, more interesting and strategic")
    - Today: run maps are 8×11 squares and quest maps 10×10, all of the board on the screen at once. New sizes: about 16×20 for fights, up to 24×30 for an act's boss arena and the big quest maps.

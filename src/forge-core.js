@@ -129,7 +129,7 @@ export function dmEdit(prev, op) {
     events.push({ t: 'dm', id, text: `DM: ${s.units[id].name} joins the fight (last in the order).`, added: true })
   } else throw new Error('Unknown DM change')
   // the fight may be over now
-  const heroes = Object.values(s.units).filter((x) => x.side === 'hero' && !x.ai), foes = Object.values(s.units).filter((x) => x.side === 'enemy')
+  const heroes = Object.values(s.units).filter((x) => x.side === 'hero' && !x.ai && !x.summon), foes = Object.values(s.units).filter((x) => x.side === 'enemy')
   if (!s.over && foes.every((x) => !alive(x))) { s.over = 'win'; events.push({ t: 'over', result: 'win', round: s.round }) }
   else if (!s.over && heroes.every((x) => !alive(x))) { s.over = 'lose'; events.push({ t: 'over', result: 'lose', round: s.round }) }
   return { state: s, events }
