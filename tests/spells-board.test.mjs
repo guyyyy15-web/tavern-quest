@@ -50,9 +50,10 @@ test('a cleric 5 sees every fight spell she prepared, not Light', () => {
 })
 
 test('DM decides: the spell takes the action, a slot and concentration, and goes to the log', () => {
-  // the summons (step 7) are still DM decides: Giant Insect
+  // no spell is DM decides since step 7; the path stays (a book's spell, a DM's own): Giant Insect stands in for one
   const druid = (at) => unit({ classId: 'druid', level: 7, spells: { cantrips: ['produce-flame'], prepared: ['giant-insect', 'healing-word', 'entangle'] } }, at)
-  let s = fight([druid({ x: 1, y: 1 }), foe('g', { x: 4, y: 1 })])
+  const asDm = (st) => { const gi = st.units.hero.spells.find((x) => x.id === 'giant-insect'); gi.kind = 'dm'; delete gi.summon; return st }
+  let s = asDm(fight([druid({ x: 1, y: 1 }), foe('g', { x: 4, y: 1 })]))
   const before = { ...s.units.hero.slotsBy }
   assert.throws(() => apply(s, { t: 'cast', id: 'hero', spell: 'giant-insect', target: 'g', slot: 2 }), /level or higher/)
   const r = apply(s, { t: 'cast', id: 'hero', spell: 'giant-insect', target: 'g' })
@@ -68,7 +69,7 @@ test('DM decides: the spell takes the action, a slot and concentration, and goes
   const r2 = apply(s, { t: 'cast', id: 'hero', spell: 'entangle', at: { x: 4, y: 1 } })
   assert.ok(r2.events.some((x) => x.t === 'conc-end' && x.spell === 'giant-insect'))
   // out of range: 60 ft reaches 45 ft
-  const far = fight([druid({ x: 0, y: 0 }), foe('g', { x: 9, y: 9 })])
+  const far = asDm(fight([druid({ x: 0, y: 0 }), foe('g', { x: 9, y: 9 })]))
   far.units.g.pos = { x: 9, y: 9 }
   assert.doesNotThrow(() => apply(far, { t: 'cast', id: 'hero', spell: 'giant-insect', target: 'g' }))
 })

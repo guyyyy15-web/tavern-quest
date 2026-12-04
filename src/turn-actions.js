@@ -17,7 +17,7 @@ const can = (u, k) => (k === 'action' ? !!u.action : k === 'bonus' ? !!u.bonus :
  * choice before aiming): [{ id, label, patch, cost }]. `on`: a readied toggle (Stunning Strike).
  */
 export function turnActions(s, u) {
-  if (u?.dm) return creatureActions(u) // a creature the DM plays (live fights): its breath and web
+  if (u?.dm || u?.summon) return creatureActions(u) // a creature the DM plays (live fights) or a summon: its breath, web, spew
   if (!u || u.side !== 'hero') return []
   const out = []
   const add = (x) => {
@@ -85,7 +85,10 @@ export function metaOptions(u) {
 /** A creature's special moves for the DM who plays it: a breath weapon and a web (Recharge 5–6). */
 function creatureActions(u) {
   const out = []
-  if (u.breath) out.push({ id: 'breath', name: u.breath.name || 'Breath', icon: 'board.spark', group: 'class', cost: [{ k: 'action', n: 1 }], aim: 'foe-range', range: u.breath.cone || 15, note: `${u.breath.dice} ${u.breath.type}, ${u.breath.cone || 15}-ft cone`, intent: { t: 'breath' }, ok: !!(u.breath.ready && u.action), why: !u.breath.ready ? 'Not recharged (5–6)' : !u.action ? 'Action already used' : '' })
+  const br = u.breath
+  if (br?.every) out.push({ id: 'breath', name: br.name, icon: 'board.spark', group: 'class', cost: [], aim: 'foe-range', range: br.cone, note: `${br.dice} ${br.type}, ${br.cone}-ft cone, every turn with its attacks`, intent: { t: 'breath' }, ok: !!(br.ready && (u.action || (u.multiUsed || []).length)), why: !br.ready ? 'Already breathed this turn' : 'Action already used' })
+  else if (u.breath) out.push({ id: 'breath', name: u.breath.name || 'Breath', icon: 'board.spark', group: 'class', cost: [{ k: 'action', n: 1 }], aim: 'foe-range', range: u.breath.cone || 15, note: `${u.breath.dice} ${u.breath.type}, ${u.breath.cone || 15}-ft cone`, intent: { t: 'breath' }, ok: !!(u.breath.ready && u.action), why: !u.breath.ready ? 'Not recharged (5–6)' : !u.action ? 'Action already used' : '' })
   if (u.web) out.push({ id: 'web', name: 'Web', icon: 'board.grapple', group: 'class', cost: [{ k: 'action', n: 1 }], aim: 'foe-range', range: u.web.range || 30, note: `DEX ${u.web.dc} or Restrained`, intent: { t: 'web' }, ok: !!(u.web.ready && u.action), why: !u.web.ready ? 'Not recharged (5–6)' : !u.action ? 'Action already used' : '' })
+  if (u.spew) out.push({ id: 'spew', name: 'Venomous Spew', icon: 'board.spark', group: 'class', cost: [{ k: 'bonus', n: 1 }], aim: 'foe-range', range: u.spew.range, note: `CON ${u.spew.dc} or Poisoned`, intent: { t: 'spew' }, ok: !!u.bonus, why: u.bonus ? '' : 'Bonus action already used' })
   return out
 }

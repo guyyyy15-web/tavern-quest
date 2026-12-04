@@ -134,6 +134,7 @@ const OTHERWORLDLY = /aberration|celestial|elemental|fey|fiend|undead/
 export const isKind = (v, kind) => !v.type || String(v.type).includes(kind)
 export function addCond(s, v, c, events) {
   // Freedom of Movement: no magical Paralyzed or Restrained; Protection from Evil and Good: no charm or fear from otherworldly creatures
+  if (v.condImmune?.includes(c.id)) { events.push({ t: 'immune', id: v.id, cond: c.id, name: condName(c.id), spell: c.src }); return }
   if (v.freeMove && ['paralyzed', 'restrained'].includes(c.id)) { events.push({ t: 'immune', id: v.id, cond: c.id, name: condName(c.id), spell: c.src }); return }
   if (v.pfe && ['charmed', 'frightened', 'pacified', 'dominated'].includes(c.id) && OTHERWORLDLY.test(s.units[c.by]?.type || '')) { events.push({ t: 'immune', id: v.id, cond: c.id, name: condName(c.id), spell: c.src }); return }
   v.conds = [...(v.conds || []).filter((x) => !(x.id === c.id && x.src === c.src)), c]
@@ -302,6 +303,7 @@ function dropByConc(s, caster, events) {
   for (const z of (s.zones || []).filter(held)) events.push({ t: 'zone-end', id: caster.id, spell: z.spell, name: z.name, zone: z.id })
   if ((s.zones || []).some(held)) setZones(s, s.zones.filter((x) => !held(x)))
   if (caster.smiteSpell?.conc) caster.smiteSpell = null
+  for (const v of Object.values(s.units)) if (v.summon?.by === caster.id && !v.gone) { v.gone = true; events.push({ t: 'unsummon', id: v.id, by: caster.id, why: 'conc' }) }
   for (const v of Object.values(s.units)) {
     for (const c of [...(v.conds || [])]) if (c.by === caster.id && c.until === 'conc') dropCond(s, v, c, events, 'concentration')
     for (const b of [...(v.buffs || [])]) if (b.by === caster.id && b.conc) removeBuff(s, v, b, events)
@@ -661,6 +663,34 @@ export function monsterUnit(m, { id, name = m.name, pos, hp = m.hp, side = 'enem
     ...casterOf(m),
   }
 }
+// ---- summons with their own stat blocks (step 7, 2026-12-04): SRD 5.2.1 Giant Insect, Animated Object and Draconic Spirit ----
+export const SUMMON_FORMS = { insect: ['spider', 'centipede', 'wasp'], object: ['medium', 'large', 'huge'], dragon: ['fire', 'cold', 'lightning', 'acid', 'poison'] }
+const cap = (w) => w[0].toUpperCase() + w.slice(1)
+/** The creatures a summon spell makes (L = the slot's level), on the caster's side; a hero's are played by its player. */
+export function summonBodies(u, kind, L, form) {
+  const att = u.spellAttack ?? 0, dc = u.spellDC ?? 10, mod = Math.max(1, u.spellMod || 0), half = Math.floor(L / 2)
+  const base = { side: u.side, charId: u.charId, ai: u.side === 'hero' ? !!u.ai : true, init: u.init ?? 0, summon: { by: u.id, kind }, traits: [], spells: [] }
+  const multi = half > 1 ? { count: half } : undefined
+  if (kind === 'insect') {
+    const f = SUMMON_FORMS.insect.includes(form) ? form : 'spider'
+    const attacks = [{ id: 'a0', name: 'Poison Jab', toHit: att, damage: `1d6+1d4+${3 + L}`, type: 'piercing', reach: 10, melee: true }]
+    if (f === 'spider') attacks.push({ id: 'a1', name: 'Web Bolt', toHit: att, damage: `1d10+${3 + L}`, type: 'bludgeoning', reach: 5, melee: false, range: { normal: 60, long: 60 }, root: true })
+    return [{ ...base, name: `Giant ${cap(f)}`, look: { kind: `giant-${f === 'spider' ? 'spider' : f}` }, size: 2, ac: 11 + L, hp: 30 + 10 * (L - 4), speed: 40, glide: f === 'wasp' || undefined, type: 'beast', beast: true,
+      saves: { STR: 3, DEX: 1, CON: 2, INT: -3, WIS: 2, CHA: -4 }, attacks, multi, perAction: Math.max(1, half), spew: f === 'centipede' ? { dc, range: 10 } : undefined }]
+  }
+  if (kind === 'object') {
+    const f = SUMMON_FORMS.object.includes(form) ? form : 'medium'
+    const [size, hp, dmg, die, n] = { medium: [1, 10, '1d4+3', 4, mod], large: [2, 20, `2d6+${3 + mod}`, 6, Math.floor(mod / 2)], huge: [3, 40, `2d12+${3 + mod}`, 12, Math.floor(mod / 3)] }[f]
+    const slam = { id: 'a0', name: 'Slam', toHit: att, damage: L > 5 ? `${L - 5}d${die}+${dmg}` : dmg, type: 'force', reach: 5, melee: true }
+    return Array.from({ length: Math.max(1, n) }, (_, i) => ({ ...base, name: `Animated ${f === 'medium' ? 'Object' : cap(f) + ' Object'} ${i + 1}`, look: { kind: 'animated-object', size }, size, ac: 15, hp, speed: 30, type: 'construct',
+      saves: { STR: 3, DEX: 0, CON: 0, INT: -4, WIS: -4, CHA: -5 }, immune: ['poison', 'psychic'], condImmune: ['charmed', 'frightened', 'paralyzed', 'poisoned'], attacks: [{ ...slam }], perAction: 1 }))
+  }
+  const ty = SUMMON_FORMS.dragon.includes(form) ? form : 'fire'
+  return [{ ...base, name: 'Draconic Spirit', look: { kind: 'draconic-spirit' }, size: 2, ac: 14 + L, hp: 50 + 10 * (L - 5), speed: 60, glide: true, type: 'dragon',
+    saves: { STR: 4, DEX: 2, CON: 3, INT: 0, WIS: 2, CHA: 2 }, bResist: ['acid', 'cold', 'fire', 'lightning', 'poison'], condImmune: ['charmed', 'frightened', 'poisoned'],
+    attacks: [{ id: 'a0', name: 'Rend', toHit: att, damage: `1d6+${4 + L}`, type: 'piercing', reach: 10, melee: true }], multi, perAction: Math.max(1, half),
+    breath: { name: 'Breath Weapon', cone: 30, save: 'DEX', dc, dice: '2d6', type: ty, ready: true, every: true }, shareResist: ty }]
+}
 /** A caster's spells on the board (caster-spells.js): at will, n a fight, a shared pool, Protective Magic. */
 function casterOf(m) {
   const c = CASTERS[m.id]
@@ -755,8 +785,10 @@ function startTurn(s, events) {
     if (o.stunned?.by === u.id) { o.stunned = null; events.push({ t: 'unstunned', id: o.id }) } // Stunning Strike: until the start of the monk's next turn
     if (o.halfSpeed === u.id) o.halfSpeed = null
     if (o.sapped?.by === u.id) o.sapped = null // Sap: until the start of the attacker's next turn
+    for (const c of [...(o.conds || [])]) if (c.until === 'by-start' && c.by === u.id) dropCond(s, o, c, events, 'time')
   }
   if (u.boss?.legendary) u.boss.legendary.left = u.boss.legendary.max
+  if (u.breath?.every) u.breath.ready = true // a draconic spirit breathes every turn
   if (u.ethereal === 'blink') { u.ethereal = null; events.push({ t: 'blink', id: u.id, back: true }) }
   events.push({ t: 'turn', id: u.id, round: s.round })
   for (const h of foes(s, u)) if (h.hidden && sightBetween(s.board, cellsOf(s, u), cellsOf(s, h)) && !coverBetween(s.board, cellsOf(s, u), cellsOf(s, h)) && passive(u) >= h.hidden.total) { h.hidden = null; events.push({ t: 'seen', id: h.id, by: u.id }) }
@@ -785,7 +817,7 @@ function startTurn(s, events) {
 }
 function checkOver(s, events) {
   if (s.over) return
-  const heroes = Object.values(s.units).filter((u) => u.side === 'hero' && !u.ai), enemies = Object.values(s.units).filter((u) => u.side === 'enemy')
+  const heroes = Object.values(s.units).filter((u) => u.side === 'hero' && !u.ai && !u.summon), enemies = Object.values(s.units).filter((u) => u.side === 'enemy')
   if (enemies.every((u) => (!alive(u) && !u.banished && !u.sealed) || (u.conds || []).some((c) => c.id === 'pacified'))) s.over = 'win'
   else if (heroes.every((u) => !alive(u) && !u.banished && !u.sealed)) s.over = 'lose'
   if (s.over) events.push({ t: 'over', result: s.over, round: s.round })
@@ -979,6 +1011,7 @@ function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak
     // what the hit does besides damage
     if (alive(t)) {
       if ((a.prone && sizeOf(t) <= a.prone) || (charged && a.charge.prone && sizeOf(t) <= a.charge.prone)) { t.prone = true; events.push({ t: 'prone', id: t.id, by: u.id }) }
+      if (a.root) addCond(s, t, { id: 'rooted', by: u.id, src: a.name, until: 'by-start', speed0: true }, events)
       if (a.exposes) { t.marked = { by: u.id, until: 'start' }; events.push({ t: 'exposed', id: t.id, by: u.id }) } // a worg: until the start of its next turn
       if (a.drain) { t.maxHp = Math.max(1, t.maxHp - e.damage); t.hp = Math.min(t.hp, t.maxHp); events.push({ t: 'drained', id: t.id, by: u.id, amount: e.damage }) }
       if (a.save && t.type !== 'undead') {
@@ -1082,6 +1115,7 @@ function hurt(s, t, dmg, by, hctx, info = {}) {
   }
   if (dmg > 0 && t.ward && t.wardAt !== `${s.round}.${s.turn}`) { const r = face(4); t.wardAt = `${s.round}.${s.turn}`; dmg = Math.max(0, dmg - r); events.push({ t: 'ward', id: t.id, roll: r, damage: dmg }) }
   if (by?.timeStop && by.id !== t.id && dmg > 0) { by.timeStop = 0; events.push({ t: 'timestop', id: by.id, left: 0, broke: true }) }
+  if (dmg > 0 && info.type && (t.immune || []).includes(info.type)) { dmg = 0; events.push({ t: 'resist', id: t.id, type: info.type, damage: 0, immune: true }) }
   if (dmg > 0 && info.type && (t.bResist || []).includes(info.type)) { dmg = Math.floor(dmg / 2); events.push({ t: 'resist', id: t.id, type: info.type, damage: dmg }) } // Stoneskin…
   if (t.temp > 0 && dmg > 0) { const soak = Math.min(t.temp, dmg); t.temp -= soak; dmg -= soak; events.push({ t: 'temp', id: t.id, soak }) }
   if (t.shape?.poly && !(t.temp > 0)) { const c = (t.conds || []).find((x) => x.id === 'polymorphed'); if (c) dropCond(s, t, c, events, 'damage'); else revertShape(t, events) }
@@ -1103,6 +1137,7 @@ function hurt(s, t, dmg, by, hctx, info = {}) {
       if (dmg - before0 >= t.maxHp) { t.dead = true; events.push({ t: 'down', id: t.id, by: by?.id, dead: true }) }
       else { t.dying = { ok: 0, fail: 0 }; t.unconscious = true; t.prone = true; events.push({ t: 'down', id: t.id, by: by?.id, dying: true }) }
     } else events.push({ t: 'down', id: t.id, by: by?.id })
+    if (t.summon) { t.gone = true; events.push({ t: 'unsummon', id: t.id, by: t.summon.by, why: 'down' }) }
     if (t.conc) endConcentration(s, t, events)
     checkOver(s, events)
     return
@@ -1333,13 +1368,14 @@ function applyIntent(prev, intent) {
   } else if (intent.t === 'breath') {
     // a breath weapon (Recharge 5–6): every creature in the cone saves; half damage on a success; one damage roll for all
     const br = u.breath
-    if (!br?.ready) throw new Error('Not recharged')
-    if (!u.action) throw new Error('Action already used')
+    if (!br?.ready) throw new Error(br?.every ? 'Already breathed this turn' : 'Not recharged')
+    if (!u.action && !(br.every && (u.multiUsed || []).length)) throw new Error('Action already used')
     const toward = s.units[intent.target]
     if (!toward) throw new Error('Pick a target')
     const cells = cone(s.board, cellsOf(s, u), toward.pos, br.cone)
     const inCone = new Set(cells.map(key))
-    u.action = false; br.ready = false
+    if (!br.every) u.action = false
+    br.ready = false
     events.push({ t: 'breath', id: u.id, name: br.name, type: br.type, cells: cells.map(key), target: toward.id })
     const r = rollDice(br.dice, { rng: rnd, faces: take(q, br.dice) })
     for (const v of Object.values(s.units)) {
@@ -1350,6 +1386,17 @@ function applyIntent(prev, intent) {
       hurt(s, v, dmg, u, ctx, { type: br.type })
     }
     checkOver(s, events)
+  } else if (intent.t === 'spew') {
+    // a giant centipede's Venomous Spew: CON save or Poisoned until the start of its next turn
+    const w = u.spew, tg = s.units[intent.target]
+    if (!w) throw new Error('No spew')
+    if (!u.bonus) throw new Error('Bonus action already used')
+    if (!tg || !alive(tg) || tg.side === u.side) throw new Error('Pick an enemy')
+    if (gap(s, u, tg) * FT > w.range || !sightBetween(s.board, cellsOf(s, u), cellsOf(s, tg))) throw new Error('Out of range')
+    u.bonus = false
+    const sv = saveVs(tg, 'CON', w.dc, face, { events })
+    events.push({ t: 'save', id: tg.id, by: u.id, spell: 'Venomous Spew', ability: 'CON', ...sv, dc: w.dc, saved: sv.saved })
+    if (!sv.saved) addCond(s, tg, { id: 'poisoned', by: u.id, src: 'Venomous Spew', until: 'by-start' }, events)
   } else if (intent.t === 'web') {
     // a giant spider's web (Recharge 5–6): DEX save or Restrained until the web (AC 10, 5 HP) is torn
     const w = u.web, tg = s.units[intent.target]
@@ -1680,6 +1727,36 @@ function applyIntent(prev, intent) {
       events.push({ t: 'cast', id: u.id, spell: sp.id, name: 'True Strike', target: x.id })
       strike(s, u, x, { ...a, name: `True Strike (${a.name})`, toHit: u.spellAttack, damage: `${die}+${u.spellMod || 0}${extra ? `+${extra}d6` : ''}` }, { mode: c.mode, cover: c.cover, high: c.high, ...ctx })
       checkOver(s, events)
+      push(s, events)
+      return { state: s, events }
+    }
+    if (sp.kind === 'summon') {
+      const at = intent.at
+      if (!at || !inBounds(s.board, at)) throw new Error('Pick a spot')
+      if (cellDistance(s.board, cellsOf(s, u), [at]) * FT > sp.range) throw new Error('Out of range')
+      if (!seePoint(s.board, cellsOf(s, u), at)) throw new Error("You can't see that spot")
+      const bodies = summonBodies(u, sp.summon, sp.slot || sp.level, intent.form)
+      const taken = () => new Set(Object.values(s.units).filter((x) => alive(x)).flatMap((x) => cellsOf(s, x).map(key)))
+      if (!fits(s.board, at, bodies[0].size, taken())) throw new Error('No room there')
+      u[part] = false
+      pay()
+      if (sp.conc) { if (u.conc) endConcentration(s, u, events); u.conc = sp.id }
+      const ids = []
+      for (const b of bodies) {
+        const id = `${u.id}~${(s.summonN = (s.summonN || 0) + 1)}`
+        const v = { ...b, id, maxHp: b.hp, roll: 0, ft: 0, action: false, bonus: false, reaction: true, fleeing: false, summon: { ...b.summon, spell: sp.id } }
+        v.pos = ids.length || !fits(s.board, at, v.size, taken()) ? freeSpotNear(s, v, at) : at
+        s.units[id] = v
+        ids.push(id)
+      }
+      // they act right after the caster (after its other summons)
+      let after = s.order.indexOf(u.id)
+      while (s.order[after + 1] && s.units[s.order[after + 1]]?.summon?.by === u.id) after++
+      s.order.splice(after + 1, 0, ...ids)
+      if (after < s.turn) s.turn += ids.length
+      events.push({ t: 'summon', id: u.id, spell: sp.id, name: spellTitle(sp.id), units: ids.map((id) => ({ id, name: s.units[id].name, pos: s.units[id].pos })) })
+      const share = bodies[0].shareResist
+      if (share) addBuff(s, u, { src: sp.id, by: u.id, conc: true, resist: [share] }, events)
       push(s, events)
       return { state: s, events }
     }
