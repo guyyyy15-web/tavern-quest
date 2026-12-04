@@ -24,9 +24,9 @@ export const SPELL_PLAY = {
   // level 1
   'color-spray': { kind: 'area', shape: 'cone', size: 15, time: A, level: 1, range: 15, save: 'CON', aim: 'area', cond: { id: 'blinded', until: 'caster-next' } },
   'dissonant-whispers': { kind: 'save', time: A, level: 1, range: 60, save: 'WIS', dice: '3d6', type: 'psychic', aim: 'foe', half: true, noReaction: true },
-  entangle: { kind: 'area', shape: 'square', size: 20, time: A, level: 1, range: 90, save: 'STR', aim: 'area', conc: true, cond: { id: 'restrained', until: 'conc', escape: 'STR' } },
+  entangle: { kind: 'area', shape: 'square', size: 20, time: A, level: 1, range: 90, save: 'STR', aim: 'area', conc: true, cond: { id: 'restrained', until: 'conc', escape: 'STR' }, leave: { terrain: { d: true } } },
   'faerie-fire': { kind: 'area', shape: 'square', size: 20, time: A, level: 1, range: 60, save: 'DEX', aim: 'area', conc: true, cond: { id: 'outlined', until: 'conc' } },
-  grease: { kind: 'area', shape: 'square', size: 10, time: A, level: 1, range: 60, save: 'DEX', aim: 'area', prone: true },
+  grease: { kind: 'area', shape: 'square', size: 10, time: A, level: 1, range: 60, save: 'DEX', aim: 'area', prone: true, leave: { terrain: { d: true }, trigger: ['enter', 'end'] } },
   'inflict-wounds': { kind: 'save', time: A, level: 1, range: 5, save: 'CON', dice: '2d10', type: 'necrotic', aim: 'foe', half: true },
   'ray-of-sickness': { kind: 'attack', time: A, level: 1, range: 60, dice: '2d8', type: 'poison', aim: 'foe', onHit: { id: 'poisoned', until: 'caster-next' } },
   sleep: { kind: 'area', shape: 'sphere', size: 5, time: A, level: 1, range: 60, save: 'WIS', aim: 'area', conc: true, choose: true, cond: { id: 'incap', until: 'conc', repeat: 'WIS', then: { id: 'unconscious', until: 'damage' } } },
@@ -49,16 +49,16 @@ export const SPELL_PLAY = {
   'mirror-image': { kind: 'buff', time: A, level: 2, range: 0, aim: 'self', buff: { images: 3 } },
   'misty-step': { kind: 'teleport', time: B, level: 2, range: 30, aim: 'square', sight: true },
   'scorching-ray': { kind: 'attack', time: A, level: 2, range: 120, dice: '2d6', type: 'fire', aim: 'foe', beams: 3, up: { beams: 1 } },
-  web: { kind: 'area', shape: 'square', size: 20, time: A, level: 2, range: 60, save: 'DEX', aim: 'area', conc: true, cond: { id: 'restrained', until: 'conc', escape: 'STR' } },
+  web: { kind: 'area', shape: 'square', size: 20, time: A, level: 2, range: 60, save: 'DEX', aim: 'area', conc: true, cond: { id: 'restrained', until: 'conc', escape: 'STR' }, leave: { terrain: { d: true }, trigger: ['start', 'enter'] } },
   // level 3
   fear: { kind: 'area', shape: 'cone', size: 30, time: A, level: 3, range: 30, save: 'WIS', aim: 'area', conc: true, cond: { id: 'frightened', until: 'conc' } },
   'hypnotic-pattern': { kind: 'area', shape: 'square', size: 30, time: A, level: 3, range: 120, save: 'WIS', aim: 'area', conc: true, cond: { id: 'charmed', until: 'damage' }, also: [{ id: 'incap', until: 'damage', speed0: true }] },
   'lightning-bolt': { kind: 'area', shape: 'line', size: 100, time: A, level: 3, range: 100, save: 'DEX', dice: '8d6', type: 'lightning', aim: 'area' },
   'mass-healing-word': { kind: 'heal', time: B, level: 3, range: 60, dice: '2d4', addMod: true, aim: 'self', targets: 6 },
-  'sleet-storm': { kind: 'area', shape: 'sphere', size: 20, time: A, level: 3, range: 150, save: 'DEX', aim: 'area', conc: true, prone: true, breaksConc: true },
+  'sleet-storm': { kind: 'area', shape: 'sphere', size: 20, time: A, level: 3, range: 150, save: 'DEX', aim: 'area', conc: true, prone: true, breaksConc: true, leave: { terrain: { d: true, dark: true }, trigger: ['start', 'enter'] } },
   'vampiric-touch': { kind: 'attack', time: A, level: 3, range: 5, dice: '3d6', type: 'necrotic', aim: 'foe', conc: true, lifesteal: 0.5, again: 'action' },
   // level 4
-  'black-tentacles': { kind: 'area', shape: 'square', size: 20, time: A, level: 4, range: 90, save: 'STR', dice: '3d6', type: 'bludgeoning', aim: 'area', half: false, conc: true, cond: { id: 'restrained', until: 'conc', escape: 'STR' } },
+  'black-tentacles': { kind: 'area', shape: 'square', size: 20, time: A, level: 4, range: 90, save: 'STR', dice: '3d6', type: 'bludgeoning', aim: 'area', half: false, conc: true, cond: { id: 'restrained', until: 'conc', escape: 'STR' }, leave: { terrain: { d: true }, trigger: ['start', 'enter'] } },
   blight: { kind: 'save', time: A, level: 4, range: 30, save: 'CON', dice: '8d8', type: 'necrotic', aim: 'foe', half: true },
   'ice-storm': { kind: 'area', shape: 'sphere', size: 20, time: A, level: 4, range: 300, save: 'DEX', dice: '2d10+4d6', type: 'bludgeoning', aim: 'area' },
   stoneskin: { kind: 'buff', time: A, level: 4, range: 5, aim: 'friend', conc: true, buff: { resist: ['bludgeoning', 'piercing', 'slashing'] } },
@@ -111,4 +111,44 @@ Object.assign(SPELL_PLAY, {
   shillelagh: { kind: 'buff', time: B, level: 0, range: 0, aim: 'self', buff: { shillelagh: true } },
   'true-strike': { kind: 'truestrike', time: A, level: 0, range: 5, aim: 'foe' },
   'spare-the-dying': { kind: 'stabilize', time: A, level: 0, range: 15, aim: 'friend' },
+})
+
+// Step 4 of docs/plan-solo-spells-2026-12-03.md (2026-12-04): spells that change the map. Numbers from spells.js.
+//   leave: {...}      an area spell's ground stays (while you concentrate, or the whole fight): terrain and triggers
+//   terrain           what the zone lays on the board: d (difficult), rough (×4 cost), dark (no sight into or through),
+//                     wall (solid, opaque), glass (solid, see-through: Wall of Force), wind (stops arrows: Wind Wall)
+//   shape: 'wall'     a straight row of squares through the spot you pick, across the line from you (size = its length)
+//   trigger           also 'start' (a creature starting its turn in it), 'enter' (moving in, once a turn), 'owner-start'
+//                     (at the caster's turn: Faithful Hound bites a foe next to it)
+//   near              the end-of-turn harm also reaches creatures this many feet from it (Wall of Fire)
+//   drift             the cloud moves this far away from you at the start of each of your turns (Cloudkill)
+//   nauseate          a failed save at the start of its turn: no action, no bonus action (Stinking Cloud)
+//   silence           no spells with a spoken part in it, no thunder damage
+//   pool              it vanishes after dealing this much damage (Guardian of Faith)
+//   keepOut           an aura round you that your foes can't step into (Antilife Shell; Undead and Constructs can)
+//   cond 'sealed'     out of the fight while you concentrate: no turns, no harm, seen in its bubble (Resilient Sphere)
+Object.assign(SPELL_PLAY, {
+  'fog-cloud': { kind: 'zone', shape: 'sphere', size: 20, time: A, level: 1, range: 120, aim: 'area', conc: true, trigger: [], terrain: { dark: true } },
+  darkness: { kind: 'zone', shape: 'sphere', size: 15, time: A, level: 2, range: 60, aim: 'area', conc: true, trigger: [], terrain: { dark: true } },
+  silence: { kind: 'zone', shape: 'sphere', size: 20, time: A, level: 2, range: 120, aim: 'area', conc: true, trigger: [], silence: true },
+  'gust-of-wind': { kind: 'area', shape: 'line', size: 60, time: A, level: 2, range: 60, save: 'STR', aim: 'area', conc: true, again: 'bonus', push: 15 },
+  'plant-growth': { kind: 'zone', shape: 'sphere', size: 20, time: A, level: 3, range: 150, aim: 'area', trigger: [], terrain: { rough: true } }, // you leave the rest of its 100-ft circle untouched, as the spell lets you
+  'stinking-cloud': { kind: 'zone', shape: 'sphere', size: 20, time: A, level: 3, range: 90, save: 'CON', aim: 'area', conc: true, trigger: ['start'], terrain: { dark: true }, nauseate: true },
+  'wind-wall': { kind: 'zone', shape: 'wall', size: 50, time: A, level: 3, range: 120, save: 'STR', dice: '4d8', type: 'bludgeoning', half: true, aim: 'area', conc: true, trigger: ['cast'], terrain: { wind: true } },
+  'wall-of-fire': { kind: 'zone', shape: 'wall', size: 60, time: A, level: 4, range: 120, save: 'DEX', dice: '5d8', type: 'fire', half: true, aim: 'area', conc: true, trigger: ['cast', 'enter', 'end'], near: 10, terrain: { dark: true }, up: { dice: '1d8' } },
+  'resilient-sphere': { kind: 'save', time: A, level: 4, range: 30, save: 'DEX', aim: 'foe', conc: true, cond: { id: 'sealed', until: 'conc' } },
+  'guardian-of-faith': { kind: 'zone', shape: 'sphere', size: 10, time: A, level: 4, range: 30, save: 'DEX', dice: '20', type: 'radiant', half: true, aim: 'area', friendly: true, trigger: ['enter', 'start'], pool: 60 },
+  'faithful-hound': { kind: 'zone', shape: 'sphere', size: 5, time: A, level: 4, range: 30, save: 'DEX', dice: '4d8', type: 'force', half: false, aim: 'area', friendly: true, trigger: ['owner-start'] },
+  cloudkill: { kind: 'zone', shape: 'sphere', size: 20, time: A, level: 5, range: 120, save: 'CON', dice: '5d8', type: 'poison', half: true, aim: 'area', conc: true, trigger: ['cast', 'start', 'enter'], terrain: { dark: true }, drift: 10, up: { dice: '1d8' } },
+  'insect-plague': { kind: 'zone', shape: 'sphere', size: 20, time: A, level: 5, range: 300, save: 'CON', dice: '4d10', type: 'piercing', half: true, aim: 'area', conc: true, trigger: ['cast', 'enter', 'end'], terrain: { d: true }, up: { dice: '1d10' } },
+  'wall-of-stone': { kind: 'zone', shape: 'wall', size: 50, time: A, level: 5, range: 120, aim: 'area', conc: true, trigger: [], terrain: { wall: true } },
+  'wall-of-force': { kind: 'zone', shape: 'wall', size: 50, time: A, level: 5, range: 120, aim: 'area', conc: true, trigger: [], terrain: { glass: true } },
+  'antilife-shell': { kind: 'zone', shape: 'sphere', size: 10, time: A, level: 5, range: 0, aim: 'self', conc: true, trigger: [], keepOut: true },
+  'wall-of-ice': { kind: 'zone', shape: 'wall', size: 50, time: A, level: 6, range: 120, save: 'DEX', dice: '10d6', type: 'cold', half: true, aim: 'area', conc: true, trigger: ['cast'], terrain: { wall: true }, up: { dice: '2d6' } },
+  'wall-of-thorns': { kind: 'zone', shape: 'wall', size: 60, time: A, level: 6, range: 120, save: 'DEX', dice: '7d8', type: 'piercing', half: true, aim: 'area', conc: true, trigger: ['cast', 'enter'], terrain: { d: true, dark: true }, up: { dice: '1d8' } },
+  'blade-barrier': { kind: 'zone', shape: 'wall', size: 100, time: A, level: 6, range: 90, save: 'DEX', dice: '6d10', type: 'force', half: true, aim: 'area', conc: true, trigger: ['cast', 'enter', 'start'], terrain: { d: true } },
+  forcecage: { kind: 'area', shape: 'square', size: 10, time: A, level: 7, range: 100, aim: 'area', conc: true, choose: true, cond: { id: 'sealed', until: 'conc' } },
+  earthquake: { kind: 'zone', shape: 'sphere', size: 100, time: A, level: 8, range: 500, save: 'DEX', aim: 'area', conc: true, trigger: ['cast', 'start'], terrain: { d: true }, prone: true, breaksConc: true },
+  'incendiary-cloud': { kind: 'zone', shape: 'sphere', size: 20, time: A, level: 8, range: 150, save: 'DEX', dice: '10d8', type: 'fire', half: true, aim: 'area', conc: true, trigger: ['cast', 'enter', 'end'], terrain: { dark: true }, drift: 10 },
+  'prismatic-wall': { kind: 'zone', shape: 'wall', size: 60, time: A, level: 9, range: 60, aim: 'area', trigger: [], terrain: { wall: true } },
 })

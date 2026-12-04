@@ -5,7 +5,7 @@
 // A hurt animal (≤ 25% HP) runs for the edge. Heroes' bot: heal a friend who is down or low, Bless once, then attack.
 
 import { FT, key, parse, distance, adjacent, path, pathCost, hasCover, cone, sightBetween } from './board-core.js'
-import { current, foes, friends, moves, canAttack, blockers, spellTargets, gap, sizeOf, swingAllowed, cellsOf, alive, hasSlot, areaCells, caughtIn } from './rules-core.js'
+import { current, foes, friends, moves, canAttack, blockers, spellTargets, gap, sizeOf, swingAllowed, cellsOf, alive, hasSlot, areaCells, caughtIn, silenced } from './rules-core.js'
 
 const best = (list, score) => list.reduce((b, x) => { const v = score(x); return v > b.v ? { x, v } : b }, { x: null, v: -Infinity }).x
 
@@ -26,7 +26,7 @@ function attackNow(s, u) {
 }
 
 function heroSpells(s, u) {
-  if (u.side !== 'hero' || !u.spells?.length) return null
+  if (u.side !== 'hero' || !u.spells?.length || silenced(s, u)) return null
   // Healing Word / Cure Wounds: a friend who is down, or under a third
   for (const sp of u.spells.filter((x) => x.kind === 'heal')) {
     if (!hasSlot(u, sp.level) || u.slotUsed || !(sp.time === 'bonus' ? u.bonus : u.action)) continue

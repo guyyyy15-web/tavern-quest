@@ -13,7 +13,7 @@
 // applies the same intent again with intent.react[ask.key] = true | false (the seeded dice repeat exactly).
 
 import { rollDice, diceNeeded } from './dice.js'
-import { FT, key, same, distance, adjacent, reachable, path, pathCost, lineOfSight, hasCover, highGround, inBounds, footprint, cellDistance, sightBetween, coverBetween, cone, sphere, cube, fits, line as lineCells, level as levelOf, isWall } from './board-core.js'
+import { FT, key, same, distance, adjacent, reachable, path, pathCost, lineOfSight, hasCover, highGround, inBounds, footprint, cellDistance, sightBetween, coverBetween, cone, sphere, cube, fits, line as lineCells, level as levelOf, isWall, parse, seePoint, clearShot, isBlocked } from './board-core.js'
 import { MONSTER_ACTIONS, MONSTER_SAVES } from './content/monster-actions.js'
 import { isFightSpell, dmSpell, upcastOf, BY_FEATURE } from './content/spell-board.js'
 import { SPELL_PLAY } from './content/spell-play.js'
@@ -79,6 +79,7 @@ export function areaCells(s, u, sp, at) {
   if (sp.shape === 'cube') return cube(s.board, cellsOf(s, u), at, sp.size)
   if (sp.shape === 'square') return squareAt(s.board, at, sp.size)
   if (sp.shape === 'line') return lineFrom(s.board, cellsOf(s, u), at, sp.size)
+  if (sp.shape === 'wall') return wallCells(s.board, cellsOf(s, u), at, sp.size)
   return sphere(s.board, at, sp.size)
 }
 /** A square area of side ft around a point (Entangle, Web, Faerie Fire…); on hexes, the nearest round area. */
@@ -125,7 +126,7 @@ const autoFails = (u) => !!(u.paralyzed || u.stunned || u.unconscious)
 // The flags the rules read (u.blinded, u.poisoned, u.incap, u.unconscious, u.charmed {by}, u.frightened {by},
 // u.outlined, u.paralyzed, u.restrained {spell, dc}) follow the list. until: 'conc' (the caster's concentration),
 // 'caster-next' (the end of the caster's next turn), 'damage' (it takes damage), 'fight'.
-const COND_NAMES = { slow: 'Slowed', baned: 'Baned', banished: 'Banished', polymorphed: 'Polymorphed', blinded: 'Blinded', poisoned: 'Poisoned', paralyzed: 'Paralyzed', restrained: 'Restrained', incap: 'Incapacitated', unconscious: 'Unconscious', charmed: 'Charmed', frightened: 'Frightened', outlined: 'Outlined', deafened: 'Deafened' }
+const COND_NAMES = { sealed: 'Sealed', slow: 'Slowed', baned: 'Baned', banished: 'Banished', polymorphed: 'Polymorphed', blinded: 'Blinded', poisoned: 'Poisoned', paralyzed: 'Paralyzed', restrained: 'Restrained', incap: 'Incapacitated', unconscious: 'Unconscious', charmed: 'Charmed', frightened: 'Frightened', outlined: 'Outlined', deafened: 'Deafened' }
 export const condName = (id) => COND_NAMES[id] || id
 export function addCond(s, v, c, events) {
   v.conds = [...(v.conds || []).filter((x) => !(x.id === c.id && x.src === c.src)), c]
@@ -134,6 +135,7 @@ export function addCond(s, v, c, events) {
   if (c.id === 'unconscious') v.prone = true
   if (c.id === 'slow') v.ac -= 2 // Slow: −2 AC (and DEX saves), half speed, no reactions, one attack
   if (c.id === 'banished') { v.banishPos = v.pos; v.gone = true } // Banishment: off the board while the caster concentrates
+  if (c.id === 'sealed') v.gone = true // Resilient Sphere, Forcecage: nothing in or out (no turns, no harm) while the caster concentrates
   if (c.id === 'polymorphed') polymorphInto(s, v, c.form, events)
   events.push({ t: 'cond-on', id: v.id, by: c.by, cond: c.id, name: condName(c.id), spell: c.src })
   // 2024: Incapacitated (and what includes it) ends concentration
@@ -147,24 +149,91 @@ function dropCond(s, v, c, events, why) {
   if (c.speed0 && !v.conds.some((x) => x.speed0)) v.speed0 = false
   if (c.id === 'slow') v.ac += 2
   if (c.id === 'banished') { v.gone = false; v.pos = freeSpotNear(s, v, v.banishPos || v.pos); events.push({ t: 'returns', id: v.id, to: v.pos }) }
+  if (c.id === 'sealed') { v.gone = false; v.pos = freeSpotNear(s, v, v.pos); events.push({ t: 'returns', id: v.id, to: v.pos, unsealed: true }) }
   if (c.id === 'polymorphed' && v.shape?.poly) revertShape(v, events)
   events.push({ t: 'cond-off', id: v.id, cond: c.id, name: condName(c.id), why })
 }
 /** The squares of a zone, and whether a unit stands in it. */
-export const zoneCells = (s, z) => sphere(s.board, z.at, z.size)
-const inZone = (s, z, v) => { const ks = new Set(zoneCells(s, z).map(key)); return cellsOf(s, v).some((c) => ks.has(key(c))) }
-/** A zone hurts the creatures in it (or just `onlyId`): a save for half (or none), one roll for all. */
-function zoneHits(s, z, onlyId, ctx) {
-  const by = s.units[z.by]
-  const who = Object.values(s.units).filter((v) => alive(v) && (!onlyId || v.id === onlyId) && !(z.friendly && by && v.side === by.side) && inZone(s, z, v))
-  if (!who.length || !z.dice) return
-  const r = rollDice(z.dice, { rng: ctx.rnd, faces: take(ctx.q, z.dice) })
-  for (const v of who) {
-    const sv = z.save ? saveVs(v, z.save, z.dc, ctx.face, { events: ctx.events }) : null
-    const dmg = !sv || !sv.saved ? r.total : z.half ? Math.floor(r.total / 2) : 0
-    ctx.events.push({ t: 'save', id: v.id, by: z.by, spell: z.name, ability: z.save, ...(sv || {}), dc: z.dc, saved: !!sv?.saved, damage: dmg, type: z.type, area: true })
-    if (dmg > 0) hurt(s, v, dmg, by, ctx, { type: z.type })
+// A zone (2026-12-04) is a sphere at z.at, or its own cells (z.cells: a wall, a square), or a sphere that follows its
+// caster (z.follow: Antilife Shell). z.terrain lays ground on the board (see board-core's zt); z.near: the end-of-turn
+// harm reaches that many feet past it (Wall of Fire).
+export const zoneCells = (s, z) => (z.cells ? z.cells.map(parse) : sphere(s.board, z.follow ? s.units[z.by]?.pos || z.at : z.at, z.size))
+const inZone = (s, z, v, near = 0) => { const zs = zoneCells(s, z); if (near) return cellDistance(s.board, cellsOf(s, v), zs) * FT <= near; const ks = new Set(zs.map(key)); return cellsOf(s, v).some((c) => ks.has(key(c))) }
+/** The board's ground from the zones on it: a new board object, so the cached sets are rebuilt. */
+function syncTerrain(s) {
+  const zt = { d: [], rough: [], dark: [], wall: [], glass: [], wind: [] }
+  for (const z of s.zones || []) if (z.terrain) { const ks = zoneCells(s, z).map(key); for (const k of Object.keys(zt)) if (z.terrain[k]) zt[k].push(...ks) }
+  const any = Object.values(zt).some((a) => a.length)
+  if (!any && !s.board.zt) return
+  s.board = { ...s.board, zt: any ? zt : undefined }
+}
+/** A zone from a spell's play data (and `old`, the zone it moves). */
+function zoneOf(s, u, sp, at, cells, dc, old) {
+  return {
+    id: old?.id || `z${s.seq + 1}`, spell: sp.id, name: spellTitle(sp.id), by: u.id, at, size: sp.size, save: sp.save, dice: sp.dice, type: sp.type, dc,
+    half: sp.half !== false, perMove: !!sp.perMove, trigger: sp.trigger || [], friendly: !!sp.friendly, conc: !!sp.conc,
+    ...(cells ? { cells: cells.map(key) } : {}), ...(sp.terrain ? { terrain: sp.terrain } : {}), ...(sp.cond ? { cond: sp.cond } : {}),
+    ...(sp.prone ? { prone: true } : {}), ...(sp.breaksConc ? { breaksConc: true } : {}), ...(sp.nauseate ? { nauseate: true } : {}),
+    ...(sp.drift ? { drift: sp.drift } : {}), ...(sp.silence ? { silence: true } : {}), ...(sp.pool ? { pool: sp.pool } : {}),
+    ...(sp.near ? { near: sp.near } : {}), ...(sp.aim === 'self' ? { follow: true } : {}), ...(sp.keepOut ? { keepOut: true } : {}),
   }
+}
+function setZones(s, list) { s.zones = list; syncTerrain(s) }
+/** In a Silence zone: no spells with a spoken part, and no thunder damage. */
+export const silenced = (s, v) => (s.zones || []).some((z) => z.silence && alive(v) && inZone(s, z, v))
+/**
+ * A zone works on the creatures in it (or `pick`): a save for half (or none), one roll for all; a failed save leaves its
+ * condition, knocks Prone, breaks concentration or spends the action and bonus action (Stinking Cloud). Guardian of
+ * Faith's pool runs out after it has dealt its damage.
+ */
+function zoneHits(s, z, onlyId, ctx, pick = null) {
+  const by = s.units[z.by]
+  const who = pick || Object.values(s.units).filter((v) => alive(v) && (!onlyId || v.id === onlyId) && !(z.friendly && by && v.side === by.side) && !(z.breaksConc && v.id === z.by) && !(z.cond && (v.conds || []).some((c) => c.id === z.cond.id && c.src === z.spell)) && inZone(s, z, v))
+  if (!who.length || !(z.dice || z.cond || z.prone || z.nauseate)) return
+  const r = z.dice ? rollDice(z.dice, { rng: ctx.rnd, faces: take(ctx.q, z.dice) }) : null
+  let dealt = 0
+  for (const v of who) {
+    const sv = z.save ? saveVs(v, z.save, z.dc, ctx.face, { events: ctx.events, dis: z.save === 'DEX' && !!v.restrained }) : null
+    const dmg = !r ? 0 : !sv || !sv.saved ? r.total : z.half ? Math.floor(r.total / 2) : 0
+    ctx.events.push({ t: 'save', id: v.id, by: z.by, spell: z.name, ability: z.save, ...(sv || {}), dc: z.dc, saved: !!sv?.saved, damage: dmg, type: z.type, area: true })
+    if (dmg > 0) { dealt += dmg; hurt(s, v, dmg, by, ctx, { type: z.type }) }
+    if (sv && !sv.saved && alive(v)) {
+      applyFail(s, by || { id: z.by }, v, { ...z, id: z.spell }, z.dc, ctx.events)
+      if (z.nauseate && current(s)?.id === v.id) { v.action = false; v.bonus = false; ctx.events.push({ t: 'retch', id: v.id, name: z.name }) }
+    }
+  }
+  if (z.pool != null) { z.pool -= dealt; if (z.pool <= 0) { ctx.events.push({ t: 'zone-end', id: z.by, spell: z.spell, name: z.name, zone: z.id }); setZones(s, s.zones.filter((x) => x.id !== z.id)) } }
+}
+/** "The first time on a turn": a creature entering a zone or starting its turn there is caught once a turn. */
+function firstThisTurn(s, z, v) { const st = `${s.round}.${s.turn}`; z.hit = z.hit || {}; if (z.hit[v.id] === st) return false; z.hit[v.id] = st; return true }
+/** The start of a turn: zones that catch who starts there, a Faithful Hound bites, Cloudkill and Incendiary Cloud drift. */
+function startZones(s, ctx) {
+  const u = current(s)
+  if (!u || !alive(u)) return
+  for (const z of [...(s.zones || [])]) {
+    if (!s.zones.includes(z)) continue
+    if (z.by === u.id && z.drift) {
+      // it rolls 10 ft away from its caster
+      const o = u.pos, dx = Math.sign(z.at.x - o.x) || 1, dy = Math.sign(z.at.y - o.y)
+      const n = z.drift / FT, to = { x: Math.max(0, Math.min(s.board.w - 1, z.at.x + dx * n)), y: Math.max(0, Math.min(s.board.h - 1, z.at.y + dy * n)) }
+      if (!same(to, z.at)) { z.at = to; z.hit = {}; syncTerrain(s); ctx.events.push({ t: 'zone', id: z.by, spell: z.spell, name: z.name, at: to, size: z.size, zone: z.id, moved: true, drift: true }) }
+    }
+    if (z.by === u.id && z.trigger.includes('owner-start')) {
+      // the hound bites the nearest foe within 5 ft of it
+      const t = foes(s, u).filter((v) => cellDistance(s.board, cellsOf(s, v), [z.at]) <= 1).sort((a, b) => a.hp - b.hp)[0]
+      if (t) zoneHits(s, z, null, ctx, [t])
+    }
+    if (z.trigger.includes('start') && inZone(s, z, u) && firstThisTurn(s, z, u)) zoneHits(s, z, u.id, ctx)
+  }
+  checkOver(s, ctx.events)
+}
+/** A wall: a straight row of squares through `at`, across the line from the caster (clipped to the board). */
+function wallCells(b, from, at, ft) {
+  const n = Math.max(1, Math.round(ft / FT)), o = from.reduce((m, c) => (distance(b, c, at) < distance(b, m, at) ? c : m))
+  const across = Math.abs(at.x - o.x) >= Math.abs(at.y - o.y) ? { x: 0, y: 1 } : { x: 1, y: 0 }
+  const out = []
+  for (let i = 0; i < n; i++) { const k = i - Math.floor((n - 1) / 2), c = { x: at.x + across.x * k, y: at.y + across.y * k }; if (inBounds(b, c) && !isBlocked(b, c)) out.push(c) }
+  return out
 }
 
 /** Advantage and disadvantage from conditions and spells, for an attack by u on t. */
@@ -205,8 +274,9 @@ function polymorphInto(s, v, form, events) {
   events.push({ t: 'shape', id: v.id, form, name: m.name })
 }
 function dropByConc(s, caster, events) {
-  for (const z of (s.zones || []).filter((x) => x.by === caster.id)) events.push({ t: 'zone-end', id: caster.id, spell: z.spell, name: z.name, zone: z.id })
-  s.zones = (s.zones || []).filter((x) => x.by !== caster.id)
+  const held = (x) => x.by === caster.id && x.conc !== false
+  for (const z of (s.zones || []).filter(held)) events.push({ t: 'zone-end', id: caster.id, spell: z.spell, name: z.name, zone: z.id })
+  if ((s.zones || []).some(held)) setZones(s, s.zones.filter((x) => !held(x)))
   if (caster.smiteSpell?.conc) caster.smiteSpell = null
   for (const v of Object.values(s.units)) {
     for (const c of [...(v.conds || [])]) if (c.by === caster.id && c.until === 'conc') dropCond(s, v, c, events, 'concentration')
@@ -312,7 +382,7 @@ function wants(r, kind, info, ctx) {
 }
 
 const diceAvg = (e) => String(e || '').split('+').reduce((n, p) => { const m = /^(\d+)d(\d+)$/.exec(p.trim()); return n + (m ? +m[1] * (+m[2] + 1) / 2 : +p || 0) }, 0)
-const spellTitle = (id) => id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())
+const spellTitle = (id) => id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase()).replace(/ (Of|The|And|From) /g, (m) => m.toLowerCase())
 
 /**
  * A spell cast with a higher slot (SRD "Using a Higher-Level Spell Slot"): more dice, darts or targets by its `up`.
@@ -364,8 +434,9 @@ function boardSpellsOf(d, cls, topSlot, left) {
     if (!s || out.has(s.id) || BY_FEATURE.has(s.id)) return
     if (s.level > 0 && s.level > topSlot && !(extra?.uses > 0)) return
     const b = BOARD_SPELLS[s.id]
-    if (b && !extra) { if (b.kind !== 'reaction') out.set(s.id, scaleCantrip({ id: s.id, ...b, up: b.up || upcastOf(s) || undefined }, L)); return }
-    if (isFightSpell(s)) out.set(s.id, { ...dmSpell(s), ...(extra || {}) })
+    const noV = s.components && !/(^|,\s*)V\b/.test(s.components) ? { noV: true } : {}
+    if (b && !extra) { if (b.kind !== 'reaction') out.set(s.id, scaleCantrip({ id: s.id, ...b, ...noV, up: b.up || upcastOf(s) || undefined }, L)); return }
+    if (isFightSpell(s)) out.set(s.id, { ...dmSpell(s), ...noV, ...(extra || {}) })
   }
   if (sc) for (const s of [...(sc.cantrips || []), ...(sc.prepared || [])]) add(s)
   if (sc && cls === 'ranger' && topSlot >= 1 && !out.has('hunters-mark')) out.set('hunters-mark', { id: 'hunters-mark', ...BOARD_SPELLS['hunters-mark'] })
@@ -647,15 +718,15 @@ function startTurn(s, events) {
 function checkOver(s, events) {
   if (s.over) return
   const heroes = Object.values(s.units).filter((u) => u.side === 'hero' && !u.ai), enemies = Object.values(s.units).filter((u) => u.side === 'enemy')
-  if (enemies.every((u) => !alive(u) && !u.banished)) s.over = 'win'
-  else if (heroes.every((u) => !alive(u) && !u.banished)) s.over = 'lose'
+  if (enemies.every((u) => !alive(u) && !u.banished && !u.sealed)) s.over = 'win'
+  else if (heroes.every((u) => !alive(u) && !u.banished && !u.sealed)) s.over = 'lose'
   if (s.over) events.push({ t: 'over', result: s.over, round: s.round })
 }
 
 /** Cells the unit may not enter (living foes) and may cross but not stop in (living friends). */
 export function blockers(s, u) {
   return {
-    blocked: new Set(foes(s, u).flatMap((o) => cellsOf(s, o).map(key))),
+    blocked: new Set([...foes(s, u).flatMap((o) => cellsOf(s, o).map(key)), ...(s.zones || []).filter((z) => z.keepOut && s.units[z.by]?.side !== u.side && !/undead|construct/.test(u.type || '')).flatMap((z) => zoneCells(s, z).map(key))]),
     noStop: new Set(friends(s, u).flatMap((o) => cellsOf(s, o).map(key))),
   }
 }
@@ -673,6 +744,7 @@ export function canAttack(s, u, a, t, from = u.pos) {
   else if (a.range && ft <= a.range.long) {
     if (a.ammo === 0) return { ok: false, why: `No ${a.name.toLowerCase()}s left to throw` }
     if (!sightBetween(s.board, A, B)) return { ok: false, why: 'No line of sight' }
+    if (!clearShot(s.board, A, B, true)) return { ok: false, why: 'A wall stops the shot' }
     ranged = true
     if (ft > a.range.normal || foes(s, u).some((o) => gap(s, u, o, from) === 1 && !helpless(o))) mode = 'dis'
   } else return { ok: false, why: 'Out of reach' }
@@ -882,6 +954,7 @@ function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak
 const ctxOf = (o) => o.__ctx || o
 /** Damage to a unit: HP, falling, concentration (CON save DC max(10, half)), a hurt beast running. Mutates s. */
 function hurt(s, t, dmg, by, { face, events }, info = {}) {
+  if (dmg > 0 && info.type === 'thunder' && s.zones?.length && silenced(s, t)) { events.push({ t: 'resist', id: t.id, type: 'thunder', damage: 0, silence: true }); return }
   // a dying hero hit: a death save failure (a critical hit: two); damage of at least its HP maximum kills
   if (t.dying && dmg > 0) {
     const d = t.dying
@@ -1031,14 +1104,23 @@ function walk(s, u, cells, ctx) {
         }
       }
     }
+    const was = u.pos
     from = c; done.push(c); u.pos = { ...c }
-    // Spike Growth: 2d4 piercing for every 5 ft moved in it
-    for (const z of s.zones || []) {
-      if (!z.perMove || !zoneCells(s, z).some((x) => same(x, c))) continue
-      const r = rollDice(z.dice, { rng: ctx.rnd })
-      ctx.events.push({ t: 'spikes', id: u.id, by: z.by, name: z.name, damage: r.total })
-      hurt(s, u, r.total, s.units[z.by], ctx, { type: z.type })
+    for (const z of [...(s.zones || [])]) {
+      if (!s.zones.includes(z)) continue
+      const zs = zoneCells(s, z)
+      if (!zs.some((x) => same(x, c))) continue
+      if (z.perMove) {
+        // Spike Growth: 2d4 piercing for every 5 ft moved in it
+        const r = rollDice(z.dice, { rng: ctx.rnd })
+        ctx.events.push({ t: 'spikes', id: u.id, by: z.by, name: z.name, damage: r.total })
+        hurt(s, u, r.total, s.units[z.by], ctx, { type: z.type })
+      }
+      // Web, Wall of Thorns, Cloudkill…: the first time on a turn it moves in
+      const r0 = !!u.restrained, p0 = !!u.prone
+      if (z.trigger.includes('enter') && !zs.some((x) => same(x, was)) && !(z.friendly && s.units[z.by]?.side === u.side) && firstThisTurn(s, z, u)) zoneHits(s, z, u.id, ctx)
       if (!alive(u)) return done
+      if ((!r0 && u.restrained) || (!p0 && u.prone)) { if (u.restrained) u.ft = 0; return done } // caught in a web, slipped on grease: it stops here
     }
   }
   return done
@@ -1234,6 +1316,7 @@ function applyIntent(prev, intent) {
       if (!(u.slotsBy?.[slotAt] > 0)) throw new Error(`No level ${slotAt} slot left`)
       sp = upcast(sp, slotAt)
     }
+    if (!sp.noV && s.zones?.length && silenced(s, u)) throw new Error('Silence: no spells with words in here')
     const freeCast = sp.level > 0 && sp.uses > 0 && !slotAt // a feat's free cast: no slot, doesn't count as the turn's slot
     // cast again while concentrating on it (Spiritual Weapon, Call Lightning, Moonbeam…): that part of the turn, no slot
     const recast = !!(sp.again && u.conc === sp.id)
@@ -1277,18 +1360,23 @@ function applyIntent(prev, intent) {
     }
     if (sp.kind === 'zone') {
       // Moonbeam, Flaming Sphere, Spike Growth, Conjure Animals: a zone that stays while you concentrate; cast again to move it
-      const at = intent.at
+      const at = sp.aim === 'self' ? { ...u.pos } : intent.at
       if (!at || !inBounds(s.board, at)) throw new Error('Pick a spot')
       const old = recast ? (s.zones || []).find((z) => z.by === u.id && z.spell === sp.id) : null
       const reach = old ? (sp.again === 'bonus' ? 30 : 60) : sp.range
-      if (cellDistance(s.board, old ? [old.at] : cellsOf(s, u), [at]) * FT > reach) throw new Error('Out of range')
+      if (sp.aim !== 'self' && cellDistance(s.board, old ? [old.at] : cellsOf(s, u), [at]) * FT > reach) throw new Error('Out of range')
+      if (sp.aim !== 'self' && !old && !seePoint(s.board, cellsOf(s, u), at)) throw new Error("You can't see that spot")
+      // a solid wall leaves a gap where a creature stands (it is pushed aside: here, it stays and the wall goes round it)
+      const taken = new Set(Object.values(s.units).filter((x) => alive(x)).flatMap((x) => cellsOf(s, x).map(key)))
+      const cells = sp.shape === 'wall' ? wallCells(s.board, cellsOf(s, u), at, sp.size).filter((c) => !(sp.terrain?.wall || sp.terrain?.glass) || !taken.has(key(c))) : sp.shape === 'square' ? areaCells(s, u, sp, at) : null
+      if (cells && !cells.length) throw new Error('No room for it there')
       u[part] = false
       pay()
-      if (!recast) { if (u.conc) endConcentration(s, u, events); u.conc = sp.id }
+      if (!recast && sp.conc) { if (u.conc) endConcentration(s, u, events); u.conc = sp.id }
       const name = spellTitle(sp.id)
-      const z = { id: old?.id || `z${s.seq + 1}`, spell: sp.id, name, by: u.id, at, size: sp.size, save: sp.save, dice: sp.dice, type: sp.type, dc, half: sp.half !== false, perMove: !!sp.perMove, trigger: sp.trigger || [], friendly: !!sp.friendly }
-      s.zones = [...(s.zones || []).filter((x) => x !== old), z]
-      events.push({ t: 'zone', id: u.id, spell: sp.id, name, at, size: sp.size, zone: z.id, moved: !!old || undefined })
+      const z = zoneOf(s, u, sp, at, cells, dc, old)
+      setZones(s, [...(s.zones || []).filter((x) => x !== old), z])
+      events.push({ t: 'zone', id: u.id, spell: sp.id, name, at, size: sp.size, zone: z.id, cells: cells?.map(key), moved: !!old || undefined })
       endInvisible(s, u, events)
       if (z.trigger.includes(old ? 'move' : 'cast')) zoneHits(s, z, null, ctx)
       checkOver(s, events)
@@ -1354,7 +1442,7 @@ function applyIntent(prev, intent) {
       const at = intent.at
       if (!at || !inBounds(s.board, at)) throw new Error('Pick a spot')
       if (cellDistance(s.board, cellsOf(s, u), [at]) * FT > sp.range) throw new Error('Out of range')
-      if (sp.sight && !sightBetween(s.board, cellsOf(s, u), [at])) throw new Error("You can't see that spot")
+      if (sp.sight && !seePoint(s.board, cellsOf(s, u), at)) throw new Error("You can't see that spot")
       const others = new Set(Object.values(s.units).filter((x) => x.id !== u.id && alive(x)).flatMap((x) => cellsOf(s, x).map(key)))
       if (!fits(s.board, at, sizeOf(u), others)) throw new Error('No room there')
       u[part] = false
@@ -1402,7 +1490,7 @@ function applyIntent(prev, intent) {
     if (sp.kind === 'area') {
       const at = intent.at
       if (!at || !inBounds(s.board, at)) throw new Error('Pick a spot')
-      if ((sp.shape === 'sphere' || sp.shape === 'square') && (cellDistance(s.board, cellsOf(s, u), [at]) * FT > sp.range || !sightBetween(s.board, cellsOf(s, u), [at]))) throw new Error('Out of range')
+      if ((sp.shape === 'sphere' || sp.shape === 'square') && (cellDistance(s.board, cellsOf(s, u), [at]) * FT > sp.range || !seePoint(s.board, cellsOf(s, u), at))) throw new Error('Out of range')
       u[part] = false
       pay()
       const name = sp.id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())
@@ -1414,7 +1502,7 @@ function applyIntent(prev, intent) {
       for (const v of caughtIn(s, u, sp, cells)) {
         // Careful Spell: up to CHA mod friends succeed and take nothing (it would be half on a save)
         const careful = metas.includes('careful') && v.side === u.side && carefulLeft-- > 0
-        const sv = careful ? { roll: 0, total: 99, saved: true, careful: true } : saveVs(v, sp.save, dc, face, { events, dis: heightenOn === v.id }), saved = sv.saved
+        const sv = careful ? { roll: 0, total: 99, saved: true, careful: true } : !sp.save ? { roll: 0, total: 0, saved: false, auto: true } : saveVs(v, sp.save, dc, face, { events, dis: heightenOn === v.id }), saved = sv.saved
         const dmg = careful || !r ? 0 : saved ? (sp.half === false ? 0 : Math.floor(r.total / 2)) : r.total
         events.push({ t: 'save', id: v.id, by: u.id, spell: name, ability: sp.save, ...sv, dc, saved, damage: dmg, type: sp.type, area: true })
         if (dmg > 0) hurt(s, v, dmg, u, ctx, { type: sp.type })
@@ -1427,6 +1515,13 @@ function applyIntent(prev, intent) {
           for (let k = 0; k < sp.push / FT; k++) { const n = { x: to.x + dx, y: to.y + dy }; if (!fits(s.board, n, sizeOf(v), others)) break; to = n }
           if (!same(to, v.pos)) { v.pos = to; events.push({ t: 'pushed', id: v.id, to }) }
         }
+      }
+      // Entangle, Web, Grease, Sleet Storm, Black Tentacles: the ground stays changed (while you concentrate, or the fight)
+      if (sp.leave && !recast) {
+        const z = zoneOf(s, u, { ...sp, ...sp.leave, kind: 'zone' }, at, cells, dc, null)
+        z.name = name
+        setZones(s, [...(s.zones || []), z])
+        events.push({ t: 'zone', id: u.id, spell: sp.id, name, at, size: sp.size, zone: z.id, cells: cells.map(key), quiet: true })
       }
       checkOver(s, events)
       push(s, events)
@@ -1450,7 +1545,7 @@ function applyIntent(prev, intent) {
         const x = s.units[id]
         if (!x || x.side === u.side || !alive(x)) throw new Error('Pick enemies')
         if (gap(s, u, x) * FT > sp.range) throw new Error('Out of range')
-        if (!sightBetween(s.board, cellsOf(s, u), cellsOf(s, x))) throw new Error('No line of sight')
+        if (!clearShot(s.board, cellsOf(s, u), cellsOf(s, x))) throw new Error('No line of sight')
         if (sp.only === 'humanoid' && x.type && !String(x.type).includes('humanoid')) throw new Error('Only a Humanoid')
       }
       intent = { ...intent, target: list[0] }
@@ -1461,7 +1556,7 @@ function applyIntent(prev, intent) {
     if (sp.aim === 'friend' && (t.side !== u.side || t.gone)) throw new Error('Pick a friend')
     const ft = gap(s, u, t) * FT
     if (ft > sp.range) throw new Error('Out of range')
-    if (sp.aim === 'foe' && !sightBetween(s.board, cellsOf(s, u), cellsOf(s, t))) throw new Error('No line of sight')
+    if (sp.aim === 'foe' && !clearShot(s.board, cellsOf(s, u), cellsOf(s, t))) throw new Error('No line of sight')
     if (sp.only === 'humanoid' && t.type && !String(t.type).includes('humanoid')) throw new Error('Only a Humanoid')
     u[part] = false
     // moving a Hunter's Mark or Hex whose creature has dropped: a bonus action, no new slot
@@ -1576,7 +1671,7 @@ function applyIntent(prev, intent) {
       hurt(s, u, dmg, g, ctx, { type: g.aura.type })
       checkOver(s, events)
     }
-    for (const z of [...(s.zones || [])]) if (z.trigger.includes('end') && alive(u) && inZone(s, z, u)) zoneHits(s, z, u.id, ctx)
+    for (const z of [...(s.zones || [])]) if (z.trigger.includes('end') && alive(u) && s.zones.includes(z) && inZone(s, z, u, z.near || 0)) zoneHits(s, z, u.id, ctx)
     if (u.vex) { if (u.vex.armed) u.vex = null; else u.vex.armed = true }
     endTurnConds(s, u, face, events)
     if (u.paralyzed && !(u.conds || []).some((c) => c.id === 'paralyzed')) { u.paralyzed = false; events.push({ t: 'unparalyzed', id: u.id }) } // a ghoul's claw: until the end of its next turn
@@ -1591,6 +1686,7 @@ function applyIntent(prev, intent) {
         if (s.turn === 0) { s.round++; lairActions(s, ctx) }
       } while (!takesTurn(current(s)) && guard-- > 0)
       startTurn(s, events)
+      if (s.zones?.length && !current(s).dying) startZones(s, ctx)
     } while ((current(s).dying || current(s).hp <= 0) && !s.over && guard-- > 0)
   } else throw new Error('Unknown move')
 
@@ -1838,6 +1934,6 @@ export function spellTargets(s, u, sp) {
     if (sp.aim === 'any' ? t.gone : sp.aim === 'foe' ? (t.side === u.side || !alive(t)) : (t.side !== u.side || t.gone)) return false
     if (gap(s, u, t) * FT > sp.range) return false
     if (sp.only === 'humanoid' && t.type && !String(t.type).includes('humanoid')) return false
-    return sp.aim !== 'foe' || sightBetween(s.board, cellsOf(s, u), cellsOf(s, t))
+    return sp.aim !== 'foe' || clearShot(s.board, cellsOf(s, u), cellsOf(s, t))
   }).map((t) => t.id)
 }
