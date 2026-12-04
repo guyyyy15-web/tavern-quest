@@ -1339,3 +1339,7 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .token.sealed .token-lunge { opacity: .75; }
 @media (prefers-reduced-motion: no-preference) { .zone-cell.z-dark, .zone-cell.cloudkill, .zone-cell.incendiary-cloud { transition: fill .4s; } }
 .token.in-dark .token-lunge { opacity: .5; filter: brightness(.55); }
+
+/* step 5: what a spell does on the board; a floating creature (Levitate, Reverse Gravity) */
+.spell-note { margin: 2px 0 6px; font-size: 13px; color: var(--muted, #6b5b45); }
+.token.floating > g { filter: drop-shadow(0 7px 2px rgba(0,0,0,.45)); }

@@ -31,7 +31,7 @@ const clone = (x) => JSON.parse(JSON.stringify(x))
 /** The thrown faces one roll needs (the rest stay for the next roll), or null to use the seeded dice. */
 const take = (q, expr, crit = false) => { const n = diceNeeded(expr, { crit }).length; return q.length >= n && n ? q.splice(0, n) : null }
 export const alive = (u) => !!u && u.hp > 0 && !u.gone
-export const foes = (s, u) => Object.values(s.units).filter((o) => o.side !== u.side && alive(o))
+export const foes = (s, u) => Object.values(s.units).filter((o) => o.side !== u.side && alive(o) && !o.ethereal)
 export const friends = (s, u) => Object.values(s.units).filter((o) => o.side === u.side && o.id !== u.id && alive(o))
 export const current = (s) => s.units[s.order[s.turn]]
 /** Is this unit played by the board itself (monsters, and helpers like the hound)? */
@@ -103,10 +103,10 @@ function lineFrom(b, from, toward, ft) {
 /** Who an area catches (friends too; a cone or cube leaves out the caster). */
 export function caughtIn(s, u, sp, cells) {
   const ks = new Set(cells.map(key))
-  return Object.values(s.units).filter((v) => alive(v) && !(v.id === u.id && ['cone', 'cube', 'line'].includes(sp.shape)) && !(sp.choose && v.side === u.side) && cellsOf(s, v).some((c) => ks.has(key(c))))
+  return Object.values(s.units).filter((v) => alive(v) && !v.ethereal && !(sp.only && !isKind(v, sp.only)) && !antimagicked(s, v) && !(v.id === u.id && ['cone', 'cube', 'line'].includes(sp.shape)) && !(sp.choose && v.side === u.side) && cellsOf(s, v).some((c) => ks.has(key(c))))
 }
 /** The foe's Spirit Guardians this unit stands in, if any (the caster). */
-export const inAura = (s, u) => Object.values(s.units).find((g) => g.aura && g.conc === 'spirit-guardians' && alive(g) && g.side !== u.side && gap(s, g, u) * FT <= g.aura.size) || null
+export const inAura = (s, u) => Object.values(s.units).find((g) => g.aura && g.conc === g.aura.spell && alive(g) && g.side !== u.side && gap(s, g, u) * FT <= g.aura.size) || null
 /**
  * One saving throw: d20 + the save bonus, + 1d4 while Blessed (SRD: Bless adds to attack rolls and saves); `dis` rolls
  * two d20s and keeps the lower. → { roll, bless, total }
@@ -126,15 +126,24 @@ const autoFails = (u) => !!(u.paralyzed || u.stunned || u.unconscious)
 // The flags the rules read (u.blinded, u.poisoned, u.incap, u.unconscious, u.charmed {by}, u.frightened {by},
 // u.outlined, u.paralyzed, u.restrained {spell, dc}) follow the list. until: 'conc' (the caster's concentration),
 // 'caster-next' (the end of the caster's next turn), 'damage' (it takes damage), 'fight'.
-const COND_NAMES = { sealed: 'Sealed', slow: 'Slowed', baned: 'Baned', banished: 'Banished', polymorphed: 'Polymorphed', blinded: 'Blinded', poisoned: 'Poisoned', paralyzed: 'Paralyzed', restrained: 'Restrained', incap: 'Incapacitated', unconscious: 'Unconscious', charmed: 'Charmed', frightened: 'Frightened', outlined: 'Outlined', deafened: 'Deafened' }
+const COND_NAMES = { stunned: 'Stunned', pacified: "Charmed (won't fight)", commanded: 'Commanded', confused: 'Confused', dominated: 'Dominated', hampered: 'Hampered', enfeebled: 'Enfeebled', reduced: 'Reduced', dancing: 'Dancing', levitated: 'Floating', petrified: 'Petrified', nomagic: 'Befuddled', haunted: 'Haunted', phantasm: 'Phantasm', acid: 'Burning acid', cursed: 'Cursed', compelled: 'Compelled', rooted: 'Rooted', shifted: 'Sent away', sealed: 'Sealed', slow: 'Slowed', baned: 'Baned', banished: 'Banished', polymorphed: 'Polymorphed', blinded: 'Blinded', poisoned: 'Poisoned', paralyzed: 'Paralyzed', restrained: 'Restrained', incap: 'Incapacitated', unconscious: 'Unconscious', charmed: 'Charmed', frightened: 'Frightened', outlined: 'Outlined', deafened: 'Deafened' }
 export const condName = (id) => COND_NAMES[id] || id
+const OTHERWORLDLY = /aberration|celestial|elemental|fey|fiend|undead/
+/** Kinds of creature a spell may be limited to (Hold Person: 'humanoid', Animal Friendship: 'beast'). */
+export const isKind = (v, kind) => !v.type || String(v.type).includes(kind)
 export function addCond(s, v, c, events) {
+  // Freedom of Movement: no magical Paralyzed or Restrained; Protection from Evil and Good: no charm or fear from otherworldly creatures
+  if (v.freeMove && ['paralyzed', 'restrained'].includes(c.id)) { events.push({ t: 'immune', id: v.id, cond: c.id, name: condName(c.id), spell: c.src }); return }
+  if (v.pfe && ['charmed', 'frightened', 'pacified', 'dominated'].includes(c.id) && OTHERWORLDLY.test(s.units[c.by]?.type || '')) { events.push({ t: 'immune', id: v.id, cond: c.id, name: condName(c.id), spell: c.src }); return }
   v.conds = [...(v.conds || []).filter((x) => !(x.id === c.id && x.src === c.src)), c]
   v[c.id] = c.id === 'charmed' || c.id === 'frightened' ? { by: c.by } : c.id === 'restrained' ? { spell: c.src, dc: c.dc, by: c.by } : true
   if (c.speed0) v.speed0 = true
   if (c.id === 'unconscious') v.prone = true
   if (c.id === 'slow') v.ac -= 2 // Slow: −2 AC (and DEX saves), half speed, no reactions, one attack
   if (c.id === 'banished') { v.banishPos = v.pos; v.gone = true } // Banishment: off the board while the caster concentrates
+  if (c.id === 'stunned') v.stunned = { cond: true } // Power Word Stun: until a CON save at the end of its turn
+  if (c.id === 'petrified' || c.id === 'shifted') v.gone = true // Flesh to Stone's third failure: a statue, out of the fight
+  if (c.id === 'dominated' && v.domSide == null) { const by = s.units[c.by]; v.domSide = v.side; v.domAi = !!v.ai; if (by) v.side = by.side; v.ai = true } // Dominate: it fights for the caster
   if (c.id === 'sealed') v.gone = true // Resilient Sphere, Forcecage: nothing in or out (no turns, no harm) while the caster concentrates
   if (c.id === 'polymorphed') polymorphInto(s, v, c.form, events)
   events.push({ t: 'cond-on', id: v.id, by: c.by, cond: c.id, name: condName(c.id), spell: c.src })
@@ -150,6 +159,9 @@ function dropCond(s, v, c, events, why) {
   if (c.id === 'slow') v.ac += 2
   if (c.id === 'banished') { v.gone = false; v.pos = freeSpotNear(s, v, v.banishPos || v.pos); events.push({ t: 'returns', id: v.id, to: v.pos }) }
   if (c.id === 'sealed') { v.gone = false; v.pos = freeSpotNear(s, v, v.pos); events.push({ t: 'returns', id: v.id, to: v.pos, unsealed: true }) }
+  if (c.id === 'stunned' && !v.conds.some((x) => x.id === 'stunned')) v.stunned = null
+  if (c.id === 'petrified' && !v.conds.some((x) => x.id === 'petrified')) { v.gone = false; v.pos = freeSpotNear(s, v, v.pos) }
+  if (c.id === 'dominated' && v.domSide != null && !v.conds.some((x) => x.id === 'dominated')) { v.side = v.domSide; v.ai = v.domAi || undefined; v.domSide = null; v.domAi = null }
   if (c.id === 'polymorphed' && v.shape?.poly) revertShape(v, events)
   events.push({ t: 'cond-off', id: v.id, cond: c.id, name: condName(c.id), why })
 }
@@ -175,11 +187,13 @@ function zoneOf(s, u, sp, at, cells, dc, old) {
     ...(cells ? { cells: cells.map(key) } : {}), ...(sp.terrain ? { terrain: sp.terrain } : {}), ...(sp.cond ? { cond: sp.cond } : {}),
     ...(sp.prone ? { prone: true } : {}), ...(sp.breaksConc ? { breaksConc: true } : {}), ...(sp.nauseate ? { nauseate: true } : {}),
     ...(sp.drift ? { drift: sp.drift } : {}), ...(sp.silence ? { silence: true } : {}), ...(sp.pool ? { pool: sp.pool } : {}),
+    ...(sp.antimagic ? { antimagic: true } : {}), ...(sp.healFriends ? { healFriends: sp.healFriends, healMod: sp.healMod || 0 } : {}),
     ...(sp.near ? { near: sp.near } : {}), ...(sp.aim === 'self' ? { follow: true } : {}), ...(sp.keepOut ? { keepOut: true } : {}),
   }
 }
 function setZones(s, list) { s.zones = list; syncTerrain(s) }
 /** In a Silence zone: no spells with a spoken part, and no thunder damage. */
+export const antimagicked = (s, v) => (s.zones || []).some((z) => z.antimagic && inZone(s, z, v))
 export const silenced = (s, v) => (s.zones || []).some((z) => z.silence && alive(v) && inZone(s, z, v))
 /**
  * A zone works on the creatures in it (or `pick`): a save for half (or none), one roll for all; a failed save leaves its
@@ -188,7 +202,14 @@ export const silenced = (s, v) => (s.zones || []).some((z) => z.silence && alive
  */
 function zoneHits(s, z, onlyId, ctx, pick = null) {
   const by = s.units[z.by]
-  const who = pick || Object.values(s.units).filter((v) => alive(v) && (!onlyId || v.id === onlyId) && !(z.friendly && by && v.side === by.side) && !(z.breaksConc && v.id === z.by) && !(z.cond && (v.conds || []).some((c) => c.id === z.cond.id && c.src === z.spell)) && inZone(s, z, v))
+  if (z.healFriends && by) {
+    for (const v of Object.values(s.units).filter((x) => x.side === by.side && !x.gone && (x.hp > 0 || x.dying) && (!onlyId || x.id === onlyId) && inZone(s, z, x) && x.hp < x.maxHp)) {
+      const amt = sumDice(z.healFriends, ctx.face) + (z.healMod || 0), b0 = v.hp
+      v.hp = Math.min(v.maxHp, v.hp + amt)
+      ctx.events.push({ t: 'heal', id: v.id, by: z.by, name: z.name, roll: amt, amount: v.hp - b0, up: b0 === 0 || undefined })
+    }
+  }
+  const who = pick || Object.values(s.units).filter((v) => alive(v) && (!onlyId || v.id === onlyId) && !((z.friendly || z.healFriends) && by && v.side === by.side) && !(z.breaksConc && v.id === z.by) && !(z.cond && (v.conds || []).some((c) => c.id === z.cond.id && c.src === z.spell)) && inZone(s, z, v))
   if (!who.length || !(z.dice || z.cond || z.prone || z.nauseate)) return
   const r = z.dice ? rollDice(z.dice, { rng: ctx.rnd, faces: take(ctx.q, z.dice) }) : null
   let dealt = 0
@@ -239,8 +260,10 @@ function wallCells(b, from, at, ft) {
 /** Advantage and disadvantage from conditions and spells, for an attack by u on t. */
 export function condMods(u, t) {
   let adv = 0, dis = false
-  if (u.blinded || u.poisoned || u.frightened) dis = true
-  if (t.blinded || t.outlined || t.unconscious) adv++
+  if (u.blinded || u.poisoned || u.frightened || u.hampered || u.enfeebled || u.reduced || u.dancing || u.haunted) dis = true
+  if (t.blinded || t.outlined || t.unconscious || t.dancing) adv++
+  if (t.holy) dis = true // Holy Aura
+  if (t.pfe && OTHERWORLDLY.test(u.type || '')) dis = true // Protection from Evil and Good
   if (u.invisible && !t.blinded) adv++
   if (t.invisible && !t.outlined) dis = true
   if (t.blur) dis = true
@@ -283,6 +306,8 @@ function dropByConc(s, caster, events) {
     for (const b of [...(v.buffs || [])]) if (b.by === caster.id && b.conc) removeBuff(s, v, b, events)
   }
 }
+/** Dice summed with a face(sides) roller: '2d4+3'. */
+const sumDice = (expr, face) => String(expr).split('+').reduce((n, p) => { const m = /^(\d+)d(\d+)$/.exec(p.trim()); if (!m) return n + (+p || 0); let x = 0; for (let i = 0; i < +m[1]; i++) x += face(+m[2]); return n + x }, 0)
 /** The end of u's turn: its repeat saves (a failed one may turn into worse: Sleep), and conditions that last until the end of the caster's next turn. */
 function endTurnConds(s, u, face, events) {
   for (const c of [...(u.conds || [])]) {
@@ -290,7 +315,16 @@ function endTurnConds(s, u, face, events) {
     const sv = saveVs(u, c.repeat, c.dc, face, { events })
     events.push({ t: 'save', id: u.id, by: c.by, spell: condName(c.id), ability: c.repeat, ...sv, dc: c.dc, saved: sv.saved, repeat: true })
     if (sv.saved) dropCond(s, u, c, events, 'save')
-    else if (c.then) { dropCond(s, u, c, events, 'worse'); addCond(s, u, { ...c.then, by: c.by, src: c.src, dc: c.dc }, events) }
+    else {
+      if (c.hurt && alive(u)) { const d = sumDice(c.hurt, face); events.push({ t: 'cond-hurt', id: u.id, by: c.by, name: condName(c.id), damage: d, type: c.type }); hurt(s, u, d, s.units[c.by], { face, events }, { type: c.type }) }
+      if (c.then && (!c.after || (c.fails = (c.fails || 0) + 1) >= c.after)) { dropCond(s, u, c, events, 'worse'); addCond(s, u, { ...c.then, by: c.by, src: c.src, dc: c.dc }, events) }
+    }
+  }
+  for (const c of [...(u.conds || [])]) if (c.later && alive(u)) {
+    const d = sumDice(c.later, face)
+    events.push({ t: 'cond-hurt', id: u.id, by: c.by, name: condName(c.id), damage: d, type: c.type })
+    dropCond(s, u, c, events, 'time')
+    hurt(s, u, d, s.units[c.by], { face, events }, { type: c.type })
   }
   for (const v of Object.values(s.units)) for (const c of [...(v.conds || [])]) {
     if (c.until !== 'caster-next' || c.by !== u.id) continue
@@ -299,6 +333,11 @@ function endTurnConds(s, u, face, events) {
 }
 
 // ---- buffs from spells: u.buffs = [{ src, by, conc, ac, acMin, maxHp, temp, resist, weapon, favor, images, invisible, blur, deathWard, heroism, expedite }] ----
+// Beacon of Hope (hope), Holy Aura (holy), Aura of Life (lifeAura), Protection from Evil and Good (pfe), Sanctuary (its DC),
+// Resistance (ward: a die off the first hit each turn), Warding Bond (bond: the caster's id), saveBonus, Fire Shield (its dice),
+// Freedom of Movement (freeMove), Fly / Jump (glide: rough ground costs nothing extra), Blink, Globe of Invulnerability
+// (globe: the highest spell level it stops), Etherealness (ethereal), Conjure Minor Elementals (elemental: dice on hits near you)
+const BUFF_FLAGS = ['hope', 'holy', 'lifeAura', 'pfe', 'sanctuary', 'ward', 'bond', 'saveBonus', 'fireShield', 'freeMove', 'glide', 'blink', 'globe', 'ethereal', 'elemental', 'enhance']
 export function addBuff(s, v, b, events) {
   for (const old of (v.buffs || []).filter((x) => x.src === b.src)) removeBuff(s, v, old, events, true)
   v.buffs = [...(v.buffs || []), b]
@@ -317,6 +356,8 @@ export function addBuff(s, v, b, events) {
   if (b.haste) v.haste = true
   if (b.shillelagh) { const a = v.attacks.find((x) => ['quarterstaff', 'club'].includes(x.id)); if (a) { b.orig = { id: a.id, toHit: a.toHit, damage: a.damage }; const L = v.level || 1; a.toHit = v.spellAttack; a.damage = `${L >= 17 ? '2d6' : L >= 11 ? '1d12' : L >= 5 ? '1d10' : '1d8'}+${v.spellMod || 0}` } }
   if (b.resist) v.bResist = [...new Set([...(v.bResist || []), ...b.resist])]
+  if (b.speedMin) { b.speedDelta = Math.max(0, b.speedMin - v.speed); v.speed += b.speedDelta; v.ft = (v.ft || 0) + (s.order?.[s.turn] === v.id ? b.speedDelta : 0) }
+  for (const k of BUFF_FLAGS) if (b[k] != null) v[k] = b[k]
   events.push({ t: 'buff', id: v.id, by: b.by, spell: b.src, name: spellTitle(b.src), temp: b.tempRoll, ac: b.ac || b.acDelta || undefined, maxHp: b.maxHp })
 }
 function removeBuff(s, v, b, events, quiet = false) {
@@ -334,6 +375,8 @@ function removeBuff(s, v, b, events, quiet = false) {
   if (b.haste) { v.haste = false; v.lethargic = true; events.push({ t: 'haste-end', id: v.id }) }
   if (b.orig) { const a = v.attacks.find((x) => x.id === b.orig.id); if (a) Object.assign(a, { toHit: b.orig.toHit, damage: b.orig.damage }) }
   if (b.resist) v.bResist = [...new Set(v.buffs.flatMap((x) => x.resist || []))]
+  if (b.speedDelta) v.speed -= b.speedDelta
+  for (const k of BUFF_FLAGS) if (b[k] != null) v[k] = v.buffs.find((x) => x[k] != null)?.[k] ?? null
   if (!quiet) events.push({ t: 'buff-end', id: v.id, spell: b.src, name: spellTitle(b.src) })
 }
 /** Invisibility (not Greater) ends when the creature attacks, casts a spell or deals damage. */
@@ -347,7 +390,8 @@ function applyFail(s, u, x, sp, dc, events, cond = sp.cond) {
   if (sp.prone && !x.prone) { x.prone = true; events.push({ t: 'prone', id: x.id, by: u.id }) }
   if (sp.noReaction) x.reaction = false
   if (sp.breaksConc && x.conc) endConcentration(s, x, events)
-  for (const c of [cond, ...(sp.also || [])].filter(Boolean)) addCond(s, x, { ...c, by: u.id, src: sp.id, dc, ...(c.until === 'conc' && !sp.conc ? { until: 'fight' } : {}) }, events)
+  for (const c of [cond, ...(sp.also || [])].filter(Boolean)) addCond(s, x, { ...c, by: u.id, src: sp.id, dc: c.dc ?? dc, ...(c.hurt === true ? { hurt: sp.dice, type: c.type || sp.type } : {}), ...(c.until === 'conc' && !sp.conc ? { until: 'fight' } : {}) }, events)
+  if (sp.curse && cond) { u.markTarget = x.id; u.markDice = sp.curse } // Bestow Curse: your hits on it deal 1d8 necrotic more
 }
 /**
  * A save against a DC, with everything that rides on it: Paralyzed/Stunned fail STR and DEX saves, Restrained has
@@ -356,7 +400,8 @@ function applyFail(s, u, x, sp, dc, events, cond = sp.cond) {
  */
 export function saveVs(v, ability, dc, face, { dis = false, adv = false, events } = {}) {
   if (autoFails(v) && (ability === 'DEX' || ability === 'STR')) return { roll: 0, total: 0, saved: false, auto: true }
-  const sv = saveRoll(v, ability, face, { dis: dis || (v.restrained && ability === 'DEX'), adv: adv || (v.haste && ability === 'DEX') })
+  const sv = saveRoll(v, ability, face, { dis: dis || (v.restrained && ability === 'DEX') || (v.dancing && ability === 'DEX'), adv: adv || (v.haste && ability === 'DEX') || !!v.holy || (v.hope && ability === 'WIS') })
+  if (v.saveBonus) sv.total += v.saveBonus
   if (v.baned) { const r = face(4); sv.total -= r; sv.bane = r } // Bane: −1d4
   if (v.slow && ability === 'DEX') sv.total -= 2 // Slow: −2 to DEX saves
   let saved = sv.total >= dc
@@ -399,6 +444,7 @@ export function upcast(sp, L) {
   if (sp.up.beams && sp.beams) out.beams = sp.beams + sp.up.beams * above
   if (sp.up.smite && sp.smite?.dice) out.smite = { ...sp.smite, dice: moreDice(sp.smite.dice, sp.up.smite, above) }
   if (sp.up.burst && sp.burst) out.burst = { ...sp.burst, dice: moreDice(sp.burst.dice, sp.up.burst, above) }
+  if (sp.up.size && sp.size) out.size = sp.size + sp.up.size * above
   if (sp.up.targets) out.targets = (sp.targets || 1) + sp.up.targets * above
   return out
 }
@@ -445,6 +491,7 @@ function boardSpellsOf(d, cls, topSlot, left) {
   return [...out.values()]
 }
 
+const SHAPES = [['adult-red-dragon', 17], ['adult-blue-dragon', 16], ['adult-green-dragon', 15], ['tyrannosaurus-rex', 8], ['giant-ape', 7], ['mammoth', 6], ['young-red-dragon', 10], ['troll', 5], ['owlbear', 3], ['brown-bear', 1]].sort((a, b) => b[1] - a[1])
 /** A hero on the board from a derived character sheet (derive()): the same numbers as the sheet. `ch` gives the spells. */
 export function heroUnit({ id, name, d, pos, icon = null, charId = null, ch = null }) {
   const sc = d.spellcasting
@@ -668,8 +715,9 @@ function push(s, events) {
 function startTurn(s, events) {
   const u = current(s)
   // a dying hero (2024 death saves): d20 at the start of its turn: 10+ a success, 1 two failures, 20 back with 1 HP
+  if (u.dying && u.lifeAura && !u.dead) { u.hp = 1; u.dying = null; u.unconscious = false; events.push({ t: 'heal', id: u.id, name: 'Aura of Life', roll: 1, amount: 1, up: true }) }
   if (u.dying && !u.dying.stable) {
-    const roll = Math.floor(rngFrom(s)() * 20) + 1, d = u.dying
+    const r0 = rngFrom(s), roll = u.hope ? Math.max(Math.floor(r0() * 20) + 1, Math.floor(r0() * 20) + 1) : Math.floor(r0() * 20) + 1, d = u.dying
     if (roll === 20) { u.hp = 1; u.dying = null; u.unconscious = false; events.push({ t: 'death-save', id: u.id, roll, ok: d.ok, fail: d.fail, result: 'up' }) }
     else {
       if (roll === 1) d.fail += 2; else if (roll >= 10) d.ok++; else d.fail++
@@ -694,12 +742,13 @@ function startTurn(s, events) {
     if (o.sapped?.by === u.id) o.sapped = null // Sap: until the start of the attacker's next turn
   }
   if (u.boss?.legendary) u.boss.legendary.left = u.boss.legendary.max
+  if (u.ethereal === 'blink') { u.ethereal = null; events.push({ t: 'blink', id: u.id, back: true }) }
   events.push({ t: 'turn', id: u.id, round: s.round })
   for (const h of foes(s, u)) if (h.hidden && sightBetween(s.board, cellsOf(s, u), cellsOf(s, h)) && !coverBetween(s.board, cellsOf(s, u), cellsOf(s, h)) && passive(u) >= h.hidden.total) { h.hidden = null; events.push({ t: 'seen', id: h.id, by: u.id }) }
   // Prone: standing up costs half the speed. Restrained (a web): no moving. Paralyzed: no moving, no actions.
   if (u.prone && !u.paralyzed) { u.prone = false; u.ft = Math.floor(u.ft / 2); events.push({ t: 'stand', id: u.id }) }
   if (u.restrained) u.ft = 0
-  if (inAura(s, u)) u.ft = Math.floor(u.ft / 2) // Spirit Guardians: half speed in the aura
+  if (inAura(s, u)?.aura.slows) u.ft = Math.floor(u.ft / 2) // Spirit Guardians: half speed in the aura
   if (u.halfSpeed) u.ft = Math.floor(u.ft / 2 / FT) * FT
   if (u.grappled) u.ft = 0
   if (u.paralyzed) { u.ft = 0; u.action = false; u.bonus = false; events.push({ t: 'paralyzed', id: u.id }) }
@@ -710,6 +759,10 @@ function startTurn(s, events) {
   if (u.heroism) u.temp = Math.max(u.temp || 0, u.heroism) // Heroism: temporary HP at the start of each turn
   u.extraAttack = u.haste ? 1 : 0 // Haste: one more weapon attack
   if (u.slow) { u.ft = Math.floor(u.ft / 2 / FT) * FT; u.reaction = false }
+  // Charm Person, Suggestion (won't fight), Command (one lost turn), Confusion (a d10: 1–6 the turn is lost)
+  const lost = (u.conds || []).find((c) => c.id === 'pacified' || c.id === 'commanded')
+  if (lost) { u.ft = 0; u.action = false; u.bonus = false; events.push({ t: 'lose-turn', id: u.id, cond: lost.id, name: condName(lost.id) }); for (const c of [...u.conds]) if (c.id === 'commanded') dropCond(s, u, c, events, 'done') }
+  if (u.confused && !lost) { const r = Math.floor(rngFrom(s)() * 10) + 1; u.reaction = false; u.bonus = false; events.push({ t: 'confused', id: u.id, roll: r, lost: r <= 6 }); if (r <= 6) { u.ft = 0; u.action = false } }
   if (u.lethargic) { u.lethargic = false; u.ft = 0; u.action = false; u.bonus = false; events.push({ t: 'lethargy', id: u.id }) } // Haste ended: a lost turn
   // Recharge 5–6: a d6 at the start of its turn
   const rnd = rngFrom(s)
@@ -718,7 +771,7 @@ function startTurn(s, events) {
 function checkOver(s, events) {
   if (s.over) return
   const heroes = Object.values(s.units).filter((u) => u.side === 'hero' && !u.ai), enemies = Object.values(s.units).filter((u) => u.side === 'enemy')
-  if (enemies.every((u) => !alive(u) && !u.banished && !u.sealed)) s.over = 'win'
+  if (enemies.every((u) => (!alive(u) && !u.banished && !u.sealed) || (u.conds || []).some((c) => c.id === 'pacified'))) s.over = 'win'
   else if (heroes.every((u) => !alive(u) && !u.banished && !u.sealed)) s.over = 'lose'
   if (s.over) events.push({ t: 'over', result: s.over, round: s.round })
 }
@@ -731,11 +784,21 @@ export function blockers(s, u) {
   }
 }
 /** Where the unit can still move this turn: Map key → feet. */
-export const moves = (s, id) => { const u = s.units[id]; return reachable(s.board, u.pos, u.ft, { ...blockers(s, u), size: sizeOf(u) }) }
+export const moves = (s, id) => { const u = s.units[id]; return reachable(groundFor(s, u), u.pos, u.ft, { ...blockers(s, u), size: sizeOf(u) }) }
+const easy = new WeakMap()
+/** The board a unit walks: flying or free (Fly, Freedom of Movement, Jump), difficult and rough ground cost nothing extra. */
+export function groundFor(s, u) {
+  if (!u.glide && !u.freeMove) return s.board
+  let b = easy.get(s.board)
+  if (!b) { b = { ...s.board, difficult: [], zt: s.board.zt ? { ...s.board.zt, d: [], rough: [] } : undefined }; easy.set(s.board, b) }
+  return b
+}
 
 /** Can `u` use attack `a` on `t` from where it stands? → { ok, mode, why, cover } (mode: normal | adv | dis). */
 export function canAttack(s, u, a, t, from = u.pos) {
   if (!alive(t) || t.side === u.side) return { ok: false, why: 'Not an enemy' }
+  if (t.ethereal) return { ok: false, why: 'Out of this world: it can\'t be touched' }
+  if (a.melee && !a.range && (t.levitated || u.levitated) && !(t.levitated && u.levitated)) return { ok: false, why: 'Floating out of reach' }
   if (u.charmed && u.charmed.by === t.id) return { ok: false, why: "Charmed: it can't attack the charmer" }
   const A = cellsOf(s, u, from), B = cellsOf(s, t)
   const ft = cellDistance(s.board, A, B) * FT
@@ -819,6 +882,13 @@ export const damageSides = (plan, crit) => diceNeeded(plan.damage, { crit })
 
 /** One attack roll + damage (used by attacks, opportunity attacks and spell attacks). Mutates s. */
 function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak = false, events, opportunity = false, answers, asked }) {
+  if (u.sanctuary) { const b = (u.buffs || []).find((x) => x.sanctuary); if (b) removeBuff(s, u, b, events) }
+  if (u.ethereal === 'long') { const b = (u.buffs || []).find((x) => x.ethereal); if (b) removeBuff(s, u, b, events) }
+  if (t.sanctuary && t.side !== u.side) {
+    const sv = saveVs(u, 'WIS', t.sanctuary, face, { events })
+    events.push({ t: 'save', id: u.id, by: t.id, spell: 'Sanctuary', ability: 'WIS', ...sv, dc: t.sanctuary, saved: sv.saved })
+    if (!sv.saved) { events.push({ t: 'sanctuary', id: u.id, target: t.id }); return false }
+  }
   const faces = mode === 'normal' ? [face(20)] : [face(20), face(20)]
   const bless = u.blessed ? face(4) : 0
   let ac = t.ac + cover + (t.shielded ? 5 : 0)
@@ -857,7 +927,8 @@ function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak
   const e = { t: 'attack', id: u.id, target: t.id, attack: a.name, mode, d20: faces, kept: o.kept, toHit, bless: bless || undefined, total: o.total, ac, cover: cover || undefined, high: high || undefined, hit: o.hit, crit: o.crit, fumble: o.kept === 1, opportunity: opportunity || undefined, parried: parried || undefined }
   if (o.hit) {
     const smite = smiteReady(u, a)
-    const expr = damageExpr(u, a, t, sneak, mode)
+    let expr = damageExpr(u, a, t, sneak, mode)
+    if (u.elemental && gap(s, u, t) * FT <= 15) expr += `+${u.elemental}` // Conjure Minor Elementals
     const charged = !!(a.charge && (u.walked || 0) >= 20), bloodied = t.hp <= t.maxHp / 2
     const r = rollDice(expr, { crit: o.crit, rng: rnd, faces: take(q, expr, o.crit) })
     e.damage = Math.max(0, r.total); e.dmgFaces = r.rolls.flatMap((g) => g.faces); e.type = a.type
@@ -936,6 +1007,8 @@ function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak
         events.push({ t: 'cond', id: t.id, by: u.id, cond: 'stunned', ability: 'CON', ...sv, dc: u.focus.dc, saved: sv.saved, name: 'Stunning Strike' })
       }
     }
+    // Fire Shield: a melee hit from within 5 ft burns the attacker
+    if (t.fireShield && a.melee && !a.rangedUse && gap(s, u, t) <= 1 && alive(u)) { const r = rollDice(t.fireShield, { rng: rnd }); events.push({ t: 'fire-shield', id: t.id, target: u.id, damage: r.total }); hurt(s, u, r.total, t, { face, events }, { type: 'fire' }) }
     // Rampage (gnoll, once a fight): after hurting a creature that was already Bloodied, one more Rend
     if (bloodied && u.traits?.includes('rampage') && !u.rampageUsed && u.bonus && !opportunity) {
       const rend = u.attacks.find((x) => x.name === 'Rend')
@@ -970,13 +1043,17 @@ function hurt(s, t, dmg, by, { face, events }, info = {}) {
     const sv = saveRoll(t, 'CON', face), dc = 5 + dmg
     if (sv.total >= dc) { t.hp = 1; events.push({ t: 'fortitude', id: t.id, ...sv, dc }); return }
   }
+  if (dmg > 0 && t.ward && t.wardAt !== `${s.round}.${s.turn}`) { const r = face(4); t.wardAt = `${s.round}.${s.turn}`; dmg = Math.max(0, dmg - r); events.push({ t: 'ward', id: t.id, roll: r, damage: dmg }) }
+  if (by?.timeStop && by.id !== t.id && dmg > 0) { by.timeStop = 0; events.push({ t: 'timestop', id: by.id, left: 0, broke: true }) }
   if (dmg > 0 && info.type && (t.bResist || []).includes(info.type)) { dmg = Math.floor(dmg / 2); events.push({ t: 'resist', id: t.id, type: info.type, damage: dmg }) } // Stoneskin…
   if (t.temp > 0 && dmg > 0) { const soak = Math.min(t.temp, dmg); t.temp -= soak; dmg -= soak; events.push({ t: 'temp', id: t.id, soak }) }
   if (t.shape?.poly && !(t.temp > 0)) { const c = (t.conds || []).find((x) => x.id === 'polymorphed'); if (c) dropCond(s, t, c, events, 'damage'); else revertShape(t, events) }
   if (dmg > 0 && by && by.id !== t.id) endInvisible(s, by, events)
   // Death Ward: the first drop to 0 HP leaves 1 instead
   if (dmg > 0 && t.deathWard && t.hp > 0 && t.hp - dmg <= 0) { t.hp = 1; const b = (t.buffs || []).find((x) => x.deathWard); if (b) removeBuff(s, t, b, events, true); t.deathWard = false; events.push({ t: 'deathward', id: t.id }); return }
-  if (dmg > 0) for (const c of [...(t.conds || [])]) if (c.until === 'damage') dropCond(s, t, c, events, 'damage')
+  if (dmg > 0) for (const c of [...(t.conds || [])]) if (c.until === 'damage' || c.wake) dropCond(s, t, c, events, 'damage')
+  if (dmg > 0) for (const c of [...(t.conds || [])]) if (c.hurtSave && t.conds.includes(c)) { const sv = saveVs(t, c.hurtSave, c.dc, face, { events }); events.push({ t: 'save', id: t.id, by: c.by, spell: condName(c.id), ability: c.hurtSave, ...sv, dc: c.dc, saved: sv.saved, repeat: true }); if (sv.saved) dropCond(s, t, c, events, 'save') }
+  if (dmg > 0 && t.bond && !info.bond) { const g = s.units[t.bond]; if (alive(g) && g.id !== t.id) { events.push({ t: 'bond', id: g.id, target: t.id, damage: dmg }); hurt(s, g, dmg, by, { face, events }, { ...info, bond: true }) } }
   if (t.turned && dmg > 0 && !info.sear) { t.turned = null; events.push({ t: 'unturned', id: t.id }) }
   const before0 = t.hp
   t.hp = Math.max(0, t.hp - dmg)
@@ -1152,11 +1229,11 @@ function applyIntent(prev, intent) {
     if (cellsOf(s, u, to).some((c) => b.noStop.has(key(c)))) throw new Error('Someone is there')
     const drag = u.grappling && alive(s.units[u.grappling]) ? s.units[u.grappling] : null
     if (drag) b.blocked.delete(key(drag.pos))
-    const p = path(s.board, u.pos, to, { blocked: b.blocked, maxCost: drag ? Math.floor(u.ft / 2) : u.ft, size: sizeOf(u) })
+    const p = path(groundFor(s, u), u.pos, to, { blocked: b.blocked, maxCost: drag ? Math.floor(u.ft / 2) : u.ft, size: sizeOf(u) })
     if (!p) throw new Error(drag ? 'Too far (dragging costs double)' : 'Too far')
     if (drag && p.some((c) => same(c, drag.pos)) && !same(p[p.length - 1], drag.pos)) { /* walking through the one you hold: it shuffles behind */ }
     if (drag && same(p[p.length - 1], drag.pos)) throw new Error('Someone is there')
-    u.ft -= pathCost(s.board, p, u.pos, sizeOf(u)) * (drag ? 2 : 1)
+    u.ft -= pathCost(groundFor(s, u), p, u.pos, sizeOf(u)) * (drag ? 2 : 1)
     const start = u.pos
     const went = walk(s, u, p, ctx)
     if (drag && alive(drag) && went.length) {
@@ -1317,6 +1394,8 @@ function applyIntent(prev, intent) {
       sp = upcast(sp, slotAt)
     }
     if (!sp.noV && s.zones?.length && silenced(s, u)) throw new Error('Silence: no spells with words in here')
+    if (s.zones?.length && antimagicked(s, u) && !(sp.again && u.conc === sp.id)) throw new Error('Antimagic Field: no spells in here')
+    if (u.nomagic) throw new Error('Befuddled: no spells')
     const freeCast = sp.level > 0 && sp.uses > 0 && !slotAt // a feat's free cast: no slot, doesn't count as the turn's slot
     // cast again while concentrating on it (Spiritual Weapon, Call Lightning, Moonbeam…): that part of the turn, no slot
     const recast = !!(sp.again && u.conc === sp.id)
@@ -1355,6 +1434,113 @@ function applyIntent(prev, intent) {
       if (sp.conc) { if (u.conc) endConcentration(s, u, events); u.conc = sp.id }
       events.push({ t: 'cast', id: u.id, spell: sp.id, name: spellTitle(sp.id), target: t?.id, dm: true, slot, free: freeCast || undefined, conc: sp.conc })
       if (u.hidden && t && t.side !== u.side) { u.hidden = null; events.push({ t: 'seen', id: u.id, why: 'spell' }) }
+      push(s, events)
+      return { state: s, events }
+    }
+    // a casting that only readies the spell (Flame Blade, Dragon's Breath): later turns use it, with that part of the turn
+    if (sp.readyOnly && !recast) {
+      u[part] = false
+      pay()
+      if (u.conc) endConcentration(s, u, events)
+      u.conc = sp.id
+      events.push({ t: 'cast', id: u.id, spell: sp.id, name: spellTitle(sp.id), ready: true })
+      push(s, events)
+      return { state: s, events }
+    }
+    // a hostile spell ends the caster's Sanctuary and Etherealness
+    const calm = () => { for (const k of ['sanctuary', 'ethereal']) { const b = (u.buffs || []).find((x) => x[k] && (k !== 'ethereal' || x[k] === 'long')); if (b) removeBuff(s, u, b, events) } }
+    if (sp.kind === 'none') {
+      // Enthrall in a fight: those fighting you shrug it off
+      u[part] = false
+      pay()
+      if (sp.conc) { if (u.conc) endConcentration(s, u, events); u.conc = sp.id }
+      events.push({ t: 'cast', id: u.id, spell: sp.id, name: spellTitle(sp.id), none: sp.none || 'No effect in a fight' })
+      push(s, events)
+      return { state: s, events }
+    }
+    if (sp.kind === 'pw') {
+      // Power Words: no save to start; what happens depends on the creature's HP
+      const x = s.units[intent.target]
+      if (!x || x.gone || x.ethereal) throw new Error('Pick a creature')
+      if (sp.pw === 'heal' ? x.side !== u.side : x.side === u.side || !alive(x)) throw new Error(sp.pw === 'heal' ? 'Pick a friend' : 'Pick an enemy')
+      if (gap(s, u, x) * FT > sp.range) throw new Error('Out of range')
+      if (sp.pw !== 'heal' && (!clearShot(s.board, cellsOf(s, u), cellsOf(s, x)) || antimagicked(s, x))) throw new Error('No line of sight')
+      u[part] = false
+      pay()
+      if (sp.pw !== 'heal') calm()
+      events.push({ t: 'cast', id: u.id, spell: sp.id, name: spellTitle(sp.id), target: x.id })
+      if (sp.pw === 'heal') {
+        const b0 = x.hp
+        x.hp = x.maxHp
+        events.push({ t: 'heal', id: x.id, by: u.id, name: spellTitle(sp.id), roll: x.maxHp - b0, amount: x.maxHp - b0, up: b0 === 0 || undefined })
+        for (const c of [...(x.conds || [])]) if (['charmed', 'pacified', 'dominated', 'frightened', 'paralyzed', 'poisoned', 'stunned', 'haunted'].includes(c.id)) dropCond(s, x, c, events, 'cured')
+        if (x.stunned && !(x.conds || []).some((c) => c.id === 'stunned')) x.stunned = null
+      } else if (sp.pw === 'kill') {
+        if (x.hp <= 100) { events.push({ t: 'pw', id: u.id, target: x.id, name: spellTitle(sp.id), result: 'dies' }); x.temp = 0; x.deathWard = false; hurt(s, x, x.hp + x.maxHp, u, ctx, { type: 'psychic' }) }
+        else { const r = roll(sp.dice); events.push({ t: 'pw', id: u.id, target: x.id, name: spellTitle(sp.id), result: 'hurt', damage: r.total }); hurt(s, x, r.total, u, ctx, { type: 'psychic' }) }
+      } else if (sp.pw === 'stun') {
+        if (x.hp <= 150) { events.push({ t: 'pw', id: u.id, target: x.id, name: spellTitle(sp.id), result: 'stunned' }); addCond(s, x, { id: 'stunned', by: u.id, src: sp.id, dc, until: 'fight', repeat: 'CON' }, events) }
+        else { events.push({ t: 'pw', id: u.id, target: x.id, name: spellTitle(sp.id), result: 'rooted' }); addCond(s, x, { id: 'rooted', by: u.id, src: sp.id, dc, until: 'caster-next', speed0: true }, events) }
+      }
+      checkOver(s, events)
+      push(s, events)
+      return { state: s, events }
+    }
+    if (sp.kind === 'divine') {
+      // Divine Word: foes you choose within 30 ft, a CHA save; on a failure the lower its HP, the worse
+      u[part] = false
+      pay()
+      calm()
+      events.push({ t: 'cast', id: u.id, spell: sp.id, name: spellTitle(sp.id) })
+      for (const x of foes(s, u).filter((x) => gap(s, u, x) * FT <= sp.range && !antimagicked(s, x))) {
+        const sv = saveVs(x, 'CHA', dc, face, { events })
+        events.push({ t: 'save', id: x.id, by: u.id, spell: spellTitle(sp.id), ability: 'CHA', ...sv, dc, saved: sv.saved })
+        if (sv.saved || !alive(x)) continue
+        if (x.hp <= 20) { events.push({ t: 'pw', id: u.id, target: x.id, name: spellTitle(sp.id), result: 'dies' }); x.temp = 0; hurt(s, x, x.hp + x.maxHp, u, ctx, { type: 'radiant' }) }
+        else {
+          if (x.hp <= 30) addCond(s, x, { id: 'stunned', by: u.id, src: sp.id, dc, until: 'fight' }, events)
+          if (x.hp <= 40) addCond(s, x, { id: 'blinded', by: u.id, src: sp.id, dc, until: 'fight' }, events)
+          if (x.hp <= 50) addCond(s, x, { id: 'deafened', by: u.id, src: sp.id, dc, until: 'fight' }, events)
+        }
+      }
+      checkOver(s, events)
+      push(s, events)
+      return { state: s, events }
+    }
+    if (sp.kind === 'wish') {
+      // Wish on the board: up to ten friends regain all their HP and shake off what holds them
+      u[part] = false
+      pay()
+      events.push({ t: 'cast', id: u.id, spell: sp.id, name: 'Wish' })
+      for (const o of [u, ...friends(s, u), ...Object.values(s.units).filter((x) => x.side === u.side && x.dying)].filter((o, i, a) => a.indexOf(o) === i).slice(0, 10)) {
+        const b0 = o.hp
+        o.hp = o.maxHp
+        if (o.dying || o.dead) { o.dying = null; o.dead = false; o.unconscious = false }
+        events.push({ t: 'heal', id: o.id, by: u.id, name: 'Wish', roll: o.maxHp - b0, amount: o.maxHp - b0, up: b0 === 0 || undefined })
+        for (const c of [...(o.conds || [])]) if (c.by !== u.id && s.units[c.by]?.side !== u.side) dropCond(s, o, c, events, 'cured')
+      }
+      push(s, events)
+      return { state: s, events }
+    }
+    if (sp.kind === 'timestop') {
+      // Time Stop: 1d4 + 1 more turns in a row; it ends if you hurt anyone else
+      u[part] = false
+      pay()
+      u.timeStop = Math.floor(rnd() * 4) + 2
+      events.push({ t: 'cast', id: u.id, spell: sp.id, name: 'Time Stop' }, { t: 'timestop', id: u.id, left: u.timeStop, start: true })
+      push(s, events)
+      return { state: s, events }
+    }
+    if (sp.kind === 'shape') {
+      // Shapechange: the strongest form your level allows, its HP as temporary HP
+      const form = SHAPES.find(([id, cr]) => cr <= (u.level || 1) && MONSTER_BY_ID?.(id))
+      if (!form) throw new Error('No form to take')
+      u[part] = false
+      pay()
+      if (u.conc) endConcentration(s, u, events)
+      u.conc = sp.id
+      events.push({ t: 'cast', id: u.id, spell: sp.id, name: 'Shapechange' })
+      addCond(s, u, { id: 'polymorphed', by: u.id, src: sp.id, dc, until: 'conc', form: form[0] }, events)
       push(s, events)
       return { state: s, events }
     }
@@ -1460,10 +1646,25 @@ function applyIntent(prev, intent) {
     if (sp.kind === 'buff' || sp.kind === 'cure') {
       const many = (sp.targets || 1) > 1
       const who = many
-        ? [u, ...friends(s, u)].filter((o) => alive(o) && gap(s, u, o) * FT <= sp.range).sort((a, b) => (a.ai ? 1 : 0) - (b.ai ? 1 : 0) || gap(s, u, a) - gap(s, u, b)).slice(0, sp.targets)
+        ? Object.values(s.units).filter((o) => o.side === u.side && !o.gone && (alive(o) || (sp.buff?.lifeAura && o.dying)) && gap(s, u, o) * FT <= sp.range).sort((a, b) => (a.ai ? 1 : 0) - (b.ai ? 1 : 0) || gap(s, u, a) - gap(s, u, b)).slice(0, sp.targets)
         : [sp.aim === 'self' ? u : s.units[intent.target || u.id]]
       const t1 = who[0]
+      if (t1 && sp.vsFoe && t1.side !== u.side && alive(t1)) {
+        // Reduce: a CON save or smaller and weaker
+        if (gap(s, u, t1) * FT > sp.range) throw new Error('Out of range')
+        u[part] = false
+        pay()
+        calm()
+        if (sp.conc) { if (u.conc) endConcentration(s, u, events); u.conc = sp.id }
+        events.push({ t: 'cast', id: u.id, spell: sp.id, name: sp.vsFoe.name || spellTitle(sp.id), target: t1.id })
+        const sv = saveVs(t1, sp.vsFoe.save, dc, face, { events })
+        events.push({ t: 'save', id: t1.id, by: u.id, spell: sp.vsFoe.name || spellTitle(sp.id), ability: sp.vsFoe.save, ...sv, dc, saved: sv.saved })
+        if (!sv.saved) applyFail(s, u, t1, sp, dc, events, sp.vsFoe.cond)
+        push(s, events)
+        return { state: s, events }
+      }
       if (!t1 || t1.side !== u.side || t1.gone) throw new Error('Pick a friend')
+      if (sp.buff?.bond && t1.id === u.id) throw new Error('On a friend, not yourself')
       if (!many && gap(s, u, t1) * FT > Math.max(5, sp.range)) throw new Error('Out of range')
       u[part] = false
       if (sp.buff?.shillelagh && !u.attacks.some((a) => ['quarterstaff', 'club'].includes(a.id))) throw new Error('You need a club or a quarterstaff')
@@ -1478,8 +1679,16 @@ function applyIntent(prev, intent) {
         for (const o of who) {
           const b = { src: sp.id, by: u.id, conc: !!sp.conc, ...sp.buff }
           if (b.temp) b.tempRoll = roll(b.temp).total
+          if (b.acBase) b.acMin = b.acBase + (o.dexMod ?? o.init ?? 0)
+          if (b.bond) b.bond = u.id
+          if (b.sanctuary) b.sanctuary = dc
+          if (b.resistPick) { const seen = foes(s, u).flatMap((f) => (f.attacks || []).map((a) => a.type)).concat(foes(s, u).map((f) => f.breath?.type)); const ty = intent.pick && b.resistPick.includes(intent.pick) ? intent.pick : b.resistPick.find((k) => seen.includes(k)) || 'fire'; b.resist = [ty]; b.picked = ty }
+          if (b.fireShield) b.resist = ['cold']
           if (b.heroism) b.heroism = Math.max(1, u.spellMod || 1)
           addBuff(s, o, b, events)
+          for (const k of sp.cures || []) for (const c of [...(o.conds || [])]) if (c.id === k) dropCond(s, o, c, events, 'cured')
+          if (sp.buff.freeMove && o.grappled) releaseGrapple(s, o, events)
+          if (sp.buff.freeMove && o.restrained && !o.restrained.spell) o.restrained = null
         }
         if (sp.buff.expedite) { u.dashed = true; u.ft += u.restrained || u.grappled ? 0 : u.speed; events.push({ t: 'dash', id: u.id, ft: u.ft, bonus: true }) }
       }
@@ -1487,8 +1696,8 @@ function applyIntent(prev, intent) {
       push(s, events)
       return { state: s, events }
     }
-    if (sp.kind === 'area') {
-      const at = intent.at
+    if (sp.kind === 'area' || sp.kind === 'prism') {
+      const at = sp.aim === 'self' ? { ...u.pos } : intent.at
       if (!at || !inBounds(s.board, at)) throw new Error('Pick a spot')
       if ((sp.shape === 'sphere' || sp.shape === 'square') && (cellDistance(s.board, cellsOf(s, u), [at]) * FT > sp.range || !seePoint(s.board, cellsOf(s, u), at))) throw new Error('Out of range')
       u[part] = false
@@ -1498,7 +1707,30 @@ function applyIntent(prev, intent) {
       const cells = areaCells(s, u, sp, at)
       events.push({ t: 'area', id: u.id, spell: sp.id, name, cells: cells.map(key), type: sp.type, shape: sp.shape, at })
       endInvisible(s, u, events)
-      const r = sp.dice ? roll(sp.dice) : null
+      calm()
+      const r = sp.dice ? roll(sp.dice) : null, r2 = sp.plus ? roll(sp.plus.dice) : null
+      if (sp.kind === 'prism') {
+        // each creature in the cone: a DEX save, and a d8 picks its ray (8: two rays)
+        const RAYS = [['fire'], ['acid'], ['lightning'], ['poison'], ['cold'], ['indigo'], ['violet']]
+        for (const v of caughtIn(s, u, sp, cells)) {
+          const sv = saveVs(v, 'DEX', dc, face, { events })
+          const d8 = Math.floor(rnd() * 8) + 1, rays = d8 === 8 ? [RAYS[Math.floor(rnd() * 7)], RAYS[Math.floor(rnd() * 7)]] : [RAYS[d8 - 1]]
+          for (const [ray] of rays) {
+            if (!alive(v)) break
+            if (ray === 'indigo' || ray === 'violet') {
+              events.push({ t: 'save', id: v.id, by: u.id, spell: `${name} (${ray})`, ability: 'DEX', ...sv, dc, saved: sv.saved, area: true })
+              if (!sv.saved) addCond(s, v, ray === 'indigo' ? { id: 'restrained', by: u.id, src: sp.id, dc, until: 'fight', repeat: 'CON', after: 3, then: { id: 'petrified', until: 'fight' } } : { id: 'blinded', by: u.id, src: sp.id, dc, until: 'fight', repeat: 'WIS' }, events)
+            } else {
+              const dmg = sv.saved ? Math.floor(r.total / 2) : r.total
+              events.push({ t: 'save', id: v.id, by: u.id, spell: `${name} (${ray})`, ability: 'DEX', ...sv, dc, saved: sv.saved, damage: dmg, type: ray, area: true })
+              hurt(s, v, dmg, u, ctx, { type: ray })
+            }
+          }
+        }
+        checkOver(s, events)
+        push(s, events)
+        return { state: s, events }
+      }
       for (const v of caughtIn(s, u, sp, cells)) {
         // Careful Spell: up to CHA mod friends succeed and take nothing (it would be half on a save)
         const careful = metas.includes('careful') && v.side === u.side && carefulLeft-- > 0
@@ -1506,6 +1738,7 @@ function applyIntent(prev, intent) {
         const dmg = careful || !r ? 0 : saved ? (sp.half === false ? 0 : Math.floor(r.total / 2)) : r.total
         events.push({ t: 'save', id: v.id, by: u.id, spell: name, ability: sp.save, ...sv, dc, saved, damage: dmg, type: sp.type, area: true })
         if (dmg > 0) hurt(s, v, dmg, u, ctx, { type: sp.type })
+        if (r2 && alive(v) && !careful) { const d2 = saved ? Math.floor(r2.total / 2) : r2.total; events.push({ t: 'save', id: v.id, by: u.id, spell: name, ability: sp.save, ...sv, dc, saved, damage: d2, type: sp.plus.type, area: true, second: true }); hurt(s, v, d2, u, ctx, { type: sp.plus.type }) }
         if (!saved && alive(v)) applyFail(s, u, v, sp, dc, events)
         // Thunderwave: pushed 10 ft away on a failed save (as far as the way is open)
         if (sp.push && !saved && alive(v)) {
@@ -1531,8 +1764,8 @@ function applyIntent(prev, intent) {
       if (u.conc) endConcentration(s, u, events)
       u[part] = false
       pay()
-      u.conc = sp.id; u.aura = { size: sp.size, save: sp.save, dice: sp.dice, type: sp.type, dc, name: 'Spirit Guardians' }
-      events.push({ t: 'aura', id: u.id, name: 'Spirit Guardians' })
+      u.conc = sp.id; u.aura = { spell: sp.id, size: sp.size, save: sp.save, dice: sp.dice, type: sp.type, dc, name: spellTitle(sp.id), slows: sp.id === 'spirit-guardians' }
+      events.push({ t: 'aura', id: u.id, name: spellTitle(sp.id) })
       push(s, events)
       return { state: s, events }
     }
@@ -1546,7 +1779,8 @@ function applyIntent(prev, intent) {
         if (!x || x.side === u.side || !alive(x)) throw new Error('Pick enemies')
         if (gap(s, u, x) * FT > sp.range) throw new Error('Out of range')
         if (!clearShot(s.board, cellsOf(s, u), cellsOf(s, x))) throw new Error('No line of sight')
-        if (sp.only === 'humanoid' && x.type && !String(x.type).includes('humanoid')) throw new Error('Only a Humanoid')
+        if (sp.only && !isKind(x, sp.only)) throw new Error(`Only a ${sp.only[0].toUpperCase() + sp.only.slice(1)}`)
+        if (antimagicked(s, x)) throw new Error('Antimagic Field: no magic reaches it')
       }
       intent = { ...intent, target: list[0] }
     }
@@ -1557,8 +1791,10 @@ function applyIntent(prev, intent) {
     const ft = gap(s, u, t) * FT
     if (ft > sp.range) throw new Error('Out of range')
     if (sp.aim === 'foe' && !clearShot(s.board, cellsOf(s, u), cellsOf(s, t))) throw new Error('No line of sight')
-    if (sp.only === 'humanoid' && t.type && !String(t.type).includes('humanoid')) throw new Error('Only a Humanoid')
+    if (sp.only && !isKind(t, sp.only)) throw new Error(`Only a ${sp.only[0].toUpperCase() + sp.only.slice(1)}`)
+    if (t.ethereal || (t.id !== u.id && antimagicked(s, t))) throw new Error(t.ethereal ? 'Out of this world: out of reach' : 'Antimagic Field: no magic reaches it')
     u[part] = false
+    if (sp.aim === 'foe') calm()
     // moving a Hunter's Mark or Hex whose creature has dropped: a bonus action, no new slot
     const moving = sp.kind === 'mark' && u.conc === sp.id && u.markTarget && !alive(s.units[u.markTarget])
     if (sp.level > 0 && !moving) { if (freeMark) u.freeMarks--; else pay() }
@@ -1572,15 +1808,17 @@ function applyIntent(prev, intent) {
       for (const id of [...new Set(list || [t.id])]) {
         const x = s.units[id]
         if (!alive(x)) continue
-        const sv = saveVs(x, sp.save, dc, face, { events, dis: heightenOn === x.id })
+        if (x.sanctuary && x.side !== u.side) { const s2 = saveVs(u, 'WIS', x.sanctuary, face, { events }); events.push({ t: 'save', id: u.id, by: x.id, spell: 'Sanctuary', ability: 'WIS', ...s2, dc: x.sanctuary, saved: s2.saved }); if (!s2.saved) { events.push({ t: 'sanctuary', id: u.id, target: x.id }); continue } }
+        const sv = sp.noSave ? { roll: 0, total: 0, saved: false, auto: true } : saveVs(x, sp.save, dc, face, { events, dis: heightenOn === x.id, adv: !!sp.saveAdv })
         const saved = sv.saved
         const e = { t: 'save', id: x.id, by: u.id, spell: name, ability: sp.save, ...sv, dc, saved }
-        if (sp.dice && (!saved || sp.half)) { const r = roll(sp.dice); e.damage = saved ? Math.floor(r.total / 2) : r.total; e.type = sp.type }
+        if (sp.dice && (!saved || sp.half || sp.sure)) { const r = roll(sp.dice); e.damage = saved && !sp.sure ? Math.floor(r.total / 2) : r.total; e.type = sp.type }
         if (!saved && sp.mocks) { x.mocked = true; e.mocked = true }
         events.push(e)
         if (e.damage) hurt(s, x, e.damage, u, ctx, { type: sp.type })
         if (!saved && alive(x)) applyFail(s, u, x, sp, dc, events)
       }
+      checkOver(s, events)
     } else if (sp.kind === 'attack') {
       const dis = (sp.range > 5 && !sp.fromAfar && foes(s, u).some((o) => gap(s, u, o) === 1 && !helpless(o))) || !!u.prone || !!u.restrained || !!u.mocked || (t.dodging && !helpless(t)), high = highGround(s.board, u.pos, t.pos), adv = t.marked || high || !!u.innateOn || t.paralyzed || t.stunned || t.restrained
       const c = { mode: adv && dis ? 'normal' : dis ? 'dis' : adv ? 'adv' : 'normal', high, cover: sp.ignoresCover ? 0 : (coverBetween(s.board, cellsOf(s, u), cellsOf(s, t)) ? 2 : 0) }
@@ -1589,6 +1827,7 @@ function applyIntent(prev, intent) {
       const hitOnce = (x, mode) => {
         const cx = x.id === t.id ? c : { ...c, high: highGround(s.board, u.pos, x.pos), cover: sp.ignoresCover ? 0 : (coverBetween(s.board, cellsOf(s, u), cellsOf(s, x)) ? 2 : 0), mode: mode ?? (dis && !x.marked ? 'dis' : (x.marked || highGround(s.board, u.pos, x.pos)) && !dis ? 'adv' : 'normal') }
         const hit = strike(s, u, x, { name, toHit: u.spellAttack, damage: sp.addMod && u.spellMod ? `${sp.dice}+${u.spellMod}` : sp.dice, type: sp.type, marks: sp.marks, melee: sp.range <= 5, seeking: metas.includes('seeking') || undefined }, { ...cx, ...ctx })
+        if (!hit && sp.missHalf && alive(x) && !events.some((e) => e.t === 'sanctuary' && e.id === u.id)) { const r = roll(sp.dice); const d = Math.floor(r.total / 2); events.push({ t: 'graze', id: u.id, target: x.id, name, damage: d, type: sp.type }); hurt(s, x, d, u, ctx, { type: sp.type }) }
         if (hit && sp.slows) x.slowed = sp.slows
         if (hit && sp.onHit && alive(x)) addCond(s, x, { ...sp.onHit, by: u.id, src: sp.id, dc }, events)
         if (hit && sp.lifesteal) { const last = [...events].reverse().find((e) => e.t === 'attack' && e.target === x.id); const back = Math.floor((last?.damage || 0) * sp.lifesteal); if (back > 0) { const b0 = u.hp; u.hp = Math.min(u.maxHp, u.hp + back); events.push({ t: 'heal', id: u.id, by: u.id, name, roll: back, amount: u.hp - b0 }) } }
@@ -1642,8 +1881,12 @@ function applyIntent(prev, intent) {
       const who = (sp.targets || 1) > 1
         ? [u, ...friends(s, u)].filter((o) => !o.gone && gap(s, u, o) * FT <= sp.range && o.hp < o.maxHp).sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp).slice(0, sp.targets)
         : [t]
+      let pool = sp.pool || 0
       for (const o of who) {
-        const r = rollDice(`${sp.dice}${sp.addMod && u.spellMod ? `+${u.spellMod}` : ''}`, { rng: rnd, faces: take(q, sp.dice) })
+        const expr = `${sp.dice}${sp.addMod && u.spellMod ? `+${u.spellMod}` : ''}`
+        const r = sp.pool ? { total: Math.min(pool, o.maxHp - o.hp) } : rollDice(expr, { rng: rnd, faces: take(q, sp.dice) })
+        if (sp.pool) pool -= r.total
+        if (o.hope && !sp.pool) r.total = Math.max(r.total, String(expr).split('+').reduce((n, p) => { const m = /^(\d+)d(\d+)$/.exec(p.trim()); return n + (m ? +m[1] * +m[2] : +p || 0) }, 0)) // Beacon of Hope: the most it can heal
         const before = o.hp
         o.hp = Math.min(o.maxHp, o.hp + Math.max(0, r.total))
         events.push({ t: 'heal', id: o.id, by: u.id, name, roll: r.total, amount: o.hp - before, up: before === 0 || undefined })
@@ -1677,6 +1920,8 @@ function applyIntent(prev, intent) {
     if (u.paralyzed && !(u.conds || []).some((c) => c.id === 'paralyzed')) { u.paralyzed = false; events.push({ t: 'unparalyzed', id: u.id }) } // a ghoul's claw: until the end of its next turn
     if (u.mocked) u.mocked = false // Vicious Mockery: only until the end of its next turn
     for (const o of Object.values(s.units)) if (o.marked?.by === u.id && o.marked.until === 'end') { if (o.marked.age >= 1) o.marked = false; else o.marked.age = 1 }
+    if (u.blink && alive(u)) { const r = Math.floor(rnd() * 6) + 1; if (r >= 4) u.ethereal = 'blink'; events.push({ t: 'blink', id: u.id, roll: r, gone: r >= 4 }) }
+    if (u.timeStop > 0 && alive(u) && !s.over) { u.timeStop--; events.push({ t: 'timestop', id: u.id, left: u.timeStop }); startTurn(s, events); push(s, events); return { state: s, events } }
     legendaryAfter(s, u, ctx)
     // the next one to act; a dying hero's turn is only its death save (startTurn rolls it), then the turn moves on
     let guard = s.order.length * 3

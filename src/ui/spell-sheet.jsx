@@ -56,6 +56,7 @@ export function SpellSheet({ u, myTurn, dm, onCast, onClose }) {
                     <small className="spell-cost">{again ? `${timeWord[sp.again]} · again, no slot` : timeWord[sp.time] || 'Action'}{again ? '' : sp.level ? (sp.uses > 0 ? ` · free (${sp.uses})` : ` · L${sp.level} slot`) : ' · cantrip'}{sp.range ? ` · ${sp.range >= 999 ? 'sight' : `${sp.range} ft`}` : ' · self'}{sp.conc ? ' · conc.' : ''}</small>
                   </div>
                   {info?.summary && <p className="spell-sum">{info.summary}</p>}
+                  {sp.note && <p className="spell-note"><b>On the board:</b> {sp.note}</p>}
                   <div className="spell-go">
                     {sp.kind === 'dm' ? <span className="tag dm-tag"><GameIcon id="board.dmspell" size={14} /> DM decides</span> : <span className="tag">Plays on the board</span>}
                     {sp.feat && <span className="tag">{sp.feat}</span>}

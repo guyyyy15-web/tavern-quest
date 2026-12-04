@@ -44,30 +44,33 @@ test('a cleric 5 sees every fight spell she prepared, not Light', () => {
   const ids = u.spells.map((x) => x.id)
   for (const id of ['sacred-flame', 'bless', 'hold-person', 'spiritual-weapon', 'spirit-guardians']) assert.ok(ids.includes(id), `${id} in ${ids}`)
   for (const id of ['light', 'guidance', 'prayer-of-healing']) assert.ok(!ids.includes(id), `${id} not on the board`)
-  assert.equal(u.spells.find((x) => x.id === 'calm-emotions').kind, 'dm')
+  assert.equal(u.spells.find((x) => x.id === 'calm-emotions').kind, 'area', 'Calm Emotions is played by the board (step 5)')
   assert.equal(u.spells.find((x) => x.id === 'hold-person').kind, 'save', 'Hold Person is played by the board (step 3)')
   assert.equal(u.spells.find((x) => x.id === 'bless').kind, 'bless')
 })
 
 test('DM decides: the spell takes the action, a slot and concentration, and goes to the log', () => {
-  let s = fight([unit({ classId: 'cleric', level: 5, spells: { cantrips: ['sacred-flame'], prepared: ['bless', 'calm-emotions', 'spiritual-weapon', 'hold-person'] } }, { x: 1, y: 1 }), foe('g', { x: 4, y: 1 })])
+  // the summons (step 7) are still DM decides: Giant Insect
+  const druid = (at) => unit({ classId: 'druid', level: 7, spells: { cantrips: ['produce-flame'], prepared: ['giant-insect', 'healing-word', 'entangle'] } }, at)
+  let s = fight([druid({ x: 1, y: 1 }), foe('g', { x: 4, y: 1 })])
   const before = { ...s.units.hero.slotsBy }
-  assert.throws(() => apply(s, { t: 'cast', id: 'hero', spell: 'calm-emotions', target: 'g', slot: 1 }), /level or higher/)
-  const r = apply(s, { t: 'cast', id: 'hero', spell: 'calm-emotions', target: 'g' })
+  assert.throws(() => apply(s, { t: 'cast', id: 'hero', spell: 'giant-insect', target: 'g', slot: 2 }), /level or higher/)
+  const r = apply(s, { t: 'cast', id: 'hero', spell: 'giant-insect', target: 'g' })
   const u = r.state.units.hero
-  assert.equal(u.action, false); assert.equal(u.conc, 'calm-emotions'); assert.equal(u.slotsBy[2], before[2] - 1)
+  assert.equal(u.action, false); assert.equal(u.conc, 'giant-insect'); assert.equal(u.slotsBy[4], before[4] - 1)
   const e = r.events.find((x) => x.t === 'cast')
-  assert.equal(e.dm, true); assert.equal(e.target, 'g'); assert.equal(e.slot, 2)
+  assert.equal(e.dm, true); assert.equal(e.target, 'g'); assert.equal(e.slot, 4)
   // one spell slot a turn (2024), even for a bonus-action spell
-  assert.throws(() => apply(r.state, { t: 'cast', id: 'hero', spell: 'spiritual-weapon', target: 'g' }), /One spell slot a turn/)
-  // a new concentration spell ends the old one (next turn: Bless)
+  r.state.units.hero.hp -= 3
+  assert.throws(() => apply(r.state, { t: 'cast', id: 'hero', spell: 'healing-word', target: 'hero' }), /One spell slot a turn/)
+  // a new concentration spell ends the old one (next turn: Entangle)
   s = r.state; s.units.hero.action = true; s.units.hero.slotUsed = false
-  const r2 = apply(s, { t: 'cast', id: 'hero', spell: 'bless' })
-  assert.ok(r2.events.some((x) => x.t === 'conc-end' && x.spell === 'calm-emotions'))
-  // out of range
-  const far = fight([unit({ classId: 'cleric', level: 5, spells: { cantrips: [], prepared: ['calm-emotions'] } }, { x: 0, y: 0 }), foe('g', { x: 9, y: 9 })])
+  const r2 = apply(s, { t: 'cast', id: 'hero', spell: 'entangle', at: { x: 4, y: 1 } })
+  assert.ok(r2.events.some((x) => x.t === 'conc-end' && x.spell === 'giant-insect'))
+  // out of range: 60 ft reaches 45 ft
+  const far = fight([druid({ x: 0, y: 0 }), foe('g', { x: 9, y: 9 })])
   far.units.g.pos = { x: 9, y: 9 }
-  assert.doesNotThrow(() => apply(far, { t: 'cast', id: 'hero', spell: 'calm-emotions', target: 'g' })) // 60 ft reaches 45 ft
+  assert.doesNotThrow(() => apply(far, { t: 'cast', id: 'hero', spell: 'giant-insect', target: 'g' }))
 })
 
 test('reaction spells are listed but cast when they happen', () => {
