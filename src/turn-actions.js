@@ -53,6 +53,15 @@ export function turnActions(s, u) {
 
   // ---- basic actions (2024)
   const basic = (x) => add({ group: 'basic', ...x })
+  // the extra Light-weapon attack (with Nick: free once a turn) after attacking with a Light weapon
+  const off = u.lightAttack && !u.offhandUsed && u.attacks.find((w) => w.light && w.id !== u.lightAttack)
+  if (off) {
+    const nick = !u.nickUsed && (off.mastery === 'nick' || u.attacks.find((w) => w.id === u.lightAttack)?.mastery === 'nick')
+    add({ id: 'offhand', name: `Off-hand ${off.name}`, icon: `w.${off.id}`, cost: [C(nick ? 'free' : 'bonus')], note: `${off.damage.replace(/\+\d+$/, '')}${nick ? ' · Nick' : ''}`, aim: 'foe', intent: { t: 'attack', attack: off.id, offhand: true } })
+  }
+  // a dying friend next to you: Stabilize (Medicine DC 10)
+  const dying = Object.values(s.units).find((x) => x.side === u.side && x.dying && !x.dying.stable && gap(s, u, x) === 1)
+  if (dying) add({ id: 'stabilize', name: 'Stabilize', icon: 'board.heal', cost: [C('action')], note: `${dying.name}: Medicine DC 10`, aim: 'friend-touch', intent: { t: 'stabilize' } })
   basic({ id: 'shove', name: 'Shove', icon: 'board.shove', cost: [C('attack')], note: `DC ${8 + (u.strMod ?? 0) + (u.prof ?? 2)} · push 5 ft or Prone`, aim: 'adjacent-foe', intent: { t: 'shove' },
     options: [{ id: 'push', label: 'Push 5 ft away', patch: { how: 'push' } }, { id: 'prone', label: 'Knock Prone', patch: { how: 'prone' } }], why: !nextToFoe ? 'Stand next to a foe' : '' })
   if (!u.grappling) basic({ id: 'grapple', name: 'Grapple', icon: 'board.grapple', cost: [C('attack')], note: `DC ${8 + (u.strMod ?? 0) + (u.prof ?? 2)} · speed 0, drag it`, aim: 'adjacent-foe', intent: { t: 'grapple' }, why: !nextToFoe ? 'Stand next to a foe' : '' })

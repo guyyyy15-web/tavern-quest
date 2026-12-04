@@ -177,6 +177,11 @@ export function condMods(u, t) {
   if (t.blur) dis = true
   return { adv, dis }
 }
+/** Does this unit get a turn? The living, and dying heroes (their turn is a death save). */
+const takesTurn = (u) => alive(u) || !!(u?.dying && !u.dying.stable)
+/** The ability modifier of a weapon's damage stripped out (Cleave, an off-hand attack): "1d6+3" → "1d6". */
+const noMod = (a) => (a.abil > 0 ? a.damage.replace(new RegExp(`\\+${a.abil}(?!\\d)`), '') : a.damage)
+
 /** The nearest free square to `at` for v (a banished creature coming back). */
 function freeSpotNear(s, v, at) {
   const others = new Set(Object.values(s.units).filter((x) => x.id !== v.id && alive(x)).flatMap((x) => cellsOf(s, x).map(key)))
@@ -394,6 +399,8 @@ export function heroUnit({ id, name, d, pos, icon = null, charId = null, ch = nu
     saves: Object.fromEntries(Object.entries(d.saves || {}).map(([k, v]) => [k, v.value])),
     attacks: d.attacks.filter((a) => a.id !== 'unarmed' || d.attacks.length === 1 || isAct('ma-bonus')).map((a) => ({
       id: a.id, name: a.name, toHit: a.toHit, damage: a.damage, type: a.type, weapon: true, unarmed: a.id === 'unarmed' || undefined,
+      // 2024 Weapon Mastery (the hero's chosen weapons), the ability modifier in its damage (Graze, Cleave, off-hand), Light
+      mastery: a.mastery?.name || undefined, abil: (a.damageParts || []).filter((p) => p.kind === 'ability').reduce((n, p) => n + p.value, 0), light: (a.props || []).includes('light') || undefined,
       reach: (a.props || []).includes('reach') ? 10 : 5,
       melee: !a.range || (a.props || []).includes('thrown'),
       range: rangeOf(a.range),
@@ -420,7 +427,7 @@ export function heroUnit({ id, name, d, pos, icon = null, charId = null, ch = nu
     // basic actions: Shove and Grapple (DC 8 + STR + proficiency), Jump (STR score), escaping a grapple
     strMod: mod('STR'), strScore: d.scores?.STR?.total ?? 10, prof, escape: Math.max(d.skills?.find?.((k) => k.id === 'athletics')?.value ?? mod('STR'), d.skills?.find?.((k) => k.id === 'acrobatics')?.value ?? mod('DEX')),
     // reactions: Shield (if known), Uncanny Dodge, Deflect Attacks; prefs are set by the board (u.react)
-    stealth: d.skills?.find?.((k) => k.id === 'stealth')?.value ?? mod('DEX'), passive: d.passivePerception ?? 10,
+    stealth: d.skills?.find?.((k) => k.id === 'stealth')?.value ?? mod('DEX'), medicine: d.skills?.find?.((k) => k.id === 'medicine')?.value ?? mod('WIS'), passive: d.passivePerception ?? 10,
     shieldSpell: known.includes('shield') || undefined,
     uncanny: !!act('uncanny-dodge') || undefined,
     deflect: act('deflect')?.roll?.expr || undefined,
@@ -584,18 +591,36 @@ export function newFight({ board, units, seed = 1, intro = null, heroesFirst = f
   return s
 }
 
-function push(s, events) { for (const e of events) { e.n = ++s.seq; s.log.push(e) } if (s.log.length > 400) s.log = s.log.slice(-400) }
+function push(s, events) {
+  for (const u of Object.values(s.units)) if (u.hp > 0 && (u.dying || u.dead)) { u.dying = null; u.dead = false; if (!(u.conds || []).some((c) => c.id === 'unconscious')) u.unconscious = false; events.push({ t: 'revived', id: u.id }) }
+  for (const e of events) { e.n = ++s.seq; s.log.push(e) } if (s.log.length > 400) s.log = s.log.slice(-400) }
 function startTurn(s, events) {
   const u = current(s)
+  // a dying hero (2024 death saves): d20 at the start of its turn: 10+ a success, 1 two failures, 20 back with 1 HP
+  if (u.dying && !u.dying.stable) {
+    const roll = Math.floor(rngFrom(s)() * 20) + 1, d = u.dying
+    if (roll === 20) { u.hp = 1; u.dying = null; u.unconscious = false; events.push({ t: 'death-save', id: u.id, roll, ok: d.ok, fail: d.fail, result: 'up' }) }
+    else {
+      if (roll === 1) d.fail += 2; else if (roll >= 10) d.ok++; else d.fail++
+      const result = d.fail >= 3 ? 'dead' : d.ok >= 3 ? 'stable' : null
+      if (result === 'dead') { u.dead = true; u.dying = null }
+      if (result === 'stable') d.stable = true
+      events.push({ t: 'death-save', id: u.id, roll, ok: Math.min(3, d.ok), fail: Math.min(3, d.fail), result })
+      if (u.dying) { u.ft = 0; u.action = false; u.bonus = false; u.reaction = false; return }
+      return
+    }
+  }
   u.ft = Math.max(0, u.speed - (u.slowed || 0)); u.slowed = 0 // Ray of Frost: 10 ft less until then
   if (u.haste) u.ft *= 2 // Haste: double speed
   u.action = true; u.bonus = true; u.reaction = true; u.dashed = false; u.disengaged = false; u.sneakUsed = false
   u.attacksLeft = 0; u.surged = false; u.smiteArmed = false; u.walked = 0; u.multiUsed = []
+  u.cleaveUsed = false; u.nickUsed = false; u.lightAttack = null; u.offhandUsed = false
   u.noOA = false; u.dodging = false; u.reckless = false; u.aimed = false; u.stunArmed = false; u.stunUsed = false; u.tookAttack = false; u.jumpX2 = false; u.castLeveled = false; u.shielded = false; u.slotUsed = false
   for (const o of Object.values(s.units)) {
     if (o.marked?.by === u.id && o.marked.until === 'start') o.marked = false
     if (o.stunned?.by === u.id) { o.stunned = null; events.push({ t: 'unstunned', id: o.id }) } // Stunning Strike: until the start of the monk's next turn
     if (o.halfSpeed === u.id) o.halfSpeed = null
+    if (o.sapped?.by === u.id) o.sapped = null // Sap: until the start of the attacker's next turn
   }
   events.push({ t: 'turn', id: u.id, round: s.round })
   for (const h of foes(s, u)) if (h.hidden && sightBetween(s.board, cellsOf(s, u), cellsOf(s, h)) && !coverBetween(s.board, cellsOf(s, u), cellsOf(s, h)) && passive(u) >= h.hidden.total) { h.hidden = null; events.push({ t: 'seen', id: h.id, by: u.id }) }
@@ -659,6 +684,8 @@ export function canAttack(s, u, a, t, from = u.pos) {
   if (u.reckless && a.melee && !ranged) adv++ // Reckless Attack: advantage on melee attacks this turn…
   if (t.reckless) adv++ // …and attacks against the barbarian have advantage until its next turn
   if (u.aimed) adv++ // Steady Aim
+  if (u.vex?.target === t.id) adv++ // Vex: advantage on the next attack against that creature
+  if (u.sapped) dis = true // Sap: disadvantage on its next attack roll
   if (u.hidden) adv++ // an unseen attacker (Hide)
   if (t.hidden) dis = true // attacking someone you can't see
   if (u.grappled && u.grappled.by !== t.id) dis = true // Grappled: disadvantage against anyone but the grappler
@@ -750,6 +777,8 @@ function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak
   if (o.hit && !o.crit && t.traits?.includes('parry') && t.reaction && !helpless(t) && a.melee && !a.rangedUse && o.total < ac + 2) { o.hit = false; t.reaction = false; parried = true }
   if (t.marked && !opportunity) t.marked = false
   if (u.hidden) { u.hidden = null; events.push({ t: 'seen', id: u.id, why: 'attack' }) }
+  if (u.vex?.target === t.id) u.vex = null // Vex is used up by this attack
+  if (u.sapped) u.sapped = null // Sap is used up by this attack roll
   endInvisible(s, u, events)
   if (u.mocked) u.mocked = false
   const e = { t: 'attack', id: u.id, target: t.id, attack: a.name, mode, d20: faces, kept: o.kept, toHit, bless: bless || undefined, total: o.total, ac, cover: cover || undefined, high: high || undefined, hit: o.hit, crit: o.crit, fumble: o.kept === 1, opportunity: opportunity || undefined, parried: parried || undefined }
@@ -798,6 +827,23 @@ function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak
         if (!saved) t[a.save.cond] = true
         events.push({ t: 'cond', id: t.id, by: u.id, cond: a.save.cond, ability: a.save.ability, ...sv, dc: a.save.dc, saved })
       }
+      // Weapon Mastery (2024) on a hit
+      if (a.mastery && a.weapon) {
+        const m = a.mastery, prof = u.prof || 2
+        if (m === 'push' && sizeOf(t) <= 2) { events.push({ t: 'mastery', id: u.id, target: t.id, name: 'Push' }); shove(s, t, u.pos, 10, { events, face, rnd, q }) }
+        if (m === 'sap') { t.sapped = { by: u.id }; events.push({ t: 'mastery', id: u.id, target: t.id, name: 'Sap' }) }
+        if (m === 'slow' && e.damage > 0) { t.slowed = Math.max(t.slowed || 0, 10); events.push({ t: 'mastery', id: u.id, target: t.id, name: 'Slow' }) }
+        if (m === 'vex' && e.damage > 0) { u.vex = { target: t.id, armed: false }; events.push({ t: 'mastery', id: u.id, target: t.id, name: 'Vex' }) }
+        if (m === 'topple' && !t.prone) {
+          const dc = 8 + (a.abil || 0) + prof, sv = saveVs(t, 'CON', dc, face, { events })
+          events.push({ t: 'save', id: t.id, by: u.id, spell: 'Topple', ability: 'CON', ...sv, dc, saved: sv.saved })
+          if (!sv.saved) { t.prone = true; events.push({ t: 'prone', id: t.id, by: u.id }) }
+        }
+        if (m === 'cleave' && !u.cleaveUsed && a.melee && !a.rangedUse && !opportunity) {
+          const x = Object.values(s.units).find((v) => v.id !== t.id && alive(v) && v.side !== u.side && gap(s, t, v) === 1 && canAttack(s, u, a, v).ok)
+          if (x) { u.cleaveUsed = true; const c2 = canAttack(s, u, a, x); events.push({ t: 'mastery', id: u.id, target: x.id, name: 'Cleave' }); strike(s, u, x, { ...a, name: `${a.name} (Cleave)`, damage: noMod(a), mastery: null }, { mode: c2.mode, cover: c2.cover, high: c2.high, face, rnd, q, events, answers, asked }) }
+        }
+      }
       // a smite spell readied: it goes off on this melee weapon hit (Ensnaring Strike: STR save or Restrained; Shining Smite: Outlined)
       if (u.smiteSpell && a.weapon && a.melee && !a.rangedUse) {
         const ss = u.smiteSpell; u.smiteSpell = null
@@ -823,7 +869,11 @@ function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak
       const next = [t, ...foes(s, u)].find((x) => alive(x) && rend && canAttack(s, u, rend, x).ok)
       if (next) { u.rampageUsed = true; u.bonus = false; events.push({ t: 'rampage', id: u.id, target: next.id }); const c = canAttack(s, u, rend, next); strike(s, u, next, rend, { mode: c.mode, cover: c.cover, face, rnd, q, events }) }
     }
-  } else events.push(e)
+  } else {
+    events.push(e)
+    // Graze (Weapon Mastery): a miss still deals the ability modifier
+    if (a.mastery === 'graze' && a.weapon && a.abil > 0 && alive(t)) { events.push({ t: 'mastery', id: u.id, target: t.id, name: 'Graze', damage: a.abil }); hurt(s, t, a.abil, u, { face, events }, { type: a.type }) }
+  }
   return o.hit
 }
 
@@ -831,6 +881,16 @@ function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak
 const ctxOf = (o) => o.__ctx || o
 /** Damage to a unit: HP, falling, concentration (CON save DC max(10, half)), a hurt beast running. Mutates s. */
 function hurt(s, t, dmg, by, { face, events }, info = {}) {
+  // a dying hero hit: a death save failure (a critical hit: two); damage of at least its HP maximum kills
+  if (t.dying && dmg > 0) {
+    const d = t.dying
+    d.stable = false
+    d.fail += info.crit ? 2 : 1
+    const dead = d.fail >= 3 || dmg >= t.maxHp
+    if (dead) { t.dead = true; t.dying = null }
+    events.push({ t: 'death-fail', id: t.id, by: by?.id, fail: Math.min(3, d.fail), crit: !!info.crit, dead })
+    return
+  }
   // Undead Fortitude: dropped to 0 by anything but radiant damage or a critical hit, a CON save (DC 5 + the damage) leaves 1 HP
   if (t.hp - dmg <= 0 && t.hp > 0 && t.traits?.includes('fortitude') && info.type !== 'radiant' && !info.crit) {
     const sv = saveRoll(t, 'CON', face), dc = 5 + dmg
@@ -844,12 +904,17 @@ function hurt(s, t, dmg, by, { face, events }, info = {}) {
   if (dmg > 0 && t.deathWard && t.hp > 0 && t.hp - dmg <= 0) { t.hp = 1; const b = (t.buffs || []).find((x) => x.deathWard); if (b) removeBuff(s, t, b, events, true); t.deathWard = false; events.push({ t: 'deathward', id: t.id }); return }
   if (dmg > 0) for (const c of [...(t.conds || [])]) if (c.until === 'damage') dropCond(s, t, c, events, 'damage')
   if (t.turned && dmg > 0 && !info.sear) { t.turned = null; events.push({ t: 'unturned', id: t.id }) }
+  const before0 = t.hp
   t.hp = Math.max(0, t.hp - dmg)
   if (t.hp === 0 && t.shape) revertShape(t, events)
   if (t.hp === 0 && t.grappling) { const v = s.units[t.grappling]; if (v) releaseGrapple(s, v, events) }
   if (t.hp === 0) {
     t.fell = true
-    events.push({ t: 'down', id: t.id, by: by?.id })
+    // a hero drops Unconscious and starts making death saves, unless the damage left over is at least its HP maximum
+    if (t.side === 'hero' && !t.ai && !t.summon) {
+      if (dmg - before0 >= t.maxHp) { t.dead = true; events.push({ t: 'down', id: t.id, by: by?.id, dead: true }) }
+      else { t.dying = { ok: 0, fail: 0 }; t.unconscious = true; t.prone = true; events.push({ t: 'down', id: t.id, by: by?.id, dying: true }) }
+    } else events.push({ t: 'down', id: t.id, by: by?.id })
     if (t.conc) endConcentration(s, t, events)
     checkOver(s, events)
     return
@@ -958,6 +1023,22 @@ function applyIntent(prev, intent) {
   } else if (intent.t === 'attack') {
     const t = s.units[intent.target], a = u.attacks.find((x) => x.id === intent.attack)
     if (!t || !a) throw new Error('Pick a target')
+    if (intent.offhand) {
+      // 2024 Light property: after attacking with a Light weapon in the Attack action, one more attack with a different
+      // Light weapon, without the ability modifier (unless negative): a bonus action, or free once a turn with Nick
+      if (!a.light || !u.lightAttack || u.lightAttack === a.id || u.offhandUsed) throw new Error('Attack with a Light weapon first, then the other one')
+      const nick = !u.nickUsed && (a.mastery === 'nick' || u.attacks.find((w) => w.id === u.lightAttack)?.mastery === 'nick')
+      if (!nick && !u.bonus) throw new Error('Bonus action already used')
+      const c = canAttack(s, u, a, t)
+      if (!c.ok) throw new Error(c.why)
+      if (nick) u.nickUsed = true; else u.bonus = false
+      u.offhandUsed = true
+      if (c.ranged && a.ammo != null) a.ammo--
+      strike(s, u, t, { ...a, name: `${a.name} (off-hand${nick ? ', Nick' : ''})`, damage: noMod(a), rangedUse: c.ranged }, { mode: c.mode, cover: c.cover, high: c.high, sneak: sneakApplies(s, u, a, t, c.mode), ...ctx })
+      checkOver(s, events)
+      push(s, events)
+      return { state: s, events }
+    }
     const asBonus = !!intent.bonus
     if (asBonus ? !(u.martial && a.unarmed && u.bonus) : !(u.action || u.attacksLeft > 0 || u.extraAttack > 0)) throw new Error(asBonus ? 'No bonus strike now' : 'Action already used')
     const c = canAttack(s, u, a, t)
@@ -966,6 +1047,7 @@ function applyIntent(prev, intent) {
     if (asBonus) u.bonus = false
     else if (u.action) { u.action = false; u.tookAttack = true; u.attacksLeft = inMulti(u, a) && !u.slow ? (u.perAction || 1) - 1 : 0; u.multiUsed = [a.name] } else if (!(u.attacksLeft > 0) && u.extraAttack > 0) u.extraAttack--; /* Haste */ else { if (!swingAllowed(u, a)) throw new Error('Not part of its Multiattack'); u.attacksLeft--; u.multiUsed = [...(u.multiUsed || []), a.name] }
     if (c.ranged && a.ammo != null) a.ammo--
+    if (!asBonus && a.light && a.weapon) u.lightAttack = a.id
     u.aimed = false
     strike(s, u, t, { ...a, rangedUse: c.ranged }, { mode: c.mode, cover: c.cover, high: c.high, sneak: sneakApplies(s, u, a, t, c.mode), ...ctx })
   } else if (intent.t === 'breath') {
@@ -1144,6 +1226,17 @@ function applyIntent(prev, intent) {
       if (sp.conc) { if (u.conc) endConcentration(s, u, events); u.conc = sp.id }
       u.smiteSpell = { id: sp.id, name: spellTitle(sp.id), dc, conc: !!sp.conc, ...sp.smite }
       events.push({ t: 'smite-ready', id: u.id, name: spellTitle(sp.id) })
+      push(s, events)
+      return { state: s, events }
+    }
+    if (sp.kind === 'stabilize') {
+      const x = s.units[intent.target]
+      if (!x?.dying || x.dying.stable) throw new Error('Pick a dying creature')
+      const L = u.level || 1, reach = sp.range * (L >= 17 ? 8 : L >= 11 ? 4 : L >= 5 ? 2 : 1)
+      if (gap(s, u, x) * FT > reach) throw new Error('Out of range')
+      u[part] = false
+      x.dying.stable = true
+      events.push({ t: 'cast', id: u.id, spell: sp.id, name: spellTitle(sp.id), target: x.id }, { t: 'stabilize', id: u.id, target: x.id, ok: true, spell: true })
       push(s, events)
       return { state: s, events }
     }
@@ -1408,16 +1501,20 @@ function applyIntent(prev, intent) {
       checkOver(s, events)
     }
     for (const z of [...(s.zones || [])]) if (z.trigger.includes('end') && alive(u) && inZone(s, z, u)) zoneHits(s, z, u.id, ctx)
+    if (u.vex) { if (u.vex.armed) u.vex = null; else u.vex.armed = true }
     endTurnConds(s, u, face, events)
     if (u.paralyzed && !(u.conds || []).some((c) => c.id === 'paralyzed')) { u.paralyzed = false; events.push({ t: 'unparalyzed', id: u.id }) } // a ghoul's claw: until the end of its next turn
     if (u.mocked) u.mocked = false // Vicious Mockery: only until the end of its next turn
     for (const o of Object.values(s.units)) if (o.marked?.by === u.id && o.marked.until === 'end') { if (o.marked.age >= 1) o.marked = false; else o.marked.age = 1 }
-    let guard = s.order.length
+    // the next one to act; a dying hero's turn is only its death save (startTurn rolls it), then the turn moves on
+    let guard = s.order.length * 3
     do {
-      s.turn = (s.turn + 1) % s.order.length
-      if (s.turn === 0) s.round++
-    } while (!alive(current(s)) && guard-- > 0)
-    startTurn(s, events)
+      do {
+        s.turn = (s.turn + 1) % s.order.length
+        if (s.turn === 0) s.round++
+      } while (!takesTurn(current(s)) && guard-- > 0)
+      startTurn(s, events)
+    } while ((current(s).dying || current(s).hp <= 0) && !s.over && guard-- > 0)
   } else throw new Error('Unknown move')
 
   push(s, events)
@@ -1470,6 +1567,16 @@ function grabCheck(s, u, t) {
 }
 const bestSave = (v) => ((v.saves?.STR ?? 0) >= (v.saves?.DEX ?? 0) ? 'STR' : 'DEX')
 const MORE = {
+  // Stabilize (2024 Medicine): an action next to a dying creature, WIS (Medicine) DC 10: it stops making death saves
+  stabilize(s, u, it, { face, events }) {
+    const t = s.units[it.target]
+    if (!t?.dying || t.dying.stable) throw new Error('Pick a dying friend')
+    if (gap(s, u, t) > 1) throw new Error('Stand next to them')
+    needAction(u)
+    const roll = face(20), total = roll + (u.medicine ?? 0), ok = total >= 10
+    if (ok) t.dying.stable = true
+    events.push({ t: 'stabilize', id: u.id, target: t.id, roll, total, ok })
+  },
   // Hide (2024): DC 15 Stealth, out of sight or behind cover; Invisible until you attack or a foe spots you
   hide(s, u, it, { face, events }) {
     if (it.bonus) { if (!u.cunning) throw new Error('Only with Cunning Action'); needBonus(u) } else needAction(u)

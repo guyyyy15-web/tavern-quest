@@ -377,6 +377,29 @@ export const CHALLENGES = [
 export const challengeById = (id) => CHALLENGES.find((c) => c.id === id) || null
 
 /** A fresh fight for a quest. `ch` = a character of yours instead of the first ready hero (optional). */
+/**
+ * A quest played together by a party stronger than it was made for (2026-12-03, Guy): the party's levels against the
+ * quest's own heroes' levels → more of the quest's creatures (up to twice as many) and more HP, never less.
+ * → { extra: number of creatures added, hpMul, factor }
+ */
+const QUEST_K = 0.6
+export function questScale(c, chs) {
+  const power = (L) => 50 * Math.pow(Math.max(1, L), 1.3) // the run's XP curve: a hero's weight in a fight
+  const design = c.heroes.reduce((n, h) => n + power(h.level || READY_HEROES[h.ready]?.().level || 1), 0)
+  const party = chs.reduce((n, x) => n + power(x.level || 1), 0)
+  const raw = party / Math.max(1, design)
+  // softened: the quest gets harder with the party, but a stronger party should still feel stronger (tuned with bots)
+  const factor = Math.pow(raw, Number(globalThis.process?.env?.QUEST_K) || (c.enemies.length <= 4 ? 0.8 : QUEST_K)) // small quests scale harder
+  const n = c.enemies.length
+  if (factor <= 1.15) return { extra: 0, hpMul: 1, hit: 0, dmg: 0, factor }
+  const extra = n > 4 ? 0 : Math.min(n, Math.round((factor - 1) * n * 0.4)) // crowded quests get tougher creatures, not more
+  const rest = Math.pow(factor / (1 + extra / n), n > 4 ? 0.5 : 1) // what more creatures don't cover: tougher ones (gentler when the quest is already crowded)
+  const hpMul = Math.round(Math.min(4, Math.max(1, Math.pow(rest, 0.6))) * 100) / 100
+  const hit = Math.max(0, Math.min(5, Math.round(Math.log2(rest))))
+  const dmg = Math.max(0, Math.min(8, Math.round(Math.log2(rest) * 2)))
+  return { extra, hpMul, hit, dmg, factor }
+}
+
 /** Where n heroes start in a quest: its hero spots, then the nearest open squares around them. */
 function questSpots(c, n) {
   const b = makeBoard(c.board), taken = new Set([...c.enemies, ...(c.helpers || [])].map((e) => `${e.at.x},${e.at.y}`))
@@ -385,7 +408,7 @@ function questSpots(c, n) {
   for (let r = 1; out.length < n && r < 6; r++) for (const h of c.heroes) for (let dy = -r; dy <= r && out.length < n; dy++) for (let dx = -r; dx <= r && out.length < n; dx++) { const p = { x: h.at.x + dx, y: h.at.y + dy }; if (!blocked(p)) out.push(p) }
   return out
 }
-export function startChallenge(c, { seed = (Date.now() >>> 0) || 1, ch = null, chs = null } = {}) {
+export function startChallenge(c, { seed = (Date.now() >>> 0) || 1, ch = null, chs = null, noScale = false } = {}) {
   const units = []
   // played together (live, 2026-12-02): the table's own heroes take the quest's hero spots; more heroes than spots
   // stand on free squares next to them
@@ -398,15 +421,36 @@ export function startChallenge(c, { seed = (Date.now() >>> 0) || 1, ch = null, c
     u.look = { cls: hero.classId, skin: `#${l.skin}`, hair: `#${l.hairColor}`, long: l.hair.startsWith('long') }
     units.push(u)
   })
+  // a stronger party: more of the quest's creatures, next to the ones there, and more HP
+  const scale = chs && !noScale ? questScale(c, chs) : { extra: 0, hpMul: 1 }
+  let enemies = c.enemies
+  if (scale.extra) {
+    const b = makeBoard(c.board), taken = new Set([...units.map((u) => `${u.pos.x},${u.pos.y}`), ...c.enemies.map((e) => `${e.at.x},${e.at.y}`), ...(c.helpers || []).map((h) => `${h.at.x},${h.at.y}`)])
+    const free = (p) => p.x >= 0 && p.y >= 0 && p.x < b.w && p.y < b.h && !(b.walls || []).includes(`${p.x},${p.y}`) && !(b.water || []).includes(`${p.x},${p.y}`) && !taken.has(`${p.x},${p.y}`)
+    const more = []
+    for (let i = 0; i < scale.extra; i++) {
+      const src = c.enemies[i % c.enemies.length]
+      if ((monsterById(src.monster)?.size || 'Medium') !== 'Medium' && (monsterById(src.monster)?.size || '') !== 'Small') continue // big ones don't get copies
+      let at = null
+      for (let r = 1; !at && r < 5; r++) for (let dy = -r; dy <= r && !at; dy++) for (let dx = -r; dx <= r && !at; dx++) { const p = { x: src.at.x + dx, y: src.at.y + dy }; if (free(p)) at = p }
+      if (at) { taken.add(`${at.x},${at.y}`); more.push({ ...src, at }) }
+    }
+    enemies = [...c.enemies, ...more]
+  }
   for (const h of c.helpers || []) units.push({ ...monsterUnit(monsterById(h.monster), { id: `helper-${h.name.toLowerCase()}`, name: h.name, pos: h.at, side: 'hero' }), look: { kind: h.monster } })
   const count = {}
-  c.enemies.forEach((e) => {
+  enemies.forEach((e) => {
     const m = monsterById(e.monster)
     const label = e.name || m.name
     count[label] = (count[label] || 0) + 1
     count[m.id] = (count[m.id] || 0) + 1
-    const many = c.enemies.filter((x) => (x.name || monsterById(x.monster).name) === label).length > 1
-    units.push({ ...monsterUnit(m, { id: `${m.id}-${count[m.id]}`, name: `${label}${many ? ` ${count[label]}` : ''}`, pos: e.at }), look: { kind: m.id } })
+    const many = enemies.filter((x) => (x.name || monsterById(x.monster).name) === label).length > 1
+    const mu = monsterUnit(m, { id: `${m.id}-${count[m.id]}`, name: `${label}${many ? ` ${count[label]}` : ''}`, pos: e.at })
+    if (scale.hpMul > 1) { mu.hp = mu.maxHp = Math.round(mu.maxHp * scale.hpMul) }
+    if (scale.hit || scale.dmg) mu.attacks = mu.attacks.map((a) => ({ ...a, toHit: (a.toHit || 0) + scale.hit, damage: scale.dmg && a.damage ? `${a.damage}+${scale.dmg}` : a.damage }))
+    units.push({ ...mu, look: { kind: m.id } })
   })
-  return newFight({ board: makeBoard(c.board), units, seed, intro: c.id, heroesFirst: !!c.heroesFirst })
+  const s = newFight({ board: makeBoard(c.board), units, seed, intro: c.id, heroesFirst: !!c.heroesFirst })
+  if (scale.extra || scale.hpMul > 1) { s.scaled = { extra: scale.extra, hpMul: scale.hpMul, hit: scale.hit, dmg: scale.dmg }; s.log.push({ t: 'scaled', extra: scale.extra, hpMul: scale.hpMul, hit: scale.hit, dmg: scale.dmg, n: ++s.seq }) }
+  return s
 }

@@ -110,4 +110,5 @@ Object.assign(SPELL_PLAY, {
   'ice-knife': { kind: 'attack', time: A, level: 1, range: 60, dice: '1d10', type: 'piercing', aim: 'foe', burst: { save: 'DEX', dice: '2d6', type: 'cold' }, up: { burst: '1d6' } },
   shillelagh: { kind: 'buff', time: B, level: 0, range: 0, aim: 'self', buff: { shillelagh: true } },
   'true-strike': { kind: 'truestrike', time: A, level: 0, range: 5, aim: 'foe' },
+  'spare-the-dying': { kind: 'stabilize', time: A, level: 0, range: 15, aim: 'friend' },
 })

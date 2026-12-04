@@ -1282,3 +1282,10 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .quest-together { margin-top: 8px; }
 .live-bar { flex-wrap: wrap; }
 .live-bar .skip-btn { flex: 1 0 100%; margin: 4px 0 0; }
+
+/* death saves and weapon mastery on the board (2026-12-03) */
+.token .death-pips circle { stroke: #1b1512; stroke-width: .8; }
+.token .death-pips .ok { fill: #3a4a3a; } .token .death-pips .ok.on { fill: #6fd17a; }
+.token .death-pips .fail { fill: #4a3030; } .token .death-pips .fail.on { fill: #e0574a; }
+.token .death-pips.stable circle.ok { fill: #6fd17a; }
+.act .mastery-chip { position: absolute; left: 6px; top: 4px; font-style: normal; font-size: .62rem; text-transform: uppercase; letter-spacing: .04em; color: #f6d77a; opacity: .85; }

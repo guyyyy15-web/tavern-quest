@@ -197,6 +197,7 @@ function Conditions({ u, markedBy }) {
       {u.images > 0 && <g className="mirror-ghosts">{Array.from({ length: u.images }, (_, i) => <ellipse key={i} cx={(i - 1) * 10} cy="-20" rx="9" ry="21" />)}</g>}
       {u.blur && <ellipse className="dodge-ghost blur" cx="5" cy="-20" rx="12" ry="22" />}
       {(u.buffs || []).some((b) => b.ac || b.acMin) && <path className="faith-shield" transform="translate(14 -30)" d="M0 -6 L5 -4 L5 0 Q5 4 0 6 Q-5 4 -5 0 L-5 -4Z" />}
+      {u.dying && <g className={`death-pips${u.dying.stable ? ' stable' : ''}`} transform="translate(0 -52)" aria-hidden>{[0, 1, 2].map((i) => <circle key={`o${i}`} cx={-14 + i * 6} cy="0" r="2.4" className={i < (u.dying.ok || 0) ? 'ok on' : 'ok'} />)}{[0, 1, 2].map((i) => <circle key={`f${i}`} cx={2 + i * 6} cy="0" r="2.4" className={i < (u.dying.fail || 0) ? 'fail on' : 'fail'} />)}</g>}
       {u.prone && <g className="dizzy" transform="translate(-4 -20)">{[0, 1, 2].map((i) => <path key={i} d="M0 -3 L.9 -.9 L3 0 L.9 .9 L0 3 L-.9 .9 L-3 0 L-.9 -.9Z" transform={`rotate(${i * 120}) translate(9 0)`} />)}</g>}
     </g>
   )
@@ -240,7 +241,13 @@ function describe(e, s) {
   if (e.t === 'conc') return `${n(e.id)} · concentration CON ${e.total} vs DC ${e.dc}: ${e.kept ? 'kept' : 'lost'}`
   if (e.t === 'conc-end') return `${n(e.id)}: ${spellName(e.spell || 'spell')} ends`
   if (e.t === 'heal') return `${n(e.id)} +${e.amount} HP (${e.name}${e.by && e.by !== e.id ? `, from ${n(e.by)}` : ''})${e.up ? ', back up!' : ''}`
-  if (e.t === 'down') return `${n(e.id)} falls`
+  if (e.t === 'down') return e.dying ? `${n(e.id)} falls: Unconscious, death saves` : e.dead ? `${n(e.id)} falls and dies` : `${n(e.id)} falls`
+  if (e.t === 'scaled') return `Scaled to your party: ${e.extra ? `+${e.extra} creature${e.extra > 1 ? 's' : ''}` : ''}${e.extra && e.hpMul > 1 ? ', ' : ''}${e.hpMul > 1 ? `creatures' HP ×${e.hpMul}` : ''}${e.hit ? `, +${e.hit} to hit, +${e.dmg} damage` : ''}`
+  if (e.t === 'death-save') return `${n(e.id)}: death save ${e.roll}${e.result === 'up' ? ', a 20: back up with 1 HP!' : e.result === 'stable' ? ', stable' : e.result === 'dead' ? ': dies' : ` (✓${e.ok} ✗${e.fail})`}`
+  if (e.t === 'death-fail') return `${n(e.id)} is hit while down: ${e.dead ? 'dies' : `death save failure${e.crit ? ' ×2' : ''} (✗${e.fail})`}`
+  if (e.t === 'revived') return `${n(e.id)} is back up`
+  if (e.t === 'stabilize') return `${n(e.id)} ${e.ok ? 'stabilizes' : 'fails to stabilize'} ${n(e.target)}${e.total != null ? ` (Medicine ${e.total} vs 10)` : ''}`
+  if (e.t === 'mastery') return `${n(e.id)}: ${e.name}${e.damage ? ` (−${e.damage})` : ''} → ${n(e.target)}`
   if (e.t === 'flee') return `${n(e.id)} is hurt and runs`
   if (e.t === 'fled') return `${n(e.id)} runs off`
   if (e.t === 'turn') return `Round ${e.round} · ${n(e.id)}`
@@ -320,6 +327,7 @@ function kindOf(b, cell, bridge) {
 import { ReactionAsk, ResourceRow, ResourceSheet, ReactionPrefs, OptionSheet, MetaBar, withPrefs, reactPrefs } from './turn-panel.jsx'
 import { turnActions, costText } from '../turn-actions.js'
 import { SpellSheet } from './spell-sheet.jsx'
+import { MASTERY } from '../content/basics.js'
 import { mineFn } from './live.js'
 import { QuestTogether } from './live-ui.jsx'
 import { LiveEnd } from './live-end.jsx'
@@ -520,9 +528,18 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
         feel('chime')
         for (const id of e.who) { const T = at(id); if (!fast) spawn({ kind: 'bless', at: T.foot, k: T.k, dur: 900 }); show(id, { blessed: e.id }); pop(id, '+1d4', 'spell') }
         await wait(fast ? 200 : 600)
+      } else if (['death-save', 'death-fail', 'revived', 'stabilize', 'mastery'].includes(e.t)) {
+        const who = e.t === 'stabilize' || e.t === 'mastery' ? e.target : e.id
+        if (e.t === 'death-save' || e.t === 'death-fail') show(e.id, { dying: e.result === 'up' || e.dead || e.result === 'dead' ? null : { ok: e.ok ?? sh.units[e.id].dying?.ok ?? 0, fail: e.fail, stable: e.result === 'stable' }, ...(e.result === 'up' ? { hp: 1 } : {}) })
+        if (e.t === 'stabilize' && e.ok) show(e.target, { dying: { ...(sh.units[e.target].dying || {}), stable: true } })
+        if (e.t === 'mastery' && e.damage) show(e.target, { hp: Math.max(0, sh.units[e.target].hp - e.damage) })
+        feel(e.t === 'death-fail' || (e.t === 'death-save' && !e.result && e.roll < 10) ? 'hit' : 'spell')
+        const words = { 'death-save': e.result === 'up' ? 'Back up!' : e.result === 'stable' ? 'Stable' : e.result === 'dead' ? 'Dead' : `Death save ${e.roll}`, 'death-fail': e.dead ? 'Dead' : 'Death save ✗', revived: 'Back up!', stabilize: e.ok ? 'Stable' : 'Not yet', mastery: e.name + (e.damage ? ` −${e.damage}` : '') }
+        pop(who, words[e.t], e.t === 'death-fail' || e.result === 'dead' ? 'hit' : 'spell')
+        await wait(fast ? 100 : 380)
       } else if (e.t === 'down') {
         const T = at(e.id)
-        show(e.id, { hp: 0 })
+        show(e.id, { hp: 0, ...(e.dying ? { dying: { ok: 0, fail: 0 } } : {}) })
         if (!fast) spawn({ kind: 'dust', at: T.foot, k: T.k, dur: 520 })
         pop(e.id, 'Down!', 'hit')
         await wait(fast ? 200 : 520)
@@ -1000,7 +1017,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
   const tokens = unitsShown.sort((a, b) => depth(a) - depth(b) || (alive(a) ? 1 : 0) - (alive(b) ? 1 : 0) || a.id.localeCompare(b.id)).map((u) => {
     const m = midOf(u), sc = scaleOf(u), an = anim[u.id] || {}
     const isTarget = ringed.has(u.id)
-    const label = `${u.name}${!isAI(u) ? ' (hero)' : u.ai ? ' (helper)' : ''}, ${u.hp} of ${u.maxHp} HP, AC ${u.ac}${lvl(u.pos) ? `, on level ${lvl(u.pos)}` : ''}${u.prone ? ', prone' : ''}${u.paralyzed ? ', paralyzed' : ''}${u.blinded ? ', blinded' : ''}${u.poisoned ? ', poisoned' : ''}${u.charmed ? ', charmed' : ''}${u.frightened ? ', frightened' : ''}${u.incap ? ', incapacitated' : ''}${u.unconscious ? ', unconscious' : ''}${u.outlined ? ', outlined' : ''}${u.invisible ? ', invisible' : ''}${u.restrained ? ', caught in a web' : ''}${u.blessed ? ', blessed' : ''}${u.marked ? ', lit by Guiding Bolt' : ''}${isTarget ? `, tap to target${(() => { const o = attack ? weaponOdds(s, cur, attack, s.units[u.id]) : spell ? spellOdds(s, cur, spell, s.units[u.id]) : null; return o ? `: ${o.lo} to ${o.hi}${o.word ? `, ${o.word.toLowerCase()} chance` : ''}` : '' })()}` : ''}`
+    const label = `${u.name}${!isAI(u) ? ' (hero)' : u.ai ? ' (helper)' : ''}, ${u.hp} of ${u.maxHp} HP, AC ${u.ac}${lvl(u.pos) ? `, on level ${lvl(u.pos)}` : ''}${u.prone ? ', prone' : ''}${u.dying ? (u.dying.stable ? ', unconscious and stable' : `, dying: ${u.dying.ok || 0} saves, ${u.dying.fail || 0} failures`) : u.dead ? ', dead' : ''}${u.paralyzed ? ', paralyzed' : ''}${u.blinded ? ', blinded' : ''}${u.poisoned ? ', poisoned' : ''}${u.charmed ? ', charmed' : ''}${u.frightened ? ', frightened' : ''}${u.incap ? ', incapacitated' : ''}${u.unconscious ? ', unconscious' : ''}${u.outlined ? ', outlined' : ''}${u.invisible ? ', invisible' : ''}${u.restrained ? ', caught in a web' : ''}${u.blessed ? ', blessed' : ''}${u.marked ? ', lit by Guiding Bolt' : ''}${isTarget ? `, tap to target${(() => { const o = attack ? weaponOdds(s, cur, attack, s.units[u.id]) : spell ? spellOdds(s, cur, spell, s.units[u.id]) : null; return o ? `: ${o.lo} to ${o.hi}${o.word ? `, ${o.word.toLowerCase()} chance` : ''}` : '' })()}` : ''}`
     return (
       <g key={u.id} className={`token ${u.side}${u.ai && u.side === 'hero' ? ' helper' : ''}${alive(u) ? '' : ' down'}${an.walk ? ' walking' : ''}${an.hop ? ' jumping' : ''}${u.stunned ? ' stunned' : ''}${u.hidden || u.invisible ? ' unseen' : ''}${an.lunge ? ' lunging' : ''}${u.prone ? ' prone' : ''}${u.paralyzed ? ' paralyzed' : ''}${u.restrained ? ' webbed' : ''}${an.hurt ? ' hurt' : ''}${an.fade ? ' fading' : ''}${isTarget ? ((spell && spell.aim !== 'foe') || mode === 'potion' || (cls && /friend/.test(cls.aim)) || (cls?.aim === 'any' && u.side === cur.side) ? ' target friend' : ' target') : ''}${u.id === curV.id && !V.over ? ' active' : ''}`}
         style={{ transform: `translate(${m.x.toFixed(1)}px, ${m.y.toFixed(1)}px)` }} onClick={() => tapUnit(s.units[u.id])} role="button" tabIndex={0} aria-label={label}
@@ -1042,9 +1059,9 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
     </Act>) })
   for (const a of me.attacks) acts.push({ key: a.id, on: mode === a.id, node: (
     <Act key={a.id} className={mode === a.id ? 'on' : ''} aria-pressed={mode === a.id} aria-disabled={!myTurn || !canSwing(a)} onInfo={tell}
-      info={`${a.name}: +${a.toHit} to hit, ${a.damage}${a.type ? ` ${a.type}` : ''}${a.range ? `, ${a.range.normal}/${a.range.long} ft` : ', melee'}${a.ammo != null ? `, ${a.ammo} left` : ''}`}
+      info={`${a.name}: +${a.toHit} to hit, ${a.damage}${a.type ? ` ${a.type}` : ''}${a.range ? `, ${a.range.normal}/${a.range.long} ft` : ', melee'}${a.ammo != null ? `, ${a.ammo} left` : ''}${a.mastery ? ` · Mastery ${a.mastery[0].toUpperCase() + a.mastery.slice(1)}: ${MASTERY[a.mastery] || ''}` : ''}`}
       onTap={() => { if (!myTurn) return; if (!canSwing(a)) { turnNote('Action used'); return } setMode(mode === a.id ? 'move' : a.id); setPreview(null) }}>
-      <GameIcon id={`w.${a.id}`} size={22} /><span>{a.name}{swingLabel(a)}</span><OddsLine o={bestOdds(s, me, (tg) => weaponOdds(s, me, a, tg), a.damage)} />{a.ammo != null && <i className="act-badge" aria-label={`${a.ammo} left`}>×{a.ammo}</i>}
+      <GameIcon id={`w.${a.id}`} size={22} /><span>{a.name}{swingLabel(a)}</span>{a.mastery && <i className="mastery-chip" aria-hidden>{a.mastery}</i>}<OddsLine o={bestOdds(s, me, (tg) => weaponOdds(s, me, a, tg), a.damage)} />{a.ammo != null && <i className="act-badge" aria-label={`${a.ammo} left`}>×{a.ammo}</i>}
     </Act>) })
   // the bar shows the spells the board plays; every spell (and the slot to cast it with) is in the Spells sheet
   if ((me.spells || []).length) acts.push({ key: 'spells', on: spellsOpen, node: (

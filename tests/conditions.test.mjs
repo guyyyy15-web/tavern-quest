@@ -164,6 +164,7 @@ test('every spell the board plays is a fight spell, and each can be cast once in
     const intent = { t: 'cast', id: 'hero', spell: id }
     if (id === 'shillelagh') s.units.hero.attacks.push({ id: 'quarterstaff', name: 'Quarterstaff', toHit: 2, damage: '1d6', type: 'bludgeoning', weapon: true, melee: true, reach: 5 })
     if (sp.kind === 'revive') { s.units.f.hp = 0; intent.target = 'f' }
+    if (sp.kind === 'stabilize') { s.units.f.hp = 0; s.units.f.dying = { ok: 0, fail: 0 }; intent.target = 'f' }
     if (sp.aim === 'any') intent.target = 'b'
     if (sp.kind === 'area' || sp.kind === 'zone') intent.at = ['cone', 'cube', 'line'].includes(sp.shape) ? { x: 2, y: 1 } : { x: 2, y: 1 }
     else if (sp.kind === 'teleport') intent.at = { x: 3, y: 3 }
