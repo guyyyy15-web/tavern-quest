@@ -1,7 +1,7 @@
 // What a hero can do this turn beyond weapons and spells: class features and the basic actions, each with its cost in
 // the turn's parts (action, bonus, reaction, an attack of the Attack action, movement) and in class resources. Pure: the
 // board draws buttons from it and the turn panel shows what's left; tests/actions.test.mjs checks it.
-import { gap, foes, friends, META_COST, canHide } from './rules-core.js'
+import { gap, foes, friends, META_COST, canHide, doorsToClose } from './rules-core.js'
 
 const C = (k, n = 1) => ({ k, n })
 /** Short words for a cost list: "bonus · 1 Focus". */
@@ -71,6 +71,7 @@ export function turnActions(s, u) {
   basic({ id: 'jump', name: 'Jump', icon: 'board.jump', cost: [C('move', jump)], note: `up to ${jump} ft${(u.walked || 0) < 10 ? ' (15+ after 10 ft run)'.replace('15+', `${Math.floor((u.strScore || 10) / 5) * 5}`) : ''}`, aim: 'square', range: jump, intent: { t: 'jump' }, why: jump < 5 ? 'Too short' : u.ft < 5 ? 'No movement left' : u.grappled || u.restrained ? "Can't jump now" : '' })
   const hideOk = canHide(s, u)
   basic({ id: 'hide', name: 'Hide', icon: 'board.hide', group: u.cunning ? 'class' : 'basic', cost: [C(u.cunning && u.bonus ? 'bonus' : 'action')], note: `Stealth +${u.stealth ?? 0} vs DC 15 · unseen: adv`, intent: { t: 'hide', bonus: !!(u.cunning && u.bonus) }, why: u.hidden ? 'Hidden' : !hideOk ? 'A foe sees you: get behind cover' : '' })
+  if (s.board.doorCells?.length) basic({ id: 'door', name: 'Close door', icon: 'board.lock', cost: [C('free')], note: 'blocks sight · once a turn', intent: { t: 'door' }, why: u.doorUsed ? 'One door a turn' : !doorsToClose(s, u).length ? 'Stand next to an open door' : '' })
   basic({ id: 'dodge', name: 'Dodge', icon: 'board.dodge', cost: [C('action')], note: 'foes have disadv · adv DEX saves', intent: { t: 'dodge' }, why: u.dodging ? 'Dodging' : '' })
   return out
 }

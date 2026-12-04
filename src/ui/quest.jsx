@@ -6,7 +6,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { CHALLENGES, startChallenge } from '../challenges.js'
 import { apply, current, moves, canAttack, attackPlan, d20Outcome, damageSides, alive, blockers, isAI, spellTargets, gap, hasSlot, areaCells, caughtIn, opportunityRisk, upcast, condName, zoneCells } from '../rules-core.js'
 import { nextIntent } from '../monster-ai.js'
-import { footprint, key, same, path, pathCost, distance, level, isStairs, isWall, isDifficult, isWater, isCover, isDark, FT } from '../board-core.js'
+import { footprint, key, same, path, pathCost, distance, level, isStairs, isWall, isDifficult, isWater, isCover, isDark, isDoor, isClosedDoor, placeName, FT } from '../board-core.js'
 import { makeView, pts, INK, TERRAIN, groundFill, GroundMarks, Prop, Fx, weaponFx } from './board-art.jsx'
 import { Sprite } from './sprites.jsx'
 import { weaponOdds, spellOdds, bestOdds, diceRange } from '../odds.js'
@@ -21,6 +21,7 @@ import { RunView } from './run.jsx'
 import { ForgeView, DmCard, DmAdd } from './forge.jsx'
 import { dmEdit } from '../forge-core.js'
 import { useBack } from './back.js'
+import { BoardCam, isBig } from './board-cam.jsx'
 
 /** Columns of the action bar: 4 on a phone, 8 on a wide screen (so the bar stays within 2 rows). */
 function useCols() {
@@ -307,6 +308,9 @@ function describe(e, s) {
   if (e.t === 'buff') return `${n(e.id)}: ${e.name}${e.ac ? ` +${e.ac} AC` : ''}${e.maxHp ? ` +${e.maxHp} HP max` : ''}${e.temp ? `, ${e.temp} temp HP` : ''}`
   if (e.t === 'buff-end') return `${n(e.id)}: ${e.name} ends`
   if (e.t === 'teleport') return `${n(e.id)}: ${e.name}`
+  if (e.t === 'goal') return e.kind === 'grab' ? `${n(e.id)} grabs ${e.name}: a Potion of Greater Healing for the bag` : e.kind === 'escape' ? `${n(e.id)} gets away: ${e.name}` : `${e.name}: ${e.held}/${e.rounds} rounds`
+  if (e.t === 'barrel') return `A barrel bursts into flame: ${e.damage} fire`
+  if (e.t === 'door') return `${n(e.id)} ${e.open ? 'opens' : 'closes'} a door`
   if (e.t === 'summon') return `${n(e.id)}: ${e.name}, ${e.units.map((x) => x.name).join(', ')} join${e.units.length > 1 ? '' : 's'} the fight`
   if (e.t === 'unsummon') return `${n(e.id)} ${e.why === 'conc' ? 'fades (concentration ended)' : 'is gone'}`
   if (e.t === 'image') return `${n(e.by)} hits a mirror image of ${n(e.id)} (${e.left} left)`
@@ -433,6 +437,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
     setTips((q) => [...q, ...t.map((x) => x.text)])
   }
   useEffect(() => { showTip('start') }, [])
+  useEffect(() => { if (s.story && s.round === 1) setTips((q) => [s.story, ...q]) }, []) // a run map says where you are
 
   // floating words: each unit's words stack in lanes, so two never sit on each other
   const pop = (id, text, kind) => {
@@ -1051,7 +1056,8 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
     const k = key(cell), kind = kindOf(s.board, cell, bridge), m = v.mid(cell), sc = v.scale(cell)
     const out = []
     const at = (node, n) => out.push(<g key={`${pre}${k}:${n}`} className="prop" transform={`translate(${m.x.toFixed(1)} ${m.y.toFixed(1)}) scale(${sc.toFixed(3)})`}>{node}</g>)
-    if (isCover(s.board, cell)) at(<Prop kind={s.board.built ? 'crate' : 'log'} c={cell} />, 'log')
+    if (isCover(s.board, cell)) at(<Prop kind={(s.board.barrels || []).includes(key(cell)) ? 'barrel' : s.board.built ? 'crate' : 'log'} c={cell} />, (s.board.barrels || []).includes(key(cell)) ? 'barrel' : 'log')
+    if (isDoor(s.board, cell)) at(<Prop kind={isClosedDoor(s.board, cell) ? 'door' : 'door-open'} c={cell} />, `door${isClosedDoor(s.board, cell) ? 'c' : 'o'}`)
     if (kind === 'tree') at(<Prop kind={cave ? 'rock' : 'tree'} c={cell} />, 'tree')
     if (kind === 'brambles') at(<Prop kind={cave ? 'webfloor' : 'brambles'} c={cell} />, 'bramble')
     if (kind === 'bridge' && !v.hex) {
@@ -1064,6 +1070,12 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
     return out
   }
   // the ground, row by row from the far edge: lower cells first in a row, then the things standing in that row
+  const big = isBig(s.board)
+  const miniFill = (c) => isWall(s.board, c) ? '#2a2622' : isWater(s.board, c) ? (s.board.theme === 'lair' ? '#d0552a' : '#3d6f9a') : isCover(s.board, c) ? '#6b5a44' : isDifficult(s.board, c) ? '#7a6a3a' : level(s.board, c) > 0 ? '#8fa05a' : s.board.theme === 'cave' ? '#6b6560' : s.board.theme === 'crypt' ? '#55525a' : s.board.theme === 'lair' ? '#5a3a30' : '#5d7a3e'
+  const miniMap = big ? {
+    cells: Array.from({ length: s.board.w * s.board.h }, (_, i) => { const c = { x: i % s.board.w, y: Math.floor(i / s.board.w) }; return { c, fill: miniFill(c) } }),
+    dots: Object.values(V.units).filter((u) => alive(u) && u.pos).map((u) => ({ id: u.id, side: u.side, ...midOf(u) })),
+  } : null
   const ground = []
   const shownRows = new Map()
   for (const cell of cells) { const y = v.shown(cell).y; if (!shownRows.has(y)) shownRows.set(y, []); shownRows.get(y).push(cell) }
@@ -1110,11 +1122,12 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
   })
   const probe = terrainAt && (() => {
     const z = lvl(terrainAt)
-    const k0 = isCover(s.board, terrainAt) ? (s.board.built ? 'crate' : 'log') : s.board.built && z > 0 && !isStairs(s.board, terrainAt) ? 'roof' : kindOf(s.board, terrainAt, bridge)
+    const k0 = isCover(s.board, terrainAt) ? ((s.board.barrels || []).includes(key(terrainAt)) ? 'barrel' : s.board.built ? 'crate' : 'log') : s.board.built && z > 0 && !isStairs(s.board, terrainAt) ? 'roof' : kindOf(s.board, terrainAt, bridge)
     const kind = cave ? ({ tree: 'rock', brambles: 'webs', grass: 'stone', ...(s.board.theme === 'lair' ? { water: 'lava' } : {}) }[k0] || k0) : k0
     const who = unitsShown.find((u) => same(u.pos, terrainAt))
     const zs = (V.zones || []).filter((zz) => zoneCells(V, zz).some((c) => same(c, terrainAt))).map((zz) => ` · ${zz.name}: ${ZONE_WHAT(zz)}`).join('')
-    return `${where(terrainAt)} · ${TERRAIN[kind].name}: ${TERRAIN[kind].what}${zs}${z ? ` · ▲ ${z * 5} ft${isStairs(s.board, terrainAt) ? '' : ' (climb +5 ft a level)'}` : ''}${who ? ` · ${who.name}` : ''}`
+    const dk = isDoor(s.board, terrainAt) ? (isClosedDoor(s.board, terrainAt) ? 'door' : 'door-open') : null, nm = placeName(s.board, terrainAt)
+    return `${where(terrainAt)}${nm ? ` · ${nm}` : ''} · ${TERRAIN[dk || kind].name}: ${TERRAIN[dk || kind].what}${zs}${z ? ` · ▲ ${z * 5} ft${isStairs(s.board, terrainAt) ? '' : ' (climb +5 ft a level)'}` : ''}${who ? ` · ${who.name}` : ''}`
   })()
 
   // ---- the action bar: one list, the main actions shown, the rarer ones (and any overflow) behind "More" ----
@@ -1254,14 +1267,16 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
         ))}
       </ol>
 
+      {s.goal && <p className={`goal-line${s.goal.done ? ' done' : ''}`} role="status"><span aria-hidden="true">{s.goal.done ? '✓' : '⚑'}</span> {s.goal.text}{s.goal.kind === 'hold' && !s.goal.done ? ` · ${s.goal.held}/${s.goal.rounds}` : ''}</p>}
       <div className="board-wrap">
-        <svg className="board" viewBox={`0 0 ${v.W.toFixed(0)} ${v.H.toFixed(0)}`} role="group" aria-label={`Board, ${s.board.w} by ${s.board.h} ${v.hex ? 'hexes' : 'squares'}. Tap a ${v.hex ? 'hex' : 'square'} to see what it is.`}>
+        <BoardCam v={v} board={s.board} big={big} label={`Board, ${s.board.w} by ${s.board.h} ${v.hex ? 'hexes' : 'squares'}. Tap a ${v.hex ? 'hex' : 'square'} to see what it is.`} focus={curV && alive(curV) ? { key: curV.id, ...midOf(curV) } : null} me={me && alive(me) ? midOf(me) : null} mini={big ? miniMap : null}>
           <ellipse cx={v.W / 2} cy={v.floor.y + 2} rx={v.W * 0.47} ry={v.S * 0.32} fill="rgba(0,0,0,.45)" />
           {ground}
           {preview && (() => { const m = v.mid(preview), k = v.scale(preview); return <g className="prop" transform={`translate(${m.x} ${m.y}) scale(${k})`}><path className="goal-flag" d="M0 0 V-22 L11 -18 L0 -13" fill="#f2c94c" stroke={INK} strokeWidth="1.8" strokeLinejoin="round" /></g> })()}
           {jumpCells.map((c2) => <polygon key={`jump-${key(c2)}`} className="aim-cell jump-cell" points={pts(v.tile(c2))} />)}
           {/* spells on the ground: under the creatures (a creature in the dark is drawn dim) */}
           {(V.zones || []).flatMap((z) => zoneCells(V, z).map((c) => <polygon key={`zone-${z.id}-${key(c)}`} className={zoneClass(z)} points={pts(v.tile(c))} />))}
+          {s.goal && !s.goal.done && s.goal.cells.map((k2) => <polygon key={`goal-${k2}`} className={`goal-cell ${s.goal.kind}`} points={pts(v.tile(parseKey(k2)))} />)}
           {tokens}
           {oaRisk.map((r2) => { const f2 = s.units[r2.id], m = midOf(f2), k = scaleOf(f2), cell = previewPath[r2.at], mc = v.mid(cell); return (
             <g key={`oa-${r2.id}`} className="oa-mark" aria-hidden="true">
@@ -1279,7 +1294,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
           {aimsSquare(spell) && aimAt && myTurn && (spell.kind === 'teleport' || spell.kind === 'summon' ? [aimAt] : areaCells(s, cur, spell, aimAt)).map((c) => <polygon key={`aim-${key(c)}`} className="aim-cell" points={pts(v.tile(c))} />)}
           {fx.map((f) => <Fx key={f.k} fx={f} />)}
           {pops.map((p) => { const u = V.units[p.id]; if (!u) return null; const m = midOf(u), k = scaleOf(u); return <text key={p.k} x={m.x} y={m.y - 54 * k - p.lane * 15} className={`pop ${p.kind}`} textAnchor="middle">{p.text}</text> })}
-        </svg>
+        </BoardCam>
         {/* tips and what a tapped square is float over the board, so the board keeps its size */}
         {tip && !s.over && (
           <div className="tip-inline" role="status">

@@ -13,7 +13,7 @@
 // applies the same intent again with intent.react[ask.key] = true | false (the seeded dice repeat exactly).
 
 import { rollDice, diceNeeded } from './dice.js'
-import { FT, key, same, distance, adjacent, reachable, path, pathCost, lineOfSight, hasCover, highGround, inBounds, footprint, cellDistance, sightBetween, coverBetween, cone, sphere, cube, fits, line as lineCells, level as levelOf, isWall, parse, seePoint, clearShot, isBlocked } from './board-core.js'
+import { FT, key, same, distance, adjacent, reachable, path, pathCost, lineOfSight, hasCover, highGround, inBounds, footprint, cellDistance, sightBetween, coverBetween, cone, sphere, cube, fits, line as lineCells, level as levelOf, isWall, parse, seePoint, clearShot, isBlocked, isClosedDoor } from './board-core.js'
 import { MONSTER_ACTIONS, MONSTER_SAVES } from './content/monster-actions.js'
 import { isFightSpell, dmSpell, upcastOf, BY_FEATURE } from './content/spell-board.js'
 import { SPELL_PLAY } from './content/spell-play.js'
@@ -779,7 +779,7 @@ function startTurn(s, events) {
   u.action = true; u.bonus = true; u.reaction = true; u.dashed = false; u.disengaged = false; u.sneakUsed = false
   u.attacksLeft = 0; u.surged = false; u.smiteArmed = false; u.walked = 0; u.multiUsed = []
   u.cleaveUsed = false; u.nickUsed = false; u.lightAttack = null; u.offhandUsed = false
-  u.noOA = false; u.dodging = false; u.reckless = false; u.aimed = false; u.stunArmed = false; u.stunUsed = false; u.tookAttack = false; u.jumpX2 = false; u.castLeveled = false; u.shielded = false; u.slotUsed = false
+  u.noOA = false; u.dodging = false; u.reckless = false; u.aimed = false; u.stunArmed = false; u.stunUsed = false; u.tookAttack = false; u.jumpX2 = false; u.castLeveled = false; u.shielded = false; u.slotUsed = false; u.doorUsed = false
   for (const o of Object.values(s.units)) {
     if (o.marked?.by === u.id && o.marked.until === 'start') o.marked = false
     if (o.stunned?.by === u.id) { o.stunned = null; events.push({ t: 'unstunned', id: o.id }) } // Stunning Strike: until the start of the monk's next turn
@@ -819,6 +819,7 @@ function checkOver(s, events) {
   if (s.over) return
   const heroes = Object.values(s.units).filter((u) => u.side === 'hero' && !u.ai && !u.summon), enemies = Object.values(s.units).filter((u) => u.side === 'enemy')
   if (enemies.every((u) => (!alive(u) && !u.banished && !u.sealed) || (u.conds || []).some((c) => c.id === 'pacified'))) s.over = 'win'
+  else if (heroes.some((u) => u.escaped) && heroes.every((u) => u.escaped || (!alive(u) && !u.banished && !u.sealed))) s.over = 'win' // they got away (a map goal)
   else if (heroes.every((u) => !alive(u) && !u.banished && !u.sealed)) s.over = 'lose'
   if (s.over) events.push({ t: 'over', result: s.over, round: s.round })
 }
@@ -1263,6 +1264,8 @@ function walk(s, u, cells, ctx) {
     }
     const was = u.pos
     from = c; done.push(c); u.pos = { ...c }
+    if (s.board.doors?.length) for (const x of cellsOf(s, u)) if (isClosedDoor(s.board, x)) setDoor(s, x, true, u, ctx.events)
+    if (s.goal && !s.goal.done && u.side === 'hero' && !u.summon && goalStep(s, u, ctx.events)) return done
     for (const z of [...(s.zones || [])]) {
       if (!s.zones.includes(z)) continue
       const zs = zoneCells(s, z)
@@ -1283,6 +1286,57 @@ function walk(s, u, cells, ctx) {
   return done
 }
 const isFleeingCoward = (f) => !!f.fleeing
+// ---- map goals (step 8): s.goal = { kind: hold | grab | escape, cells, text, rounds, held, done } ----
+const onGoal = (s, u) => { const ks = new Set(s.goal.cells); return cellsOf(s, u).some((c) => ks.has(key(c))) }
+/** A hero steps on the goal: grab the cache (a potion in the bag), or leave by the exit. → true when it left the board. */
+function goalStep(s, u, events) {
+  const g = s.goal
+  if (!onGoal(s, u)) return false
+  if (g.kind === 'grab') { g.done = true; if (Array.isArray(s.bag)) s.bag.push({ id: 'potion-greater', name: 'Potion of Greater Healing', dice: '4d4+4' }); events.push({ t: 'goal', id: u.id, kind: 'grab', name: g.name }) }
+  if (g.kind === 'escape') { u.gone = true; u.escaped = true; events.push({ t: 'goal', id: u.id, kind: 'escape', name: g.name }); checkOver(s, events); return true }
+  return false
+}
+/** A new round: a hold goal counts the rounds a hero stands on it with no foe there. */
+function holdCheck(s, events) {
+  const g = s.goal
+  const here = Object.values(s.units).filter((v) => alive(v) && onGoal(s, v))
+  if (here.some((v) => v.side === 'hero') && !here.some((v) => v.side === 'enemy')) g.held++
+  else g.held = 0
+  events.push({ t: 'goal', kind: 'hold', name: g.name, held: g.held, rounds: g.rounds })
+  if (g.held >= g.rounds) { g.done = true; s.over = 'win'; events.push({ t: 'over', result: 'win', round: s.round, goal: true }) }
+}
+/** Fire reaches barrels: each bursts (3d6 fire, DEX DC 13 half) on everyone next to it, and may set off the next. */
+function burnBarrels(s, cells, by, ctx) {
+  const bs = new Set(s.board.barrels || [])
+  const lit = cells.map(key).filter((k) => bs.has(k))
+  while (lit.length) {
+    const k = lit.shift()
+    if (!bs.has(k)) continue
+    bs.delete(k)
+    s.board = { ...s.board, barrels: [...bs], cover: s.board.cover.filter((x) => x !== k) }
+    const c = parse(k), r = rollDice('3d6', { rng: ctx.rnd })
+    ctx.events.push({ t: 'barrel', id: by.id, at: c, damage: r.total })
+    for (const v of Object.values(s.units)) {
+      if (!alive(v) || cellDistance(s.board, cellsOf(s, v), [c]) > 1) continue
+      const sv = saveVs(v, 'DEX', 13, ctx.face, { events: ctx.events }), dmg = sv.saved ? Math.floor(r.total / 2) : r.total
+      ctx.events.push({ t: 'save', id: v.id, by: by.id, spell: 'Burning barrel', ability: 'DEX', ...sv, dc: 13, saved: sv.saved, damage: dmg, type: 'fire', area: true })
+      hurt(s, v, dmg, by, ctx, { type: 'fire' })
+    }
+    for (const n of bs) { const p = parse(n); if (Math.max(Math.abs(p.x - c.x), Math.abs(p.y - c.y)) <= 1) lit.push(n) }
+  }
+}
+/** Open or close a door (a new board object, so the cached sets follow). */
+function setDoor(s, c, open, u, events) {
+  const k = key(c), closed = (s.board.doors || []).filter((x) => x !== k)
+  s.board = { ...s.board, doors: open ? closed : [...closed, k] }
+  events.push({ t: 'door', id: u.id, at: c, open })
+}
+/** The open doors a unit could close now: next to it, nobody standing in the doorway. */
+export function doorsToClose(s, u) {
+  if (!s.board.doorCells?.length || !alive(u)) return []
+  const mine = cellsOf(s, u), held = new Set(Object.values(s.units).filter((x) => alive(x)).flatMap((x) => cellsOf(s, x).map(key)))
+  return s.board.doorCells.map(parse).filter((c) => !isClosedDoor(s.board, c) && !held.has(key(c)) && cellDistance(s.board, mine, [c]) === 1)
+}
 
 /**
  * Apply one intent → { state, events }, or { state: prev, events: [], ask } when a hero's reaction set to Ask comes up
@@ -1385,7 +1439,15 @@ function applyIntent(prev, intent) {
       events.push({ t: 'save', id: v.id, by: u.id, spell: br.name, ability: br.save, ...sv, dc: br.dc, saved, damage: dmg, type: br.type, area: true })
       hurt(s, v, dmg, u, ctx, { type: br.type })
     }
+    if (br.type === 'fire') burnBarrels(s, cells, u, ctx)
     checkOver(s, events)
+  } else if (intent.t === 'door') {
+    // close an open door next to you (an object interaction: once a turn, no action)
+    if (u.doorUsed) throw new Error('One door a turn')
+    const can = doorsToClose(s, u), c = intent.at ? can.find((x) => same(x, intent.at)) : can[0]
+    if (!c) throw new Error('No open door next to you')
+    u.doorUsed = true
+    setDoor(s, c, false, u, events)
   } else if (intent.t === 'spew') {
     // a giant centipede's Venomous Spew: CON save or Poisoned until the start of its next turn
     const w = u.spew, tg = s.units[intent.target]
@@ -1885,6 +1947,7 @@ function applyIntent(prev, intent) {
           if (!same(to, v.pos)) { v.pos = to; events.push({ t: 'pushed', id: v.id, to }) }
         }
       }
+      if (sp.type === 'fire' || sp.plus?.type === 'fire') burnBarrels(s, cells, u, ctx)
       // Entangle, Web, Grease, Sleet Storm, Black Tentacles: the ground stays changed (while you concentrate, or the fight)
       if (sp.leave && !recast) {
         const z = zoneOf(s, u, { ...sp, ...sp.leave, kind: 'zone' }, at, cells, dc, null)
@@ -2065,7 +2128,7 @@ function applyIntent(prev, intent) {
     do {
       do {
         s.turn = (s.turn + 1) % s.order.length
-        if (s.turn === 0) { s.round++; lairActions(s, ctx) }
+        if (s.turn === 0) { s.round++; lairActions(s, ctx); if (s.goal?.kind === 'hold' && !s.goal.done) holdCheck(s, events) }
       } while (!takesTurn(current(s)) && guard-- > 0)
       startTurn(s, events)
       if (s.zones?.length && !current(s).dying) startZones(s, ctx)

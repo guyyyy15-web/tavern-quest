@@ -209,7 +209,7 @@ export function nextIntent(s) {
         const shots = them.map((h) => canAttack(s, u, bow, h, c)).filter((x) => x.ok && x.mode !== 'dis')
         if (!shots.length) continue
         const covered = them.filter((h) => hasCover(s.board, h.pos, c)).length
-        const v = near * 2 + covered * 6 + (shots.some((x) => x.high) ? 5 : 0) - cost / FT * 0.3 // high ground: advantage
+        const v = Math.min(near, 3) * 2 + covered * 6 + (shots.some((x) => x.high) ? 5 : 0) - cost / FT * 0.6 // high ground: advantage; a step or three back, not a run across the map
         if (v > pv) { pv = v; pick = c }
       }
       if (pick && key(pick) !== key(u.pos)) return { t: 'move', id: u.id, to: pick }

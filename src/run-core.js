@@ -6,6 +6,8 @@
 // elite, event, rest, treasure, and the boss at 20. Fights are built for the party: a budget of monster XP from the
 // heroes' levels, grown by stage and stop kind, spent on one theme's creatures (SRD 5.2) on a generated battle map.
 import { makeBoard, path, key, isBlocked, footprint, fits } from './board-core.js'
+import { storyMap } from './map-gen.js'
+import { CASTERS } from './content/caster-spells.js'
 import { monsterById } from './content/monsters.js'
 import { derive } from './engine/engine.js'
 import { heroUnit, monsterUnit, newFight, SIZES, spendSlot } from './rules-core.js'
@@ -393,8 +395,13 @@ export function encounterFor(run, node, r = seeded(run.seed + hashId(node.id) + 
  * trees, brambles, logs and (sometimes) a rise; heroes along the near edge, foes along the far one; always a way
  * through. Returns { board (makeBoard input), heroAt: [cells], foeAt: [cells] }.
  */
-export function battleMap(run, node, theme, count, heroes, sizes = []) {
+export function battleMap(run, node, theme, count, heroes, sizes = [], roles = null) {
   const act = node.stage ? actOf(node.stage) : null
+  // the run's fights (step 8): a bigger story map for the act, foes placed by role
+  if (act && roles) for (let tries = 0; tries < 40; tries++) {
+    const m = storyMap(act, node.kind === 'boss', seeded(run.seed + hashId(node.id) * 7 + tries), heroes, sizes.map((size, i) => ({ size, role: roles[i] || 'melee' })))
+    if (m) return m
+  }
   for (let tries = 0; tries < 30; tries++) {
     const r = seeded(run.seed + hashId(node.id) * 7 + tries)
     const hex = ['woods', 'goblins', 'kobolds'].includes(theme) && !act?.built && r() < 0.6
@@ -515,7 +522,9 @@ export { key }
 export function startRunFight(run, node, { seed = run.seed + hashId(node.id) + 3, kind } = {}) {
   const at = kind ? { ...node, kind } : node
   const enc = encounterFor(run, at)
-  const m = battleMap(run, at, enc.theme, enc.creatures.length, run.party.length, enc.creatures.map((c) => SIZES[monsterById(c.monster).size] || 1))
+  const roleOf = (mon) => (CASTERS[mon.id] ? 'caster' : (mon.attacks || []).some((a) => a.range && !a.reach) && !(mon.attacks || []).some((a) => a.reach && a.toHit > Math.max(...(mon.attacks || []).filter((x) => x.range).map((x) => x.toHit))) ? 'archer' : 'melee')
+  const mons = enc.creatures.map((c) => monsterById(c.monster))
+  const m = battleMap(run, at, enc.theme, enc.creatures.length, run.party.length, mons.map((mon) => SIZES[mon.size] || 1), mons.map(roleOf))
   const units = run.party.map((mem, i) => {
     const d = derive(mem.ch)
     const u = heroUnit({ id: i ? `hero-${i + 1}` : 'hero', name: mem.ch.name || 'Hero', d, pos: m.heroAt[i], charId: mem.ch.id, ch: mem.ch, icon: `class.${mem.ch.classId}` })
@@ -541,6 +550,8 @@ export function startRunFight(run, node, { seed = run.seed + hashId(node.id) + 3
     units.push({ ...u, look: { kind: mon.id }, xp: mon.xp })
   })
   const state = newFight({ board: makeBoard(m.board), units, seed })
+  if (m.story) state.story = m.story
+  if (m.goal) state.goal = clone(m.goal)
   if (enc.boss) state.boss = { act: enc.act, name: enc.boss.name, title: enc.boss.title, final: !!enc.boss.final }
   state.bag = clone(run.bag || []) // potions: a bonus action to drink (or give to a friend next to you)
   return { state, encounter: enc, map: m }
