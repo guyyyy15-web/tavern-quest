@@ -21,15 +21,24 @@ export function makeBoard({ kind = 'square', w, h, walls = [], difficult = [], w
 }
 
 const sets = new WeakMap()
-const setsOf = (b) => { let s = sets.get(b); if (!s) { s = { walls: new Set(b.walls), difficult: new Set(b.difficult), water: new Set(b.water || []), cover: new Set(b.cover || []), stairs: new Set(b.stairs || []) }; sets.set(b, s) } return s }
+// zt: what spells lay on the ground (2026-12-04), rebuilt by rules-core's syncTerrain into a new board object:
+//   d difficult, rough ×4 cost (Plant Growth), dark blocks sight (Darkness, Fog Cloud, clouds), wall solid and opaque
+//   (Wall of Stone/Ice, Prismatic Wall), glass solid but see-through (Wall of Force), wind blocks arrows (Wind Wall)
+const ZT = ['d', 'rough', 'dark', 'wall', 'glass', 'wind']
+const setsOf = (b) => { let s = sets.get(b); if (!s) { s = { walls: new Set(b.walls), difficult: new Set(b.difficult), water: new Set(b.water || []), cover: new Set(b.cover || []), stairs: new Set(b.stairs || []), z: Object.fromEntries(ZT.map((k) => [k, new Set(b.zt?.[k] || [])])) }; sets.set(b, s) } return s }
+const zt = (b, k, c) => !!b.zt && setsOf(b).z[k].has(key(c))
+/** A spell's wall stands here (stone, ice, force…): nobody walks through. */
+export const isZoneWall = (b, c) => zt(b, 'wall', c) || zt(b, 'glass', c)
+/** Magical darkness, fog or a cloud: nobody sees into or through it. */
+export const isDark = (b, c) => zt(b, 'dark', c) || zt(b, 'wall', c)
 
 export const inBounds = (b, c) => c.x >= 0 && c.y >= 0 && c.x < b.w && c.y < b.h
 export const isWall = (b, c) => setsOf(b).walls.has(key(c))
-export const isDifficult = (b, c) => setsOf(b).difficult.has(key(c))
+export const isDifficult = (b, c) => setsOf(b).difficult.has(key(c)) || zt(b, 'd', c) || zt(b, 'rough', c)
 export const isWater = (b, c) => setsOf(b).water.has(key(c))
 export const isCover = (b, c) => setsOf(b).cover.has(key(c))
 /** Nobody can stand here: walls, water, cover. */
-export const isBlocked = (b, c) => isWall(b, c) || isWater(b, c) || isCover(b, c)
+export const isBlocked = (b, c) => isWall(b, c) || isWater(b, c) || isCover(b, c) || isZoneWall(b, c)
 /** The ground's level of a cell (0 = the lowest; each level is 5 ft higher). */
 export const level = (b, c) => (b.height && b.height[key(c)]) || 0
 export const isStairs = (b, c) => setsOf(b).stairs.has(key(c))
@@ -38,7 +47,7 @@ export const isStairs = (b, c) => setsOf(b).stairs.has(key(c))
  * 1 extra foot per foot climbed (SRD climbing), 5 ft a level, unless either square is stairs or a ramp. Down is free.
  */
 export const stepCost = (b, c, from) => {
-  const base = isDifficult(b, c) ? 2 * FT : FT
+  const base = zt(b, 'rough', c) ? 4 * FT : isDifficult(b, c) ? 2 * FT : FT
   if (!from) return base
   const up = level(b, c) - level(b, from)
   return up > 0 && !isStairs(b, c) && !isStairs(b, from) ? base + up * FT : base
@@ -181,8 +190,17 @@ function cubeRound(fq, fr) {
  */
 export const lineOfSight = (b, p, q) => {
   const hi = Math.max(level(b, p), level(b, q))
-  return line(b, p, q).slice(1, -1).every((c) => !(isWall(b, c) && level(b, c) >= hi) && level(b, c) <= hi)
+  // darkness (2026-12-04): no sight through it, nor into or out of it beyond arm's reach (next to each other still works)
+  if (b.zt && distance(b, p, q) > 1 && (isDark(b, p) || isDark(b, q))) return false
+  return line(b, p, q).slice(1, -1).every((c) => !(isWall(b, c) && level(b, c) >= hi) && level(b, c) <= hi && !isDark(b, c))
 }
+/** Aiming at a spot (an area spell, Misty Step): walls stop it, darkness doesn't (you pick a point, not a creature). */
+export const seePoint = (b, A, q) => A.some((p) => { const hi = Math.max(level(b, p), level(b, q)); return line(b, p, q).slice(1, -1).every((c) => !(isWall(b, c) && level(b, c) >= hi) && level(b, c) <= hi && !zt(b, 'wall', c)) })
+/**
+ * A clear shot between creatures: a line they see along that no Wall of Force stops (nor a Wind Wall, for arrows and
+ * other ranged weapon attacks: `arrows`).
+ */
+export const clearShot = (b, A, B, arrows = false) => A.some((p) => B.some((q) => lineOfSight(b, p, q) && (!b.zt || !line(b, p, q).slice(1, -1).some((c) => zt(b, 'glass', c) || (arrows && zt(b, 'wind', c))))))
 /**
  * Half cover (+2 AC): a cover square on the line between, unless it is right next to the attacker (you lean over it)
  * or the attacker stands higher than it (shooting down over it); or a ledge: the target stands higher than the

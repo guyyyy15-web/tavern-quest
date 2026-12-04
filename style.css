@@ -1307,3 +1307,35 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .boss-rules { margin: 6px 0 12px; padding-left: 18px; display: grid; gap: 4px; font-size: 14px; }
 .act-next { font-family: Cinzel, serif; font-size: 17px; margin: 14px 0 2px; }
 .marks.lava .ripple { stroke: #ffd04a; }
+
+/* spells that change the map (2026-12-04): drawn by what they do */
+.zone-cell.z-d { fill: rgba(150, 130, 70, .22); stroke: rgba(170, 150, 80, .5); stroke-dasharray: 3 2; }
+.zone-cell.z-rough { fill: rgba(70, 140, 50, .34); stroke: rgba(90, 170, 60, .6); stroke-dasharray: 2 2; }
+.zone-cell.z-dark { fill: rgba(12, 10, 22, .62); stroke: rgba(40, 36, 70, .7); }
+.zone-cell.z-wall { fill: rgba(130, 120, 110, .85); stroke: rgba(60, 54, 48, .9); stroke-width: 1.5; }
+.zone-cell.z-glass { fill: rgba(170, 220, 255, .22); stroke: rgba(190, 235, 255, .9); stroke-width: 1.5; }
+.zone-cell.z-wind { fill: rgba(220, 235, 245, .2); stroke: rgba(230, 240, 250, .7); stroke-dasharray: 6 3; }
+.zone-cell.z-silence { fill: rgba(120, 110, 180, .16); stroke: rgba(160, 150, 220, .5); stroke-dasharray: 1 3; }
+.zone-cell.z-shell { fill: rgba(140, 230, 170, .12); stroke: rgba(150, 240, 180, .6); }
+.zone-cell.web { fill: rgba(235, 235, 235, .26); stroke: rgba(245, 245, 245, .6); }
+.zone-cell.grease { fill: rgba(60, 50, 30, .36); }
+.zone-cell.entangle, .zone-cell.plant-growth { fill: rgba(70, 140, 50, .3); }
+.zone-cell.sleet-storm { fill: rgba(200, 220, 240, .5); }
+.zone-cell.black-tentacles { fill: rgba(30, 20, 40, .5); stroke: rgba(90, 60, 120, .6); }
+.zone-cell.stinking-cloud { fill: rgba(140, 160, 60, .55); }
+.zone-cell.cloudkill { fill: rgba(110, 170, 70, .58); }
+.zone-cell.incendiary-cloud, .zone-cell.wall-of-fire { fill: rgba(255, 110, 40, .5); stroke: rgba(255, 170, 70, .8); }
+.zone-cell.insect-plague { fill: rgba(80, 70, 30, .4); stroke-dasharray: 1 2; }
+.zone-cell.wall-of-ice { fill: rgba(190, 230, 255, .8); stroke: rgba(230, 250, 255, .9); }
+.zone-cell.wall-of-thorns { fill: rgba(60, 90, 30, .8); }
+.zone-cell.blade-barrier { fill: rgba(210, 210, 230, .35); stroke: rgba(240, 240, 255, .8); stroke-dasharray: 4 2; }
+.zone-cell.prismatic-wall { fill: rgba(255, 255, 255, .5); stroke: #f0f; stroke-width: 2; }
+.zone-cell.guardian-of-faith { fill: rgba(255, 230, 140, .18); stroke: rgba(255, 220, 120, .6); }
+.zone-cell.faithful-hound { fill: rgba(200, 200, 255, .2); }
+.zone-cell.darkness { fill: rgba(4, 2, 10, .8); }
+.zone-cell.fog-cloud { fill: rgba(220, 225, 230, .62); stroke: rgba(240, 240, 245, .6); }
+.zone-cell.earthquake { fill: rgba(120, 90, 60, .2); }
+.seal-over { fill: rgba(170, 220, 255, .18); stroke: rgba(200, 240, 255, .9); stroke-width: 1.5; }
+.token.sealed .token-lunge { opacity: .75; }
+@media (prefers-reduced-motion: no-preference) { .zone-cell.z-dark, .zone-cell.cloudkill, .zone-cell.incendiary-cloud { transition: fill .4s; } }
+.token.in-dark .token-lunge { opacity: .5; filter: brightness(.55); }

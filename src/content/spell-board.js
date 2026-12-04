@@ -9,7 +9,7 @@ export const FIGHT_EXTRA = new Set([
   'resistance', 'shillelagh', 'spare-the-dying', 'true-strike',
   'expeditious-retreat', 'false-life', 'feather-fall', 'fog-cloud', 'jump',
   'blur', 'darkness', 'enhance-ability', 'invisibility', 'lesser-restoration', 'magic-weapon', 'mirror-image', 'misty-step', 'protection-from-poison', 'silence', 'warding-bond',
-  'beacon-of-hope', 'blink', 'dispel-magic', 'fly', 'protection-from-energy', 'revivify',
+  'beacon-of-hope', 'blink', 'dispel-magic', 'fly', 'plant-growth', 'protection-from-energy', 'revivify',
   'aura-of-life', 'death-ward', 'dimension-door', 'freedom-of-movement', 'giant-insect', 'greater-invisibility', 'stoneskin',
   'animate-objects', 'antilife-shell', 'greater-restoration', 'mislead', 'summon-dragon', 'wall-of-force',
   'globe-of-invulnerability', 'etherealness', 'plane-shift', 'antimagic-field', 'maze',

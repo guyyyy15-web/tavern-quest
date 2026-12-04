@@ -6,7 +6,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { CHALLENGES, startChallenge } from '../challenges.js'
 import { apply, current, moves, canAttack, attackPlan, d20Outcome, damageSides, alive, blockers, isAI, spellTargets, gap, hasSlot, areaCells, caughtIn, opportunityRisk, upcast, condName, zoneCells } from '../rules-core.js'
 import { nextIntent } from '../monster-ai.js'
-import { footprint, key, same, path, pathCost, distance, level, isStairs, isWall, isDifficult, isWater, isCover, FT } from '../board-core.js'
+import { footprint, key, same, path, pathCost, distance, level, isStairs, isWall, isDifficult, isWater, isCover, isDark, FT } from '../board-core.js'
 import { makeView, pts, INK, TERRAIN, groundFill, GroundMarks, Prop, Fx, weaponFx } from './board-art.jsx'
 import { Sprite } from './sprites.jsx'
 import { weaponOdds, spellOdds, bestOdds, diceRange } from '../odds.js'
@@ -65,7 +65,7 @@ export function useMotionClass(fast) {
   }, [fast])
 }
 const where = (c) => `${String.fromCharCode(65 + c.x)}${c.y + 1}`
-const spellName = (id) => id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase())
+const spellName = (id) => id.replace(/(^|-)(\w)/g, (m, d, c) => (d ? ' ' : '') + c.toUpperCase()).replace(/ (Of|The|And|From) /g, (m) => m.toLowerCase())
 const players = (s) => Object.values(s.units).filter((u) => u.side === 'hero' && !u.ai)
 
 // A line after a lost quest: the way through, in short
@@ -273,8 +273,10 @@ function describe(e, s) {
   if (e.t === 'inspired') return `${n(e.id)}: Inspiration +${e.roll} on the ${e.what}`
   if (e.t === 'turn-undead') return `${n(e.id)}: Turn Undead!`
   if (e.t === 'unturned') return `${n(e.id)} is hurt: stops fleeing`
-  if (e.t === 'zone') return `${n(e.id)}: ${e.name}${e.moved ? ' moves' : ''}`
+  if (e.t === 'zone') return e.quiet ? `${e.name} stays on the ground` : e.drift ? `${e.name} drifts` : `${n(e.id)}: ${e.name}${e.moved ? ' moves' : ''}`
+  if (e.t === 'retch') return `${n(e.id)} retches in the ${e.name}: no action this turn`
   if (e.t === 'zone-end') return `${e.name} fades`
+  if (e.t === 'returns' && e.unsealed) return `${n(e.id)}'s sphere breaks`
   if (e.t === 'spikes') return `${n(e.id)} walks on spikes: −${e.damage}`
   if (e.t === 'smite-ready') return `${n(e.id)} readies ${e.name}`
   if (e.t === 'smite-hit') return `${n(e.id)}: ${e.name}!`
@@ -323,9 +325,12 @@ function kindOf(b, cell, bridge) {
   if (isWater(b, cell)) return 'water'
   if (bridge.has(key(cell))) return 'bridge'
   if (isStairs(b, cell)) return 'stairs'
-  if (isDifficult(b, cell)) return 'brambles'
+  if ((b.difficult || []).includes(key(cell))) return 'brambles'
   return 'grass'
 }
+/** What a spell's zone does to a square, in a few words (the terrain probe). */
+const ZONE_WHAT = (z) => [z.terrain?.wall && 'a solid wall', z.terrain?.glass && 'an invisible wall', z.terrain?.dark && 'no sight in or through', z.terrain?.rough && 'every 5 ft costs 20', z.terrain?.d && 'difficult ground', z.terrain?.wind && 'arrows can’t pass', z.silence && 'no sound, no spoken spells', z.keepOut && 'foes can’t step in', z.perMove && 'hurts every 5 ft', z.dice && !z.perMove && `${z.dice} ${z.type || ''}`.trim(), z.cond && condName(z.cond.id).toLowerCase(), z.drift && 'drifts'].filter(Boolean).join(', ')
+const zoneClass = (z) => `zone-cell ${z.spell}${Object.keys(z.terrain || {}).map((k) => ` z-${k}`).join('')}${z.silence ? ' z-silence' : ''}${z.keepOut ? ' z-shell' : ''}`
 
 import { ReactionAsk, ResourceRow, ResourceSheet, ReactionPrefs, OptionSheet, MetaBar, withPrefs, reactPrefs } from './turn-panel.jsx'
 import { turnActions, costText } from '../turn-actions.js'
@@ -971,7 +976,8 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
   // nothing useful left this turn: End turn lights up
   const bonusLeft = cur.bonus && (canBonusMove || (me.spells || []).some((sp) => sp.time === 'bonus' && (!sp.level || hasSlot(me, sp.level))) || (me.heals || []).some((h) => h.kind === 'bonus' && h.uses > 0))
   const turnSpent = myTurn && !cur.action && !(cur.attacksLeft > 0) && !bonusLeft && reach.size <= 1
-  const unitsShown = Object.values(V.units).filter((u) => !u.gone)
+  const unitsShown = Object.values(V.units).filter((u) => !u.gone || u.sealed)
+  const up = (u) => alive(u) || !!u.sealed
   const ringed = new Set([...targets, ...clsTargets])
   const lvl = (cell) => level(s.board, cell)
 
@@ -1046,19 +1052,20 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
   const tokens = unitsShown.sort((a, b) => depth(a) - depth(b) || (alive(a) ? 1 : 0) - (alive(b) ? 1 : 0) || a.id.localeCompare(b.id)).map((u) => {
     const m = midOf(u), sc = scaleOf(u), an = anim[u.id] || {}
     const isTarget = ringed.has(u.id)
-    const label = `${u.name}${!isAI(u) ? ' (hero)' : u.ai ? ' (helper)' : ''}, ${u.hp} of ${u.maxHp} HP, AC ${u.ac}${lvl(u.pos) ? `, on level ${lvl(u.pos)}` : ''}${u.prone ? ', prone' : ''}${u.dying ? (u.dying.stable ? ', unconscious and stable' : `, dying: ${u.dying.ok || 0} saves, ${u.dying.fail || 0} failures`) : u.dead ? ', dead' : ''}${u.paralyzed ? ', paralyzed' : ''}${u.blinded ? ', blinded' : ''}${u.poisoned ? ', poisoned' : ''}${u.charmed ? ', charmed' : ''}${u.frightened ? ', frightened' : ''}${u.incap ? ', incapacitated' : ''}${u.unconscious ? ', unconscious' : ''}${u.outlined ? ', outlined' : ''}${u.invisible ? ', invisible' : ''}${u.restrained ? ', caught in a web' : ''}${u.blessed ? ', blessed' : ''}${u.marked ? ', lit by Guiding Bolt' : ''}${isTarget ? `, tap to target${(() => { const o = attack ? weaponOdds(s, cur, attack, s.units[u.id]) : spell ? spellOdds(s, cur, spell, s.units[u.id]) : null; return o ? `: ${o.lo} to ${o.hi}${o.word ? `, ${o.word.toLowerCase()} chance` : ''}` : '' })()}` : ''}`
+    const label = `${u.name}${!isAI(u) ? ' (hero)' : u.ai ? ' (helper)' : ''}, ${u.hp} of ${u.maxHp} HP, AC ${u.ac}${lvl(u.pos) ? `, on level ${lvl(u.pos)}` : ''}${u.prone ? ', prone' : ''}${u.dying ? (u.dying.stable ? ', unconscious and stable' : `, dying: ${u.dying.ok || 0} saves, ${u.dying.fail || 0} failures`) : u.dead ? ', dead' : ''}${u.paralyzed ? ', paralyzed' : ''}${u.blinded ? ', blinded' : ''}${u.poisoned ? ', poisoned' : ''}${u.charmed ? ', charmed' : ''}${u.frightened ? ', frightened' : ''}${u.incap ? ', incapacitated' : ''}${u.unconscious ? ', unconscious' : ''}${u.outlined ? ', outlined' : ''}${u.invisible ? ', invisible' : ''}${u.restrained ? ', caught in a web' : ''}${u.sealed ? ', sealed in a sphere of force' : ''}${V.board.zt && isDark(V.board, u.pos) ? ', in darkness' : ''}${u.blessed ? ', blessed' : ''}${u.marked ? ', lit by Guiding Bolt' : ''}${isTarget ? `, tap to target${(() => { const o = attack ? weaponOdds(s, cur, attack, s.units[u.id]) : spell ? spellOdds(s, cur, spell, s.units[u.id]) : null; return o ? `: ${o.lo} to ${o.hi}${o.word ? `, ${o.word.toLowerCase()} chance` : ''}` : '' })()}` : ''}`
     return (
-      <g key={u.id} className={`token ${u.side}${u.ai && u.side === 'hero' ? ' helper' : ''}${alive(u) ? '' : ' down'}${an.walk ? ' walking' : ''}${an.hop ? ' jumping' : ''}${u.stunned ? ' stunned' : ''}${u.hidden || u.invisible ? ' unseen' : ''}${an.lunge ? ' lunging' : ''}${u.prone ? ' prone' : ''}${u.paralyzed ? ' paralyzed' : ''}${u.restrained ? ' webbed' : ''}${an.hurt ? ' hurt' : ''}${an.fade ? ' fading' : ''}${isTarget ? ((spell && spell.aim !== 'foe') || mode === 'potion' || (cls && /friend/.test(cls.aim)) || (cls?.aim === 'any' && u.side === cur.side) ? ' target friend' : ' target') : ''}${u.id === curV.id && !V.over ? ' active' : ''}`}
+      <g key={u.id} className={`token ${u.side}${u.ai && u.side === 'hero' ? ' helper' : ''}${up(u) ? '' : ' down'}${an.walk ? ' walking' : ''}${an.hop ? ' jumping' : ''}${u.stunned ? ' stunned' : ''}${u.hidden || u.invisible ? ' unseen' : ''}${an.lunge ? ' lunging' : ''}${u.prone ? ' prone' : ''}${u.paralyzed ? ' paralyzed' : ''}${u.restrained ? ' webbed' : ''}${u.sealed ? ' sealed' : ''}${V.board.zt && isDark(V.board, u.pos) ? ' in-dark' : ''}${an.hurt ? ' hurt' : ''}${an.fade ? ' fading' : ''}${isTarget ? ((spell && spell.aim !== 'foe') || mode === 'potion' || (cls && /friend/.test(cls.aim)) || (cls?.aim === 'any' && u.side === cur.side) ? ' target friend' : ' target') : ''}${u.id === curV.id && !V.over ? ' active' : ''}`}
         style={{ transform: `translate(${m.x.toFixed(1)}px, ${m.y.toFixed(1)}px)` }} onClick={() => tapUnit(s.units[u.id])} role="button" tabIndex={0} aria-label={label}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tapUnit(s.units[u.id]) } }} data-unit={u.id} data-x={u.pos.x} data-y={u.pos.y}>
         <g className="token-scale" style={{ transform: `scale(${sc.toFixed(3)})` }}>
           <ellipse className="token-glow" rx="18" ry="7" />
           <ellipse className="token-hit" rx="17" ry="8" />
           <g className="token-lunge" style={{ transform: an.lunge ? `translate(${an.lunge.x}px, ${an.lunge.y}px)` : 'translate(0px, 0px)' }}>
-            <Sprite u={u} facing={an.face || 1} active={u.id === curV.id && !V.over && alive(u)} down={!alive(u)} weapon={an.weapon} />
-            {alive(u) && <Conditions u={u} markedBy={Object.values(V.units).find((o) => o.markTarget === u.id && o.conc)?.conc} />}
-            {u.restrained && alive(u) && <path className="web-over" d="M-14 -34 L14 -6 M14 -34 L-14 -6 M0 -40 V-2 M-16 -20 H16 M-9 -30 Q0 -24 9 -30 M-11 -12 Q0 -18 11 -12" />}
-            {u.paralyzed && alive(u) && <path className="para-over" d="M-12 -44 l4 4 l-3 2 l5 5 M10 -42 l-3 4 l3 2 l-4 5" />}
+            <Sprite u={u} facing={an.face || 1} active={u.id === curV.id && !V.over && up(u)} down={!up(u)} weapon={an.weapon} />
+            {up(u) && <Conditions u={u} markedBy={Object.values(V.units).find((o) => o.markTarget === u.id && o.conc)?.conc} />}
+            {u.restrained && up(u) && <path className="web-over" d="M-14 -34 L14 -6 M14 -34 L-14 -6 M0 -40 V-2 M-16 -20 H16 M-9 -30 Q0 -24 9 -30 M-11 -12 Q0 -18 11 -12" />}
+            {u.sealed && <ellipse className="seal-over" cx="0" cy="-20" rx="20" ry="24" />}
+            {u.paralyzed && up(u) && <path className="para-over" d="M-12 -44 l4 4 l-3 2 l5 5 M10 -42 l-3 4 l3 2 l-4 5" />}
           </g>
         </g>
       </g>
@@ -1069,7 +1076,8 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
     const k0 = isCover(s.board, terrainAt) ? (s.board.built ? 'crate' : 'log') : s.board.built && z > 0 && !isStairs(s.board, terrainAt) ? 'roof' : kindOf(s.board, terrainAt, bridge)
     const kind = cave ? ({ tree: 'rock', brambles: 'webs', grass: 'stone', ...(s.board.theme === 'lair' ? { water: 'lava' } : {}) }[k0] || k0) : k0
     const who = unitsShown.find((u) => same(u.pos, terrainAt))
-    return `${where(terrainAt)} · ${TERRAIN[kind].name}: ${TERRAIN[kind].what}${z ? ` · ▲ ${z * 5} ft${isStairs(s.board, terrainAt) ? '' : ' (climb +5 ft a level)'}` : ''}${who ? ` · ${who.name}` : ''}`
+    const zs = (V.zones || []).filter((zz) => zoneCells(V, zz).some((c) => same(c, terrainAt))).map((zz) => ` · ${zz.name}: ${ZONE_WHAT(zz)}`).join('')
+    return `${where(terrainAt)} · ${TERRAIN[kind].name}: ${TERRAIN[kind].what}${zs}${z ? ` · ▲ ${z * 5} ft${isStairs(s.board, terrainAt) ? '' : ' (climb +5 ft a level)'}` : ''}${who ? ` · ${who.name}` : ''}`
   })()
 
   // ---- the action bar: one list, the main actions shown, the rarer ones (and any overflow) behind "More" ----
@@ -1172,6 +1180,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
     : attack ? { text: targets.length ? `${attack.name}: tap a red ring` : attack.ammo === 0 && !Object.values(s.units).some((t) => t.side !== cur.side && alive(t) && canAttack(s, cur, attack, t).ok) ? `No ${attack.name.toLowerCase()}s left` : Object.values(s.units).some((t) => t.side !== cur.side && alive(t) && canAttack(s, cur, attack, t).why === 'No line of sight') ? `${attack.name}: no line of sight` : `${attack.name}: nobody in reach, move closer` }
     : mode === 'potion' ? { text: 'Potion: tap a green ring' }
     : spell?.kind === 'teleport' ? { text: aimAt ? `${spellName(spell.id)}: tap again to go there` : `${spellName(spell.id)}: tap where to go (up to ${spell.range} ft)` }
+    : spell?.kind === 'zone' ? { text: aimAt ? `${spellName(spell.id)}: ${spell.shape === 'wall' ? `a ${spell.size}-ft wall across your line` : `${spell.size}-ft radius`}${(() => { const who = caughtIn(s, cur, { ...spell, shape: 'sphere' }, areaCells(s, cur, spell, aimAt)).filter((x) => !(spell.friendly && x.side === cur.side)); return spell.dice && spell.trigger?.includes('cast') && who.length ? ` · hits ${who.map((x) => x.name).join(', ')}` : '' })()} · tap again to cast` : `${spellName(spell.id)}: tap a square (${spell.shape === 'wall' ? `a ${spell.size}-ft wall` : `${spell.size}-ft radius`}, ${spell.range} ft)` }
     : spell?.kind === 'area' ? { text: aimAt ? (() => { const who = caughtIn(s, cur, spell, areaCells(s, cur, spell, aimAt)); const mine = who.filter((x) => x.side === cur.side); return `Hits: ${who.length ? who.map((x) => x.name).join(', ') : 'nobody'}${mine.length ? ' (friends too!)' : ''} · tap again to cast` })() : `${spellName(spell.id)}: tap a square (${spell.shape === 'sphere' ? `${spell.size}-ft radius, ${spell.range} ft` : `${spell.size}-ft ${spell.shape}`})` }
     : spell && spell.kind !== 'dm' && !(shotsOf(spell) > 1 && targets.length > 0) ? { text: targets.length ? `${spellName(spell.id)}: tap a ${spell.aim === 'foe' ? 'red' : 'green'} ring` : `${spellName(spell.id)}: nobody in range (${spell.range} ft)` }
     : null
@@ -1213,6 +1222,8 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
           {ground}
           {preview && (() => { const m = v.mid(preview), k = v.scale(preview); return <g className="prop" transform={`translate(${m.x} ${m.y}) scale(${k})`}><path className="goal-flag" d="M0 0 V-22 L11 -18 L0 -13" fill="#f2c94c" stroke={INK} strokeWidth="1.8" strokeLinejoin="round" /></g> })()}
           {jumpCells.map((c2) => <polygon key={`jump-${key(c2)}`} className="aim-cell jump-cell" points={pts(v.tile(c2))} />)}
+          {/* spells on the ground: under the creatures (a creature in the dark is drawn dim) */}
+          {(V.zones || []).flatMap((z) => zoneCells(V, z).map((c) => <polygon key={`zone-${z.id}-${key(c)}`} className={zoneClass(z)} points={pts(v.tile(c))} />))}
           {tokens}
           {oaRisk.map((r2) => { const f2 = s.units[r2.id], m = midOf(f2), k = scaleOf(f2), cell = previewPath[r2.at], mc = v.mid(cell); return (
             <g key={`oa-${r2.id}`} className="oa-mark" aria-hidden="true">
@@ -1227,7 +1238,6 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
             const label = o.noDamage ? `${o.word || ''}` : `${o.heal ? '+' : ''}${o.lo}–${o.hi}${o.word ? ` · ${o.word}` : ''}`
             return <text key={`odds-${id}`} x={m.x} y={m.y - 60 * k} className={`target-odds ${(o.word || 'heal').toLowerCase()}`} textAnchor="middle" aria-hidden="true">{label}</text>
           })}
-          {(V.zones || []).flatMap((z) => zoneCells(V, z).map((c) => <polygon key={`zone-${z.id}-${key(c)}`} className={`zone-cell ${z.spell}`} points={pts(v.tile(c))} />))}
           {aimsSquare(spell) && aimAt && myTurn && (spell.kind === 'teleport' ? [aimAt] : areaCells(s, cur, spell, aimAt)).map((c) => <polygon key={`aim-${key(c)}`} className="aim-cell" points={pts(v.tile(c))} />)}
           {fx.map((f) => <Fx key={f.k} fx={f} />)}
           {pops.map((p) => { const u = V.units[p.id]; if (!u) return null; const m = midOf(u), k = scaleOf(u); return <text key={p.k} x={m.x} y={m.y - 54 * k - p.lane * 15} className={`pop ${p.kind}`} textAnchor="middle">{p.text}</text> })}

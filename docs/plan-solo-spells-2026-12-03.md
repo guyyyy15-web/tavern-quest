@@ -26,7 +26,7 @@ enemy casters) and summons with their own stat blocks; quests together scaled to
    - 5 acts × 6 stages. Act bosses with their own arena maps and themes: 1 the Wildwood (an owlbear + its brood), 2 the goblin warrens (a hobgoblin captain + goblin boss), 3 the bandit fort (a bandit captain + a mage), 4 the crypt (a vampire spawn / mummy court), 5 the dragon's lair (a young red dragon: the final boss).
    - Boss rules: a second phase at half HP (calls help, changes tactics), legendary actions for the final boss (extra moves between the heroes' turns), lair actions on its map.
    - New maps per act (themed generators + hand-made arenas), rewards after each boss (a full rest, a better item), an act map with the bosses ahead, new sprites where needed. Balance with bots (target: the final boss beaten in a minority of runs).
-4. **Spells that change the map** (one and a half rounds)
+4. **Spells that change the map** (one and a half rounds) — done 2026-12-04 (Reverse Gravity and Storm of Vengeance stay "DM decides")
    - Zones that change the board: difficult terrain (Entangle, Web, Grease, Spike Growth, Sleet Storm, Plant Growth), darkness and fog (no sight in or through), Silence, clouds that hurt and drift (Stinking Cloud, Cloudkill, Incendiary Cloud, Insect Plague), walls you draw on the map (Wall of Fire/Stone/Ice/Thorns/Force, Wind Wall, Blade Barrier, Prismatic Wall), Gust of Wind, Earthquake, Reverse Gravity, Forcecage, Resilient Sphere, Antilife Shell, Guardian of Faith, Faithful Hound.
 5. **Every other spell** (one and a half rounds)
    - Control and debuffs (Command, Suggestion, Confusion, Phantasmal Killer/Force, Heat Metal, Flesh to Stone, Irresistible Dance, Power Words, Eyebite, Dominate, Bestow Curse, Ray of Enfeeblement, Enlarge/Reduce…), buffs and protection (Mage Armor, Resistance, Protection spells, Fire Shield, Beacon of Hope, Aura of Life, Freedom of Movement, Fly, Levitate, Blink…), big ones (Chain Lightning, Meteor Swarm, Prismatic Spray, Delayed Blast Fireball…).
@@ -35,8 +35,16 @@ enemy casters) and summons with their own stat blocks; quests together scaled to
    - Spell lists for SRD casters (mage, priest, lich and new run casters), the AI casts them; heroes get Counterspell, Hellish Rebuke and Feather Fall as reactions (the same Ask / Always / Never prefs), and a mage can counterspell the heroes.
 7. **Summons with their own stat blocks** (one round)
    - Animate Objects, Summon Dragon, Giant Insect, Conjure Fey and the other summons: units on the board in our own words, scaled by the slot, played by the caster's player (or the bot), gone when concentration ends.
-8. **UX and quality pass** (half a round)
-   - Walk every new flow on a phone (390 px) and desktop: run map, boss intros, death saves, summons, zones; accessibility scan; full regression (unit, server, campaign, quests on both devices, live tests); then a PR and Guy's yes to deploy.
+8. **Bigger maps that tell a story, and moving around them** (two rounds; Guy, 2026-12-04: "make the maps bigger, tell a story, more interesting and strategic")
+   - Today: run maps are 8×11 squares and quest maps 10×10, all of the board on the screen at once. New sizes: about 16×20 for fights, up to 24×30 for an act's boss arena and the big quest maps.
+   - Getting around on a phone: drag to pan, pinch or buttons to zoom, the view follows whoever's turn it is (and the creature that's moving), a "my hero" button, zoom to fit, and a mini-map corner with the creatures and zones on it. Tap targets stay at least 44 px at the default zoom. A keyboard and screen reader can still reach every square and creature.
+   - Maps that tell a story: each act and quest gets places with a past (the Wildwood's ruined watchtower and owlbear den, the warrens' tunnels and goblin market, the fort's gate, walls and yard, the crypt's sunken halls and sarcophagi, the dragon's hoard over lava). A line or two when the fight opens says where you are and what happened there; landmarks have names in the terrain probe.
+   - Goals beyond "kill them all", on some maps: free the prisoners, reach the exit, hold the altar for 3 rounds, close the gate before help arrives, grab the cache and run.
+   - Strategy in the ground: chokepoints and more than one way round (flanks), high ground, lines of cover, doors to open and close, levers and secret passages, hazards that matter (lava, deep water, a bridge that can fall, barrels that burn), cover that breaks. Enemies set up with roles: archers on the walls, guards at the door, a caster behind them; help arriving from the map's edges on bigger fights.
+   - How: hand-made set pieces for the boss arenas and quests; generators for the rest (rooms and corridors for the warrens and crypt, the fort's layout, clearings and paths in the woods), each map checked by code: every creature can reach the others, fair distances to start, no ambush in the first turn, the hard parts away from the heroes' start. Bots measure fight length and balance before and after.
+   - Speed on a phone: draw only what's in view, keep the ground drawn once, and test a full fight on a 390 px phone.
+9. **UX and quality pass** (half a round)
+   - Walk every new flow on a phone (390 px) and desktop: run map, boss intros, death saves, summons, zones, the big maps and moving around them; accessibility scan; full regression (unit, server, campaign, quests on both devices, live tests); then a PR and Guy's yes to deploy.
 
 ## Principles
 - Numbers from the SRD 5.2 (spells.js / monsters.js as audited), our own words; no book text.
