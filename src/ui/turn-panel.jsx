@@ -19,7 +19,7 @@ export function withPrefs(s) {
   return { ...s, units: Object.fromEntries(Object.entries(s.units).map(([id, u]) => [id, u.side === 'hero' && !u.ai ? { ...u, react: p } : u])) }
 }
 /** Which reactions this hero has (for the prefs sheet). */
-const reactionsOf = (u) => ['oa', ...(u.shieldSpell ? ['shield'] : []), ...(u.uncanny ? ['uncanny'] : []), ...(u.deflect ? ['deflect'] : [])]
+const reactionsOf = (u) => ['oa', ...(u.shieldSpell ? ['shield'] : []), ...(u.uncanny ? ['uncanny'] : []), ...(u.deflect ? ['deflect'] : []), ...(u.counterspell ? ['counter'] : []), ...(u.rebuke ? ['rebuke'] : []), ...(u.featherFall ? ['feather'] : [])]
 
 /** The question when a reaction set to Ask comes up: what happens, Yes / No, and "always / never from now on". */
 export function ReactionAsk({ ask, s, onAnswer }) {
@@ -28,6 +28,9 @@ export function ReactionAsk({ ask, s, onAnswer }) {
   const line = ask.kind === 'shield' ? (ask.damage != null ? `${n(ask.attacker)}'s Magic Missile: ${ask.damage} damage. Cast Shield (a level 1 slot) to take none?` : `${n(ask.attacker)} rolled ${ask.total} against AC ${ask.ac}. Cast Shield (+5 AC, a level 1 slot) to make it miss?`)
     : ask.kind === 'uncanny' ? `${n(ask.attacker)} hits for ${ask.damage}. Uncanny Dodge to take ${Math.floor(ask.damage / 2)}?`
     : ask.kind === 'deflect' ? `${n(ask.attacker)} hits for ${ask.damage}. Deflect Attacks (−1d10 + ${me?.deflect?.split('+')[1] || ''})?`
+    : ask.kind === 'counter' ? `${n(ask.caster)} casts ${ask.spell} (level ${ask.level}). Counterspell it (a level 3 slot)?`
+    : ask.kind === 'rebuke' ? `${n(ask.attacker)} hurt you for ${ask.damage}. Hellish Rebuke (2d10 fire, a level 1 slot)?`
+    : ask.kind === 'feather' ? `${n(ask.target)} is falling ${ask.ft} ft. Feather Fall (a level 1 slot) to take no damage?`
     : `${n(ask.target)} is leaving your reach. Take an opportunity attack?`
   const remember = (pref) => setSetting('react', { ...getSetting('react', {}), [ask.kind]: pref })
   return (
@@ -89,7 +92,7 @@ export function ResourceSheet({ s, u, onClose, onPrefs }) {
 export function ReactionPrefs({ u, onClose }) {
   const [p, setP] = useState(reactPrefs())
   const set = (k, v) => { const n = { ...p, [k]: v }; setP(n); setSetting('react', n) }
-  const help = { oa: 'A foe leaves your reach', shield: 'Only when +5 AC turns a hit into a miss', uncanny: 'Halve the damage of a hit', deflect: 'Take 1d10 + DEX + level off a hit' }
+  const help = { oa: 'A foe leaves your reach', shield: 'Only when +5 AC turns a hit into a miss', uncanny: 'Halve the damage of a hit', deflect: 'Take 1d10 + DEX + level off a hit', counter: 'A foe within 60 ft casts a spell', rebuke: 'A foe you see hurts you', feather: 'You or a friend falls' }
   return (
     <Sheet title="Reactions" onClose={onClose}>
       <p className="muted small">Ask pops up only when the reaction would change what happens.</p>

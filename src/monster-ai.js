@@ -5,7 +5,8 @@
 // A hurt animal (≤ 25% HP) runs for the edge. Heroes' bot: heal a friend who is down or low, Bless once, then attack.
 
 import { FT, key, parse, distance, adjacent, path, pathCost, hasCover, cone, sightBetween } from './board-core.js'
-import { current, foes, friends, moves, canAttack, blockers, spellTargets, gap, sizeOf, swingAllowed, cellsOf, alive, hasSlot, areaCells, caughtIn, silenced } from './rules-core.js'
+import { current, foes, friends, moves, canAttack, blockers, spellTargets, gap, sizeOf, swingAllowed, cellsOf, alive, hasSlot, areaCells, caughtIn, silenced, canCastNow, antimagicked } from './rules-core.js'
+import { inBounds, fits, seePoint, cellDistance } from './board-core.js'
 
 const best = (list, score) => list.reduce((b, x) => { const v = score(x); return v > b.v ? { x, v } : b }, { x: null, v: -Infinity }).x
 
@@ -25,17 +26,32 @@ function attackNow(s, u) {
   return o ? { t: 'attack', id: u.id, target: o.h.id, attack: o.a.id } : null
 }
 
+/** A spell for a caster (a hero's bot or a creature with spells, step 6): heal, Bless, again, areas, control, damage. */
 function heroSpells(s, u) {
-  if (u.side !== 'hero' || !u.spells?.length || silenced(s, u)) return null
+  if (!u.spells?.length || u.nomagic || (s.zones?.length && (silenced(s, u) || antimagicked(s, u)))) return null
+  const ok = (sp) => canCastNow(u, sp) && (sp.time === 'bonus' ? u.bonus : u.action)
+  // a creature next to a hero slips away (Misty Step) to keep casting
+  const misty = u.side !== 'hero' && u.spells.find((x) => x.kind === 'teleport' && x.time === 'bonus' && ok(x))
+  if (misty && foes(s, u).some((h) => gap(s, u, h) === 1)) {
+    const n = misty.range / FT, others = new Set(Object.values(s.units).filter((x) => x.id !== u.id && alive(x)).flatMap((x) => cellsOf(s, x).map(key)))
+    let pick = null, pv = 1
+    for (let y = u.pos.y - n; y <= u.pos.y + n; y++) for (let x = u.pos.x - n; x <= u.pos.x + n; x++) {
+      const c = { x, y }
+      if (!inBounds(s.board, c) || !fits(s.board, c, sizeOf(u), others) || !seePoint(s.board, cellsOf(s, u), c) || cellDistance(s.board, cellsOf(s, u), [c]) * FT > misty.range) continue
+      const v = Math.min(...foes(s, u).map((h) => gap(s, u, h, c)))
+      if (v > pv) { pv = v; pick = c }
+    }
+    if (pick) return { t: 'cast', id: u.id, spell: misty.id, at: pick }
+  }
   // Healing Word / Cure Wounds: a friend who is down, or under a third
   for (const sp of u.spells.filter((x) => x.kind === 'heal')) {
-    if (!hasSlot(u, sp.level) || u.slotUsed || !(sp.time === 'bonus' ? u.bonus : u.action)) continue
+    if (!ok(sp)) continue
     const who = spellTargets(s, u, sp).map((id) => s.units[id]).filter((t) => t.hp === 0 || t.hp <= t.maxHp / 3)
     if (who.length) return { t: 'cast', id: u.id, spell: sp.id, target: who.sort((a, b) => a.hp - b.hp)[0].id }
   }
   // Bless once, early, when friends are close
   const bless = u.spells.find((x) => x.kind === 'bless')
-  if (bless && !u.conc && u.action && u.slots > 1 && s.round <= 2 && friends(s, u).some((f) => !f.ai && gap(s, u, f) * FT <= 30)) return { t: 'cast', id: u.id, spell: 'bless' }
+  if (bless && !u.conc && ok(bless) && (u.side !== 'hero' || u.slots > 1) && s.round <= 2 && friends(s, u).some((f) => (u.side !== 'hero' || !f.ai) && gap(s, u, f) * FT <= 30)) return { t: 'cast', id: u.id, spell: 'bless' }
   // a spell you concentrate on that you may cast again each turn (Spiritual Weapon, Call Lightning, Moonbeam, Flaming Sphere)
   const again = u.conc && u.spells.find((x) => x.id === u.conc && x.again)
   if (again && (again.again === 'bonus' ? u.bonus : u.action)) {
@@ -48,10 +64,10 @@ function heroSpells(s, u) {
   }
   // Spiritual Weapon early: a bonus action
   const sw = u.spells.find((x) => x.id === 'spiritual-weapon')
-  if (sw && !u.conc && u.bonus && hasSlot(u, sw.level) && !u.slotUsed) { const t = spellTargets(s, u, sw)[0]; if (t) return { t: 'cast', id: u.id, spell: sw.id, target: t } }
+  if (sw && !u.conc && ok(sw)) { const t = spellTargets(s, u, sw)[0]; if (t) return { t: 'cast', id: u.id, spell: sw.id, target: t } }
   // an area spell that catches two or more foes and no friend; Spirit Guardians when foes are close
   if (u.action) {
-    for (const sp of u.spells.filter((x) => x.kind === 'area' && hasSlot(u, x.level) && !u.slotUsed).sort((a, b) => b.level - a.level)) {
+    for (const sp of u.spells.filter((x) => x.kind === 'area' && !x.readyOnly && ok(x) && x.time !== 'bonus').sort((a, b) => b.level - a.level)) {
       let pick = null, pv = 0
       for (const h of foes(s, u)) {
         if ((sp.shape === 'sphere' || sp.shape === 'square') && gap(s, u, h) * FT > sp.range) continue
@@ -61,16 +77,28 @@ function heroSpells(s, u) {
       }
       if (pick) return { t: 'cast', id: u.id, spell: sp.id, at: pick }
     }
+    // a creature's strong single-target spells: a killing word on a weak hero, a big save spell, control on the strongest
+    if (u.side !== 'hero') {
+      for (const sp of u.spells.filter((x) => x.aim === 'foe' && ['save', 'pw'].includes(x.kind) && ok(x) && x.time !== 'bonus').sort((a, b) => b.level - a.level)) {
+        const ts = spellTargets(s, u, sp).map((id) => s.units[id]).filter((h) => !(h.conds || []).some((c) => c.src === sp.id))
+        if (!ts.length) continue
+        if (sp.pw === 'kill') { const h = ts.filter((x) => x.hp <= 100).sort((a, b) => b.hp - a.hp)[0]; if (h) return { t: 'cast', id: u.id, spell: sp.id, target: h.id }; continue }
+        if (sp.conc && u.conc) continue
+        const h = sp.dice ? ts.sort((a, b) => a.hp - b.hp)[0] : ts.sort((a, b) => b.maxHp - a.maxHp)[0]
+        const list = sp.multi && (sp.targets || 1) > 1 ? ts.slice(0, sp.targets).map((x) => x.id) : null
+        return { t: 'cast', id: u.id, spell: sp.id, target: h.id, ...(list ? { targets: list } : {}) }
+      }
+    }
     const sg = u.spells.find((x) => x.kind === 'aura')
-    if (sg && !u.conc && hasSlot(u, sg.level) && !u.slotUsed && foes(s, u).filter((h) => gap(s, u, h) <= 3).length >= 1) return { t: 'cast', id: u.id, spell: sg.id }
+    if (sg && !u.conc && ok(sg) && foes(s, u).filter((h) => gap(s, u, h) <= 3).length >= 1) return { t: 'cast', id: u.id, spell: sg.id }
   }
   // Hunter's Mark / Hex early, on the nearest foe in range
   const mark = u.spells.find((x) => x.kind === 'mark')
-  if (mark && !u.conc && u.bonus && u.slots > 0) { const t = spellTargets(s, u, mark); if (t.length) return { t: 'cast', id: u.id, spell: mark.id, target: t.sort((a, b) => gap(s, u, s.units[a]) - gap(s, u, s.units[b]))[0] } }
+  if (mark && !u.conc && ok(mark)) { const t = spellTargets(s, u, mark); if (t.length) return { t: 'cast', id: u.id, spell: mark.id, target: t.sort((a, b) => gap(s, u, s.units[a]) - gap(s, u, s.units[b]))[0] } }
   // a damage cantrip or Guiding Bolt when no weapon reaches
   if (u.action && !attackNow(s, u)) {
     for (const sp of u.spells.filter((x) => x.aim === 'foe' && x.kind !== 'mark' && x.time !== 'bonus').sort((a, b) => a.level - b.level)) {
-      if (sp.level > 0 && (!hasSlot(u, sp.level) || u.slotUsed)) continue
+      if (!ok(sp) || sp.readyOnly) continue
       const t = spellTargets(s, u, sp)
       if (t.length) {
         const order = t.sort((a, b) => s.units[a].hp - s.units[b].hp)

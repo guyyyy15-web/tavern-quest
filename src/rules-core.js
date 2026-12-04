@@ -17,6 +17,7 @@ import { FT, key, same, distance, adjacent, reachable, path, pathCost, lineOfSig
 import { MONSTER_ACTIONS, MONSTER_SAVES } from './content/monster-actions.js'
 import { isFightSpell, dmSpell, upcastOf, BY_FEATURE } from './content/spell-board.js'
 import { SPELL_PLAY } from './content/spell-play.js'
+import { CASTERS, BONUS_CASTS } from './content/caster-spells.js'
 
 // --- seeded random (mulberry32): the state keeps the number, so a fight can be replayed from its seed ---
 export function rngFrom(state) {
@@ -103,7 +104,7 @@ function lineFrom(b, from, toward, ft) {
 /** Who an area catches (friends too; a cone or cube leaves out the caster). */
 export function caughtIn(s, u, sp, cells) {
   const ks = new Set(cells.map(key))
-  return Object.values(s.units).filter((v) => alive(v) && !v.ethereal && !(sp.only && !isKind(v, sp.only)) && !antimagicked(s, v) && !(v.id === u.id && ['cone', 'cube', 'line'].includes(sp.shape)) && !(sp.choose && v.side === u.side) && cellsOf(s, v).some((c) => ks.has(key(c))))
+  return Object.values(s.units).filter((v) => alive(v) && !v.ethereal && !(v.globe && v.side !== u.side && (sp.slot || sp.level || 0) <= v.globe) && !(sp.only && !isKind(v, sp.only)) && !antimagicked(s, v) && !(v.id === u.id && ['cone', 'cube', 'line'].includes(sp.shape)) && !(sp.choose && v.side === u.side) && cellsOf(s, v).some((c) => ks.has(key(c))))
 }
 /** The foe's Spirit Guardians this unit stands in, if any (the caster). */
 export const inAura = (s, u) => Object.values(s.units).find((g) => g.aura && g.conc === g.aura.spell && alive(g) && g.side !== u.side && gap(s, g, u) * FT <= g.aura.size) || null
@@ -412,7 +413,7 @@ export function saveVs(v, ability, dc, face, { dis = false, adv = false, events 
   return { ...sv, saved }
 }
 /** The reactions a hero can be asked about. */
-export const REACTIONS = { oa: 'Opportunity attack', shield: 'Shield', uncanny: 'Uncanny Dodge', deflect: 'Deflect Attacks' }
+export const REACTIONS = { oa: 'Opportunity attack', shield: 'Shield', uncanny: 'Uncanny Dodge', deflect: 'Deflect Attacks', counter: 'Counterspell', rebuke: 'Hellish Rebuke', feather: 'Feather Fall' }
 class Ask extends Error { constructor(info) { super('A reaction to choose'); this.ask = info } }
 /** Does unit r take this reaction now? Its pref decides; 'ask' pauses apply() (see the header). */
 function wants(r, kind, info, ctx) {
@@ -547,6 +548,7 @@ export function heroUnit({ id, name, d, pos, icon = null, charId = null, ch = nu
     // reactions: Shield (if known), Uncanny Dodge, Deflect Attacks; prefs are set by the board (u.react)
     stealth: d.skills?.find?.((k) => k.id === 'stealth')?.value ?? mod('DEX'), medicine: d.skills?.find?.((k) => k.id === 'medicine')?.value ?? mod('WIS'), passive: d.passivePerception ?? 10,
     shieldSpell: known.includes('shield') || undefined,
+    counterspell: known.includes('counterspell') || undefined, rebuke: known.includes('hellish-rebuke') || undefined, featherFall: known.includes('feather-fall') || undefined,
     uncanny: !!act('uncanny-dodge') || undefined,
     deflect: act('deflect')?.roll?.expr || undefined,
     redirect: act('deflect') ? `${Number(ma.split('d')[0] || 1) * 2}d${ma.split('d')[1]}+${mod('DEX')}` : undefined,
@@ -656,8 +658,21 @@ export function monsterUnit(m, { id, name = m.name, pos, hp = m.hp, side = 'enem
     // archers keep their distance (a ranged attack that's better than or as good as the melee one)
     archer: attacks.some((a) => a.range && !a.melee) && !attacks.some((a) => a.melee && a.toHit > Math.max(...attacks.filter((x) => x.range).map((x) => x.toHit))),
     attacks,
+    ...casterOf(m),
   }
 }
+/** A caster's spells on the board (caster-spells.js): at will, n a fight, a shared pool, Protective Magic. */
+function casterOf(m) {
+  const c = CASTERS[m.id]
+  if (!c) return {}
+  const one = (id, per, extra = {}) => { const b = BOARD_SPELLS[id]; return b ? { id, ...b, ...(per === 'will' ? { atWill: true } : { uses: per }), ...(BONUS_CASTS.has(id) ? { time: 'bonus' } : {}), ...extra } : null }
+  const spells = [...Object.entries(c.spells || {}).map(([id, per]) => one(id, per)), ...(c.aid || []).map((id) => one(id, 0, { share: 'aid', time: 'bonus' }))].filter(Boolean)
+  return { spells, spellDC: c.dc, spellAttack: c.attack, spellMod: c.mod, pools: c.share ? { ...c.share } : undefined, protect: c.protect ? { left: c.protect } : undefined, slots: 0 }
+}
+/** How many more times a spell can be cast without a slot: at will, its uses, or its shared pool. */
+export const usesLeft = (u, sp) => (sp.atWill ? Infinity : sp.share ? (u.pools?.[sp.share] || 0) : sp.uses || 0)
+/** Can it cast this spell now (slot or uses), leaving out the action economy? */
+export const canCastNow = (u, sp) => !sp.level || usesLeft(u, sp) > 0 || (hasSlot(u, sp.level) && !u.slotUsed)
 
 // ---- creature size (SRD): Tiny/Small/Medium 1, Large 2, Huge 3, Gargantuan 4 squares across ----
 export const SIZES = { Tiny: 1, Small: 1, Medium: 1, Large: 2, Huge: 3, Gargantuan: 4 }
@@ -903,9 +918,9 @@ function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak
   // Seeking Spell (metamagic): a missed spell attack is rolled again
   if (!o.hit && a.seeking) { const f2 = face(20); const o2 = d20Outcome({ mode: 'normal', toHit, ac }, [f2], bless); events.push({ t: 'meta', id: u.id, meta: 'seeking', roll: f2 }); Object.assign(o, o2) }
   // Shield (a reaction, a level 1 slot): +5 AC until the start of its next turn, when that turns the hit into a miss
-  if (o.hit && !o.crit && t.side === 'hero' && t.shieldSpell && t.reaction && !helpless(t) && hasSlot(t, 1) && o.total < ac + 5 &&
+  if (o.hit && !o.crit && canShield(t) && o.total < ac + 5 &&
       wants(t, 'shield', { attacker: u.id, total: o.total, ac }, { ...ctxOf(arguments[4]) })) {
-    t.reaction = false; spendSlot(t, 1); t.shielded = true; ac += 5; o.hit = false
+    t.reaction = false; payShield(t); t.shielded = true; ac += 5; o.hit = false
     events.push({ t: 'reaction', id: t.id, kind: 'shield', by: u.id })
   }
   // a Paralyzed target hit from next to it: a critical hit
@@ -960,7 +975,7 @@ function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak
     if (t.raging && ['bludgeoning', 'piercing', 'slashing'].includes(a.type)) { e.damage = Math.floor(e.damage / 2); e.resisted = true }
     if (a.marks) t.marked = { by: u.id, until: 'end', age: 0 } // Guiding Bolt: until the end of the caster's next turn
     events.push(e)
-    hurt(s, t, e.damage, u, { face, events }, { type: a.type, crit: o.crit })
+    hurt(s, t, e.damage, u, { face, events, rnd, q, answers, asked }, { type: a.type, crit: o.crit })
     // what the hit does besides damage
     if (alive(t)) {
       if ((a.prone && sizeOf(t) <= a.prone) || (charged && a.charge.prone && sizeOf(t) <= a.charge.prone)) { t.prone = true; events.push({ t: 'prone', id: t.id, by: u.id }) }
@@ -1025,8 +1040,30 @@ function strike(s, u, t, a, { mode, cover = 0, high = false, face, rnd, q, sneak
 
 /** The reaction bookkeeping of a ctx passed down (answers from the intent, how many times each unit was asked). */
 const ctxOf = (o) => o.__ctx || o
+/** Shield as a reaction: a hero with the spell and a slot, or a caster's Protective Magic. */
+const canShield = (t) => !!(t.reaction && !helpless(t) && ((t.shieldSpell && hasSlot(t, 1)) || t.protect?.left > 0))
+const payShield = (t) => { if (t.shieldSpell && hasSlot(t, 1)) spendSlot(t, 1); else t.protect.left-- }
+/**
+ * Who counterspells u's spell, if anyone: a foe within 60 ft that sees it, with its reaction and Counterspell (a level 3
+ * slot) or Protective Magic. The computer counters spells of level 2 and up, and any that would hurt.
+ */
+function counterspeller(s, u, sp, ctx) {
+  for (const r of Object.values(s.units)) {
+    if (r.side === u.side || !alive(r) || !r.reaction || helpless(r) || r.ethereal || gap(s, r, u) * FT > 60) continue
+    const slot = !!(r.counterspell && hasSlot(r, 3)), magic = r.protect?.left > 0
+    if (!slot && !magic) continue
+    if (!sightBetween(s.board, cellsOf(s, r), cellsOf(s, u)) || (s.zones?.length && (antimagicked(s, r) || (silenced(s, r))))) continue
+    if (isAI(r) && (sp.slot || sp.level) < 2 && !sp.dice) continue
+    if (!wants(r, 'counter', { caster: u.id, spell: spellTitle(sp.id), level: sp.slot || sp.level }, ctx)) continue
+    r.reaction = false
+    if (slot) spendSlot(r, 3); else r.protect.left--
+    return r
+  }
+  return null
+}
 /** Damage to a unit: HP, falling, concentration (CON save DC max(10, half)), a hurt beast running. Mutates s. */
-function hurt(s, t, dmg, by, { face, events }, info = {}) {
+function hurt(s, t, dmg, by, hctx, info = {}) {
+  const { face, events } = hctx
   if (dmg > 0 && info.type === 'thunder' && s.zones?.length && silenced(s, t)) { events.push({ t: 'resist', id: t.id, type: 'thunder', damage: 0, silence: true }); return }
   // a dying hero hit: a death save failure (a critical hit: two); damage of at least its HP maximum kills
   if (t.dying && dmg > 0) {
@@ -1071,6 +1108,14 @@ function hurt(s, t, dmg, by, { face, events }, info = {}) {
     return
   }
   if (t.boss?.phase2 && !t.boss.phase2.done && t.hp <= t.maxHp / 2) bossPhase(s, t, events)
+  // Hellish Rebuke (a reaction, a level 1 slot): the one who hurt it makes a DEX save, 2d10 fire or half
+  if (dmg > 0 && t.rebuke && by && alive(by) && by.side !== t.side && t.reaction && !helpless(t) && hasSlot(t, 1) && gap(s, t, by) * FT <= 60 && sightBetween(s.board, cellsOf(s, t), cellsOf(s, by)) && !info.rebuke &&
+      (hctx.answers ? wants(t, 'rebuke', { attacker: by.id, damage: dmg }, hctx) : (t.react?.rebuke || 'always') !== 'never')) {
+    t.reaction = false; spendSlot(t, 1)
+    const sv = saveVs(by, 'DEX', t.spellDC, face, { events }), r = sumDice('2d10', face), d = sv.saved ? Math.floor(r / 2) : r
+    events.push({ t: 'reaction', id: t.id, kind: 'rebuke', by: by.id }, { t: 'save', id: by.id, by: t.id, spell: 'Hellish Rebuke', ability: 'DEX', ...sv, dc: t.spellDC, saved: sv.saved, damage: d, type: 'fire' })
+    hurt(s, by, d, t, hctx, { type: 'fire', rebuke: true })
+  }
   if (t.conc) {
     const dc = Math.min(30, Math.max(10, Math.floor(dmg / 2)))
     const sv = saveRoll(t, 'CON', face)
@@ -1396,7 +1441,8 @@ function applyIntent(prev, intent) {
     if (!sp.noV && s.zones?.length && silenced(s, u)) throw new Error('Silence: no spells with words in here')
     if (s.zones?.length && antimagicked(s, u) && !(sp.again && u.conc === sp.id)) throw new Error('Antimagic Field: no spells in here')
     if (u.nomagic) throw new Error('Befuddled: no spells')
-    const freeCast = sp.level > 0 && sp.uses > 0 && !slotAt // a feat's free cast: no slot, doesn't count as the turn's slot
+    if (sp.time === 'reaction') throw new Error('A reaction spell: the board offers it when it happens')
+    const freeCast = sp.level > 0 && usesLeft(u, sp) > 0 && !slotAt // a feat's free cast, a creature's n-a-day: no slot, doesn't count as the turn's slot
     // cast again while concentrating on it (Spiritual Weapon, Call Lightning, Moonbeam…): that part of the turn, no slot
     const recast = !!(sp.again && u.conc === sp.id)
     const metas = [...new Set(intent.meta || [])]
@@ -1408,7 +1454,8 @@ function applyIntent(prev, intent) {
       if (metas.includes('quickened') && (sp.time !== 'action' || u.castLeveled)) throw new Error(u.castLeveled ? 'Already cast a levelled spell this turn' : 'Quickened needs an action spell')
     }
     const part = recast ? (sp.again === 'bonus' ? 'bonus' : 'action') : sp.time === 'bonus' || metas.includes('quickened') ? 'bonus' : 'action'
-    const pay = () => { if (sp.level > 0 && !recast) { spendSlot(u, sp.slot || sp.level); u.slotUsed = true } }
+    const useUp = () => { if (sp.atWill) return; const k = u.spells.find((x) => x.id === sp.id); if (sp.share) u.pools[sp.share]--; else if (k) k.uses-- }
+    const pay = () => { if (sp.level > 0 && !recast) { if (freeCast) useUp(); else { spendSlot(u, sp.slot || sp.level); u.slotUsed = true } } }
     if (!u[part]) throw new Error(part === 'bonus' ? 'Bonus action already used' : 'Action already used')
     const freeMark = sp.id === 'hunters-mark' && u.freeMarks > 0
     if (sp.level > 0 && u.slotUsed && !freeMark && !freeCast && !recast && !(sp.kind === 'mark' && u.conc === sp.id && u.markTarget && !alive(s.units[u.markTarget]))) throw new Error('One spell slot a turn')
@@ -1421,6 +1468,18 @@ function applyIntent(prev, intent) {
     if (sp.level > 0) u.castLeveled = true
     // Empowered Spell: reroll up to CHA mod damage dice that came up low (below the die's average)
     const roll = (expr) => { const r = rollDice(expr, { rng: rnd, faces: take(q, expr) }); if (!metas.includes('empowered')) return r; let n = Math.max(1, u.sorcery.cha); for (const g of r.rolls) g.faces = g.faces.map((v) => (n > 0 && v < (g.sides + 1) / 2 ? (n--, Math.floor(rnd() * g.sides) + 1) : v)); r.total = r.rolls.reduce((tt, g) => tt + g.sign * g.faces.reduce((a2, b2) => a2 + b2, 0), 0) + r.bonus; return r }
+    // Counterspell (a hero's, or a caster's Protective Magic): a CON save or the spell fails; the slot is kept
+    if (!recast && sp.level > 0) {
+      const by = counterspeller(s, u, sp, ctx)
+      if (by) {
+        u[part] = false
+        events.push({ t: 'cast', id: u.id, spell: sp.id, name: spellTitle(sp.id), countered: true })
+        const sv = saveVs(u, 'CON', by.spellDC, face, { events })
+        events.push({ t: 'counter', id: by.id, target: u.id, name: spellTitle(sp.id), ability: 'CON', ...sv, dc: by.spellDC, saved: sv.saved })
+        if (!sv.saved) { push(s, events); return { state: s, events } }
+        u[part] = true
+      }
+    }
     // a spell the board doesn't play yet: it takes its part of the turn, a slot and concentration; the DM decides the rest
     if (sp.kind === 'dm') {
       if (sp.time === 'reaction') throw new Error('A reaction spell: cast it when it happens (tell the DM)')
@@ -1792,6 +1851,7 @@ function applyIntent(prev, intent) {
     if (ft > sp.range) throw new Error('Out of range')
     if (sp.aim === 'foe' && !clearShot(s.board, cellsOf(s, u), cellsOf(s, t))) throw new Error('No line of sight')
     if (sp.only && !isKind(t, sp.only)) throw new Error(`Only a ${sp.only[0].toUpperCase() + sp.only.slice(1)}`)
+    if (t.globe && t.side !== u.side && (sp.slot || sp.level) <= t.globe) throw new Error('Globe of Invulnerability: the spell can\'t get in')
     if (t.ethereal || (t.id !== u.id && antimagicked(s, t))) throw new Error(t.ethereal ? 'Out of this world: out of reach' : 'Antimagic Field: no magic reaches it')
     u[part] = false
     if (sp.aim === 'foe') calm()
@@ -1865,8 +1925,8 @@ function applyIntent(prev, intent) {
       for (const [id, p] of Object.entries(per)) {
         const v = s.units[id]
         if (!alive(v)) continue
-        if (v.shielded || (v.side === 'hero' && v.shieldSpell && v.reaction && !helpless(v) && hasSlot(v, 1) && wants(v, 'shield', { attacker: u.id, damage: p.damage }, ctx))) {
-          if (!v.shielded) { v.reaction = false; spendSlot(v, 1); v.shielded = true; events.push({ t: 'reaction', id: v.id, kind: 'shield', by: u.id }) }
+        if (v.shielded || (canShield(v) && wants(v, 'shield', { attacker: u.id, damage: p.damage }, ctx))) {
+          if (!v.shielded) { v.reaction = false; payShield(v); v.shielded = true; events.push({ t: 'reaction', id: v.id, kind: 'shield', by: u.id }) }
           continue
         }
         hurt(s, v, p.damage, u, ctx, { type: sp.type })
@@ -1971,6 +2031,9 @@ function shove(s, v, from, ft, ctx) {
   if (drop >= 10) fall(s, v, drop, ctx)
 }
 function fall(s, v, drop, ctx) {
+  // Feather Fall (a reaction, a level 1 slot): it, or a friend within 60 ft, slows the fall
+  const ff = Object.values(s.units).find((r) => r.side === v.side && r.featherFall && alive(r) && r.reaction && !helpless(r) && hasSlot(r, 1) && gap(s, r, v) * FT <= 60 && wants(r, 'feather', { target: v.id, ft: drop }, ctx))
+  if (ff) { ff.reaction = false; spendSlot(ff, 1); ctx.events.push({ t: 'reaction', id: ff.id, kind: 'feather', target: v.id, ft: drop }); return }
   const n = Math.floor(drop / 10), r = rollDice(`${n}d6`, { rng: ctx.rnd })
   ctx.events.push({ t: 'fall', id: v.id, ft: drop, damage: r.total })
   hurt(s, v, r.total, null, ctx, { type: 'bludgeoning' })
