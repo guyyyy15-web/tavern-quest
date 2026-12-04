@@ -5,8 +5,14 @@
 import React, { useState, useEffect, useRef, useLayoutEffect } from 'react'
 import { pts } from './board-art.jsx'
 
-/** A board is "big" when it can't be shown whole with squares a finger can hit (about 44 px on a 390 px phone). */
-export const isBig = (board) => Math.min(board.w, board.h) > 10 || Math.max(board.w, board.h) > 13
+/**
+ * A board is "big" when it can't be shown whole with squares a finger can hit (about 40 px; the board is at most
+ * 620 px wide): on a 390 px phone anything over 10 across or 13 deep, on a desktop over 15 across.
+ */
+export const isBig = (board, width = 390) => {
+  const cols = Math.max(10, Math.floor(Math.min(620, width) / 40))
+  return board.w > cols || board.h > Math.max(13, Math.round(cols * 1.3))
+}
 const COLS = 7 // squares across at the default zoom (near squares ≈ 50 px on a 390 px phone)
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n))
 
