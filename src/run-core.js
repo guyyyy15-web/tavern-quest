@@ -336,7 +336,7 @@ THEMES.goblins.push('bugbear-warrior')
 THEMES.bandits.push('berserker', 'warrior-veteran', 'priest')
 THEMES.dead.push('ghast', 'mummy')
 /** A boss fight's budget against a normal fight's (tuned with bots), and the boss's part of it. */
-export const BOSS_MULT = { 1: 1.15, 2: 1.05, 3: 1.55, 4: 2.5, 5: 1.8 }
+export const BOSS_MULT = { 1: 1.15, 2: 1.05, 3: 1.55, 4: 2.5, 5: 1.65 }
 const BOSS_SHARE = 0.62
 /** Monster XP a fight may spend per hero, by level (our own curve, tuned with bots; not a book table). */
 export const budgetFor = (level) => Math.round(50 * Math.pow(level, 1.3))
@@ -460,6 +460,12 @@ export function scaleFoe(u, f) {
   u.hp = u.maxHp = Math.max(1, Math.round(u.maxHp * hpMul))
   u.attacks = u.attacks.map((a) => ({ ...a, toHit: a.toHit + step, damage: scaleDice(a.damage, dMul) }))
   for (const k of ['breath', 'web']) if (u[k]) u[k] = { ...u[k], dc: (u[k].dc || 10) + step, ...(u[k].dice ? { dice: scaleDice(u[k].dice, dMul) } : {}) }
+  // a caster's spells follow (step 6): DC and spell attack, damage dice, and no spells above its scaled strength
+  if (u.spells?.length) {
+    const top = f < 0.5 ? 2 : f < 0.75 ? 3 : 9
+    u.spellDC += step; u.spellAttack += step
+    u.spells = u.spells.filter((x) => x.level <= top).map((x) => (x.dice && /d/.test(x.dice) ? { ...x, dice: scaleDice(x.dice, dMul) } : x))
+  }
   if (u.boss) {
     const L = u.boss.legendary
     if (L) for (const k of ['sweep', 'glare']) L[k] = { ...L[k], dc: L[k].dc + step, dice: scaleDice(L[k].dice, dMul) }

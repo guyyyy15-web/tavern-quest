@@ -262,3 +262,11 @@ Object.assign(SPELL_PLAY, {
   weird: { kind: 'area', shape: 'sphere', size: 30, time: A, level: 9, range: 120, save: 'WIS', dice: '10d10', type: 'psychic', aim: 'area', conc: true, choose: true, cond: { id: 'frightened', until: 'conc', repeat: 'WIS', hurt: '5d10', type: 'psychic' } },
   wish: { kind: 'wish', time: A, level: 9, range: 0, aim: 'self', note: 'On the board: up to ten friends regain all their HP and shake off what foes did to them.' },
 })
+
+// Step 6 (2026-12-04): the reaction spells play on the board as reactions (rules-core: counterspeller, hurt, fall),
+// with the same Ask / Always / Never prefs as Shield. Listed in the spell sheet; never cast on your own turn.
+Object.assign(SPELL_PLAY, {
+  counterspell: { kind: 'react', time: 'reaction', level: 3, range: 60, aim: 'self', note: "When a foe within 60 ft casts a spell: it makes a CON save or the spell fails (it keeps the slot). Uses your reaction and a level 3 slot." },
+  'hellish-rebuke': { kind: 'react', time: 'reaction', level: 1, range: 60, aim: 'self', note: 'When a foe you see hurts you: it makes a DEX save, 2d10 fire or half. Uses your reaction and a level 1 slot.' },
+  'feather-fall': { kind: 'react', time: 'reaction', level: 1, range: 60, aim: 'self', note: 'When you or a friend within 60 ft falls: no falling damage. Uses your reaction and a level 1 slot.' },
+})

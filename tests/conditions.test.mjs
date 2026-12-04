@@ -157,7 +157,7 @@ test('Lightning Bolt hits a line; Mass Healing Word heals the most hurt', () => 
 test('every spell the board plays is a fight spell, and each can be cast once in a sandbox', () => {
   const byId = (id) => SPELLS.find((x) => x.id === id)
   for (const id of Object.keys(SPELL_PLAY)) assert.ok(isFightSpell(byId(id)), `${id} is a fight spell`)
-  for (const [id, sp] of Object.entries(SPELL_PLAY)) {
+  for (const [id, sp] of Object.entries(SPELL_PLAY).filter(([, x]) => x.time !== 'reaction')) {
     const u = wizard(['fire-bolt'])
     u.spells = [{ id, ...sp }]; u.slotsBy = { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1, 8: 1, 9: 1 }; u.slots = 9
     const s = fight([u, foe('b', { x: 2, y: 1 }), caster({ classId: 'fighter', level: 3, name: 'F' }, { x: 1, y: 2 }, 'f')])

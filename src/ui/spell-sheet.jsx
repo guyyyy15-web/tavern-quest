@@ -12,7 +12,7 @@ const timeWord = { action: 'Action', bonus: 'Bonus', reaction: 'Reaction' }
 /** Why this spell can't be cast now (null = it can). `dm`: a DM is at the table (DM fights). */
 export function spellBlock(u, sp, { myTurn, dm }) {
   if (sp.kind === 'dm' && !dm) return 'Needs a DM: plays in DM and group fights'
-  if (sp.time === 'reaction') return 'A reaction: when it happens, tell the DM'
+  if (sp.time === 'reaction') return sp.kind === 'react' ? 'A reaction: the board offers it when it happens' : 'A reaction: when it happens, tell the DM'
   if (!myTurn) return 'Not your turn'
   if (u.shape) return 'No spells in Wild Shape'
   const again = sp.again && u.conc === sp.id // cast again while concentrating: no slot

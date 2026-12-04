@@ -31,7 +31,7 @@ enemy casters) and summons with their own stat blocks; quests together scaled to
 5. **Every other spell** (one and a half rounds) — done 2026-12-04 (the reactions wait for step 6, the summons with stat blocks for step 7)
    - Control and debuffs (Command, Suggestion, Confusion, Phantasmal Killer/Force, Heat Metal, Flesh to Stone, Irresistible Dance, Power Words, Eyebite, Dominate, Bestow Curse, Ray of Enfeeblement, Enlarge/Reduce…), buffs and protection (Mage Armor, Resistance, Protection spells, Fire Shield, Beacon of Hope, Aura of Life, Freedom of Movement, Fly, Levitate, Blink…), big ones (Chain Lightning, Meteor Swarm, Prismatic Spray, Delayed Blast Fireball…).
    - A few can't change a board fight in a meaningful way (Wish, Time Stop, Plane Shift, Maze, Etherealness, Mislead…): each gets the nearest honest effect on the board, and the spell sheet says what it does here.
-6. **Enemy casters + Counterspell** (one round)
+6. **Enemy casters + Counterspell** (one round) — done 2026-12-04 (mage, archmage, lich, priest, acolyte, druid, cultist fanatic)
    - Spell lists for SRD casters (mage, priest, lich and new run casters), the AI casts them; heroes get Counterspell, Hellish Rebuke and Feather Fall as reactions (the same Ask / Always / Never prefs), and a mage can counterspell the heroes.
 7. **Summons with their own stat blocks** (one round)
    - Animate Objects, Summon Dragon, Giant Insect, Conjure Fey and the other summons: units on the board in our own words, scaled by the slot, played by the caster's player (or the bot), gone when concentration ends.

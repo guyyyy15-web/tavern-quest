@@ -219,6 +219,8 @@ function describe(e, s) {
     const extra = [e.sneak && 'Sneak Attack', e.smite && 'Smite', e.rage && 'Rage', e.resisted && 'halved'].filter(Boolean).join(', ')
     return `${head}: ${sum} · ${e.crit ? `Crit! −${e.damage}` : e.fumble ? 'Nat 1, miss' : e.hit ? `Hit −${e.damage}` : 'Miss'}${(e.crit || e.hit) && extra ? ` (${extra})` : ''}`
   }
+  if (e.t === 'cast' && e.countered) return `${n(e.id)} casts ${e.name}…`
+  if (e.t === 'counter') return `${n(e.id)}: Counterspell! ${n(e.target)} · CON save ${e.total} vs DC ${e.dc}: ${e.saved ? 'the spell goes through' : 'the spell fails'}`
   if (e.t === 'cast' && e.ready) return `${n(e.id)} casts ${e.name}: ready to use`
   if (e.t === 'cast' && e.none) return `${n(e.id)} casts ${e.name}: ${e.none.toLowerCase()}`
   if (e.t === 'cast') return `${n(e.id)} casts ${e.name}${e.target && e.target !== e.id ? ` → ${n(e.target)}` : ''}${e.slot && e.dm ? ` (L${e.slot})` : ''}${e.free ? ' (free)' : ''}${e.dm ? ' · DM decides' : ''}`
@@ -262,6 +264,8 @@ function describe(e, s) {
   if (e.t === 'auto') return `${n(e.id)} · ${e.name} → ${n(e.target)}: ${e.darts > 1 ? `${e.darts} darts, ` : ''}−${e.damage} ${e.type} (never misses)`
   if (e.t === 'leap') return `${n(e.id)}: ${e.name} leaps from ${n(e.from)} to ${n(e.target)}!`
   if (e.t === 'marked') return e.moved ? `${n(e.id)} moves ${e.name} → ${n(e.target)}` : `${n(e.id)}: ${e.name} on ${n(e.target)} (+1d6 a hit)`
+  if (e.t === 'reaction' && e.kind === 'rebuke') return `${n(e.id)}: Hellish Rebuke on ${n(e.by)}!`
+  if (e.t === 'reaction' && e.kind === 'feather') return `${n(e.id)}: Feather Fall, ${n(e.target)} drifts down ${e.ft} ft unhurt`
   if (e.t === 'reaction') return e.kind === 'shield' ? `${n(e.id)}: Shield (reaction), +5 AC, miss` : e.kind === 'uncanny' ? `${n(e.id)}: Uncanny Dodge, only −${e.damage}` : `${n(e.id)}: Deflect −${e.cut}${e.damage ? `, −${e.damage} gets through` : ''}`
   if (e.t === 'jump') return `${n(e.id)} jumps ${e.ft} ft`
   if (e.t === 'fall') return `${n(e.id)} falls ${e.ft} ft: −${e.damage}, Prone`
@@ -1120,7 +1124,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
       <GameIcon id="board.spells" size={22} /><span>Spells</span><small>{me.spells.length} · {Object.values(cur.slotsBy || me.slotsBy || {}).reduce((a, b) => a + b, 0)} slots</small>
     </Act>) })
   // the first six the board plays (cantrips first); every spell is in the Spells sheet
-  for (const sp of (me.spells || []).filter((x) => x.kind !== 'dm').slice(0, 6)) {
+  for (const sp of (me.spells || []).filter((x) => x.kind !== 'dm' && x.time !== 'reaction').slice(0, 6)) {
     const again = sp.again && cur.conc === sp.id // cast again while concentrating: that part of the turn, no slot
     const part = again ? (sp.again === 'bonus' ? cur.bonus : cur.action) : sp.time === 'bonus' ? cur.bonus : cur.action
     const off = !myTurn || !part || (!again && sp.level > 0 && !hasSlot(me, sp.level))
@@ -1341,6 +1345,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
           <h3>{u.name}</h3>
           <p>{u.hp}/{u.maxHp} HP · AC {u.ac} · Speed {u.speed} ft{u.traits?.includes('pack-tactics') ? ' · Pack Tactics' : ''}{u.traits?.includes('nimble-escape') ? ' · Nimble Escape' : ''}{u.blessed ? ' · Blessed (+1d4)' : ''}{u.marked ? ' · Lit up (next attack has advantage)' : ''}{u.prone ? ' · Prone' : ''}{u.paralyzed ? ' · Paralyzed' : ''}{u.restrained ? ' · Restrained (web)' : ''}</p>
           {(u.multi || u.breath || u.web || u.traits?.length > 0 || (u.size || 1) > 1) && <p className="muted small">{[(u.size || 1) > 1 && `${['', '', 'Large', 'Huge', 'Gargantuan'][u.size]} (${u.size}×${u.size} squares)`, u.multi && `Multiattack: ${u.multi.count || u.multi.seq.length} attacks`, u.breath && `${u.breath.name} (${u.breath.dice}, ${u.breath.cone}-ft cone, ${u.breath.save} DC ${u.breath.dc})${u.breath.ready ? '' : ': recharging'}`, u.web && `Web (DEX DC ${u.web.dc})${u.web.ready ? '' : ': recharging'}`, ...(u.traits || []).map((x) => ({ 'pack-tactics': 'Pack Tactics', 'nimble-escape': 'Nimble Escape', cunning: 'Cunning Action', 'bloodied-fury': 'Bloodied Fury', fortitude: 'Undead Fortitude', parry: 'Parry', rampage: 'Rampage' }[x]))].filter(Boolean).join(' · ')}</p>}
+          {u.spells?.length > 0 && u.side !== 'hero' && <p className="muted small">Spells (DC {u.spellDC}): {u.spells.map((x) => `${spellName(x.id)}${x.atWill ? '' : x.share ? '' : ` ${x.uses}/fight`}`).join(', ')}{u.pools?.aid != null ? ` · Divine Aid ${u.pools.aid} left` : ''}{u.protect ? ` · Protective Magic${u.protect.left < 50 ? ` ${u.protect.left} left` : ''} (Counterspell or Shield)` : ''}</p>}
           <ul className="muted small">{u.attacks.map((a) => <li key={a.id}>{a.name}: +{a.toHit} to hit, {a.damage} {a.type}{a.range ? ` (${a.range.normal}/${a.range.long} ft)` : ''}</li>)}</ul>
           <button className="btn ghost" onClick={() => setInfo(null)}>Close</button>
         </div>
