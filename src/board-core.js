@@ -11,13 +11,13 @@ export const key = (c) => `${c.x},${c.y}`
 export const parse = (k) => { const [x, y] = k.split(',').map(Number); return { x, y } }
 export const same = (a, b) => !!a && !!b && a.x === b.x && a.y === b.y
 
-export function makeBoard({ kind = 'square', w, h, walls = [], difficult = [], water = [], cover = [], bridge = [], height = {}, stairs = [], built = false, theme = null }) {
+export function makeBoard({ kind = 'square', w, h, walls = [], difficult = [], water = [], cover = [], bridge = [], height = {}, stairs = [], built = false, theme = null, doorCells = [], doors = [], names = {}, barrels = [] }) {
   if (!(w > 0 && h > 0 && w <= 60 && h <= 60)) throw new Error('board size')
   const k = (c) => (typeof c === 'string' ? c : key(c))
   const hs = {}
   for (const [c, n] of Object.entries(height)) if (n > 0) hs[c] = Math.min(3, Math.round(n))
   // bridge: looks only. height: 'x,y' → level 1–3 (each level 5 ft up), stairs: squares that climb for free
-  return { kind, w, h, walls: walls.map(k), difficult: difficult.map(k), water: water.map(k), cover: cover.map(k), bridge: bridge.map(k), height: hs, stairs: stairs.map(k), built: !!built, theme: theme || undefined } // built: raised squares are a building (looks only)
+  return { kind, w, h, walls: walls.map(k), difficult: difficult.map(k), water: water.map(k), cover: cover.map(k), bridge: bridge.map(k), height: hs, stairs: stairs.map(k), built: !!built, theme: theme || undefined, ...(doorCells.length ? { doorCells: doorCells.map(k), doors: doors.map(k) } : {}), ...(Object.keys(names).length ? { names: { ...names } } : {}), ...(barrels.length ? { barrels: barrels.map(k) } : {}) } // built: raised squares are a building (looks only)
 }
 
 const sets = new WeakMap()
@@ -25,7 +25,7 @@ const sets = new WeakMap()
 //   d difficult, rough ×4 cost (Plant Growth), dark blocks sight (Darkness, Fog Cloud, clouds), wall solid and opaque
 //   (Wall of Stone/Ice, Prismatic Wall), glass solid but see-through (Wall of Force), wind blocks arrows (Wind Wall)
 const ZT = ['d', 'rough', 'dark', 'wall', 'glass', 'wind']
-const setsOf = (b) => { let s = sets.get(b); if (!s) { s = { walls: new Set(b.walls), difficult: new Set(b.difficult), water: new Set(b.water || []), cover: new Set(b.cover || []), stairs: new Set(b.stairs || []), z: Object.fromEntries(ZT.map((k) => [k, new Set(b.zt?.[k] || [])])) }; sets.set(b, s) } return s }
+const setsOf = (b) => { let s = sets.get(b); if (!s) { s = { walls: new Set(b.walls), difficult: new Set(b.difficult), water: new Set(b.water || []), cover: new Set(b.cover || []), stairs: new Set(b.stairs || []), doors: new Set(b.doors || []), doorCells: new Set(b.doorCells || []), z: Object.fromEntries(ZT.map((k) => [k, new Set(b.zt?.[k] || [])])) }; sets.set(b, s) } return s }
 const zt = (b, k, c) => !!b.zt && setsOf(b).z[k].has(key(c))
 /** A spell's wall stands here (stone, ice, force…): nobody walks through. */
 export const isZoneWall = (b, c) => zt(b, 'wall', c) || zt(b, 'glass', c)
@@ -42,6 +42,11 @@ export const isBlocked = (b, c) => isWall(b, c) || isWater(b, c) || isCover(b, c
 /** The ground's level of a cell (0 = the lowest; each level is 5 ft higher). */
 export const level = (b, c) => (b.height && b.height[key(c)]) || 0
 export const isStairs = (b, c) => setsOf(b).stairs.has(key(c))
+/** Doors (step 8): a closed one blocks sight; walking through opens it, and anyone next to an open one may close it. */
+export const isDoor = (b, c) => setsOf(b).doorCells.has(key(c))
+export const isClosedDoor = (b, c) => setsOf(b).doors.has(key(c))
+/** A landmark's name on the map (the terrain probe shows it). */
+export const placeName = (b, c) => b.names?.[key(c)] || null
 /**
  * Feet it costs to step INTO cell c (from `from`, when known): difficult ground doubles; climbing up a ledge costs
  * 1 extra foot per foot climbed (SRD climbing), 5 ft a level, unless either square is stairs or a ramp. Down is free.
@@ -192,10 +197,10 @@ export const lineOfSight = (b, p, q) => {
   const hi = Math.max(level(b, p), level(b, q))
   // darkness (2026-12-04): no sight through it, nor into or out of it beyond arm's reach (next to each other still works)
   if (b.zt && distance(b, p, q) > 1 && (isDark(b, p) || isDark(b, q))) return false
-  return line(b, p, q).slice(1, -1).every((c) => !(isWall(b, c) && level(b, c) >= hi) && level(b, c) <= hi && !isDark(b, c))
+  return line(b, p, q).slice(1, -1).every((c) => !(isWall(b, c) && level(b, c) >= hi) && level(b, c) <= hi && !isDark(b, c) && !isClosedDoor(b, c))
 }
 /** Aiming at a spot (an area spell, Misty Step): walls stop it, darkness doesn't (you pick a point, not a creature). */
-export const seePoint = (b, A, q) => A.some((p) => { const hi = Math.max(level(b, p), level(b, q)); return line(b, p, q).slice(1, -1).every((c) => !(isWall(b, c) && level(b, c) >= hi) && level(b, c) <= hi && !zt(b, 'wall', c)) })
+export const seePoint = (b, A, q) => A.some((p) => { const hi = Math.max(level(b, p), level(b, q)); return line(b, p, q).slice(1, -1).every((c) => !(isWall(b, c) && level(b, c) >= hi) && level(b, c) <= hi && !zt(b, 'wall', c) && !isClosedDoor(b, c)) })
 /**
  * A clear shot between creatures: a line they see along that no Wall of Force stops (nor a Wind Wall, for arrows and
  * other ranged weapon attacks: `arrows`).

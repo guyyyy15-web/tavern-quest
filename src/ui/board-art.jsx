@@ -112,6 +112,9 @@ export const TERRAIN = {
   stone: { name: 'Cave floor', what: 'open ground, 5 ft a step' },
   roof: { name: 'Roof', what: 'part of the building; shoot down from here with advantage' },
   crate: { name: 'Crates', what: 'half cover: +2 AC against attacks that cross them' },
+  barrel: { name: 'Barrel of oil', what: 'half cover; fire makes it burst (3d6 fire next to it)' },
+  door: { name: 'Door', what: 'closed: blocks sight; walking through opens it' },
+  'door-open': { name: 'Open door', what: 'stand next to it to close it (once a turn, no action)' },
 }
 
 /** The color of a square's ground. */
@@ -235,6 +238,30 @@ export function Prop({ kind, c, rails }) {
         <ellipse cx="0" cy="-2" rx="15" ry="6" />
         <ellipse cx="0" cy="-2" rx="8" ry="3.2" />
         <path d="M-15 -2 H15 M0 -8 V4 M-11 -6 L11 2 M11 -6 L-11 2" />
+      </g>
+    )
+  }
+  if (kind === 'door' || kind === 'door-open') {
+    // a doorway: two stone posts and a lintel; a closed door is a plank slab in it
+    return (
+      <g stroke={INK} strokeWidth="1.8" strokeLinejoin="round">
+        <ellipse cx="0" cy="1" rx="16" ry="4.5" fill="rgba(0,0,0,.3)" stroke="none" />
+        <path d="M-15 0 V-30 H-10 V0Z M10 0 V-30 H15 V0Z" fill="#8a8178" />
+        <path d="M-16 -30 H16 V-35 H-16Z" fill="#a39a90" />
+        {kind === 'door' ? <><path d="M-10 0 V-30 H10 V0Z" fill="#8a5a30" /><path d="M-3.5 -30 V0 M3.5 -30 V0" fill="none" strokeWidth="1.1" /><circle cx="6" cy="-14" r="1.4" fill="#d8b14a" /></>
+          : <path d="M10 0 V-30 L18 -27 V2Z" fill="#7a4e28" />}
+      </g>
+    )
+  }
+  if (kind === 'barrel') {
+    // a barrel of lamp oil: half cover, bursts in fire
+    return (
+      <g stroke={INK} strokeWidth="1.8" strokeLinejoin="round">
+        <ellipse cx="1" cy="1" rx="11" ry="3.8" fill="rgba(0,0,0,.3)" stroke="none" />
+        <path d="M-9 -1 Q-11 -10 -9 -19 H9 Q11 -10 9 -1Z" fill="#9a6a3a" />
+        <ellipse cx="0" cy="-19" rx="9" ry="3" fill="#b8844c" />
+        <path d="M-10 -6 H10 M-10.5 -14 H10.5" fill="none" stroke="#3a3f48" strokeWidth="2.2" />
+        <path d="M-3 -10 l3 -4 l3 4 l-3 3Z" fill="#e0533f" strokeWidth="1" />
       </g>
     )
   }
