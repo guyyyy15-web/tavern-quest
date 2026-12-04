@@ -8,12 +8,13 @@ import { makeBoard, path } from '../src/board-core.js'
 
 const party = () => [READY_HEROES.bryn(), READY_HEROES.wren(), READY_HEROES.mira()].map((c) => ({ ...c, level: 1 }))
 
-test('the map: 20 stages, one boss on top, rests at 10 and 19, every stop reachable and leading to the boss', () => {
+test('the map: 30 stages in 5 acts, a boss alone at the end of each act, a camp before it, every stop reachable', () => {
   for (let seed = 1; seed <= 40; seed++) {
     const m = makeMap(seed)
     assert.equal(m.stages.length, STAGES + 1)
     assert.deepEqual(m.stages[STAGES].map((id) => m.nodes[id].kind), ['boss'])
-    assert.ok(m.stages[10].some((id) => m.nodes[id].kind === 'rest') && m.stages[19].some((id) => m.nodes[id].kind === 'rest'))
+    for (const st of [6, 12, 18, 24, 30]) { assert.deepEqual(m.stages[st].map((id) => m.nodes[id].kind), ['boss']); assert.ok(m.stages[st - 1].some((id) => m.nodes[id].kind === 'rest'), `${seed}: a camp before ${st}`) }
+    assert.equal(Object.values(m.nodes).filter((n) => n.kind === 'boss').length, 5)
     assert.ok(m.stages[1].every((id) => m.nodes[id].kind === 'fight'))
     for (let st = 2; st <= STAGES; st++) for (const id of m.stages[st]) assert.ok(m.stages[st - 1].some((p) => m.nodes[p].next.includes(id)), `${seed}: ${id} has a road in`)
     for (let st = 1; st < STAGES; st++) for (const id of m.stages[st]) assert.ok(m.nodes[id].next.length > 0 && m.nodes[id].next.every((n) => m.nodes[n].stage === st + 1))

@@ -9,7 +9,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Sprite, SHEET_LOOKS } from './src/ui/sprites.jsx'
 const W = { fighter: 'Longsword', paladin: 'Longsword', rogue: 'Shortsword', ranger: 'Shortbow', cleric: 'Mace', wizard: 'Quarterstaff', sorcerer: 'Dagger', warlock: 'Dagger', druid: 'Quarterstaff', bard: 'Rapier', barbarian: 'Greataxe', monk: 'Spear' }
-const KW = { 'goblin-warrior': 'Scimitar', 'goblin-minion': 'Dagger', bandit: 'Light Crossbow', tough: 'Mace', 'hobgoblin-warrior': 'Longsword', 'goblin-boss': 'Scimitar', 'kobold-warrior': 'Dagger', 'gnoll-warrior': 'Spear', cultist: 'Sickle', 'priest-acolyte': 'Mace', guard: 'Spear', scout: 'Shortsword', spy: 'Shortsword', 'bandit-captain': 'Scimitar', skeleton: 'Shortsword', wight: 'Longsword', ogre: 'Greatclub' }
+const KW = { 'goblin-warrior': 'Scimitar', 'goblin-minion': 'Dagger', bandit: 'Light Crossbow', tough: 'Mace', 'hobgoblin-warrior': 'Longsword', 'goblin-boss': 'Scimitar', 'kobold-warrior': 'Dagger', 'gnoll-warrior': 'Spear', cultist: 'Sickle', 'priest-acolyte': 'Mace', guard: 'Spear', scout: 'Shortsword', spy: 'Shortsword', 'bandit-captain': 'Scimitar', skeleton: 'Shortsword', wight: 'Longsword', ogre: 'Greatclub', 'hobgoblin-captain': 'Greatsword', mage: 'Quarterstaff', berserker: 'Greataxe', 'warrior-veteran': 'Greatsword', priest: 'Mace', 'cultist-fanatic': 'Dagger', 'bugbear-warrior': 'Morningstar' }
 const rows = SHEET_LOOKS.map((look) => {
   const name = look.cls || look.kind
   const cells = [[1, 'ok'], [0.45, 'hurt'], [0.2, 'bad'], [0, 'down']].map(([f, t]) => {

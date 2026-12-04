@@ -246,6 +246,21 @@ const MONSTERS = {
   // big ones
   ogre: human({ s: '#a8a070', S: '#868050', h: '#4a3a24', a: '#6b5a3a', A: '#4f422a', b: '#3a2c20', l: '#5a4a32', f: '#2a2018' }, { scale: 1.5, look: { head: 'bald' }, vest: true }),
   'green-dragon-wyrmling': { body: 'dragon', scale: 1.3, pal: { g: '#4f8a3c', G: '#a8c86a', h: '#3f7a2e', w: '#2e5a24', E: '#f2d04a', n: INK, T: '#f4f1e8', t: '#4f8a3c', f: '#2e5a24', p: '#e07a8a', x: INK } },
+  // the run's acts and bosses (2026-12-03)
+  'hobgoblin-captain': human({ s: '#c8743f', S: '#9a5530', h: '#3a2a1c', E: '#f2d04a', a: '#5a1c1c', A: '#3e1212', b: '#d8b14a', l: '#2c2a30', f: '#1f1c18', m: '#c9ced6', p: '#d8b14a' }, { scale: 1.12, look: { head: 'crown' }, ears: true, shield: true }),
+  'bugbear-warrior': human({ s: '#a8743f', S: '#86582c', h: '#5a3a1c', E: '#f2d04a', a: '#5a4a32', A: '#3e3222', b: '#7a5a34', l: '#3a3026', f: '#2a2018' }, { scale: 1.2, look: { head: 'wild' }, ears: true }),
+  berserker: human({ s: '#d9a77c', S: '#b5845c', h: '#c0703a', a: '#7a5a3a', A: '#5a4226', b: '#3a2c20', l: '#4a3a2c', f: '#2c2218' }, { scale: 1.1, look: { head: 'wild' }, vest: true }),
+  'warrior-veteran': human({ s: '#c98f68', S: '#a06e4c', h: '#4a4a4a', a: '#6a6f79', A: '#4a4f59', b: '#7a2a2a', l: '#3a3a42', f: '#1f1c18', m: '#b7c0cc' }, { look: { head: 'helmet' }, shield: true }),
+  priest: human({ s: '#d9a77c', S: '#b5845c', h: '#e8dfc8', a: '#f4f1e8', A: '#cfc6b0', b: '#d8b14a', l: '#f4f1e8', f: '#7a5230' }, { look: { head: 'circlet' }, robe: true, holy: true }),
+  mage: human({ s: '#d9a77c', S: '#b5845c', h: '#e8e4dc', c: '#3f56a3', a: '#3f56a3', A: '#2c3d78', b: '#d8b14a', l: '#3f56a3', f: '#1f1c18' }, { look: { head: 'hood' }, robe: true }),
+  'cultist-fanatic': human({ s: '#c98f68', S: '#a06e4c', h: '#1f1c18', c: '#7a1c1c', a: '#7a1c1c', A: '#5a1212', b: '#d8b14a', l: '#5a1212', f: '#1f1c18' }, { look: { head: 'hood' }, robe: true, mask: true }),
+  'vampire-spawn': human({ s: '#e8e4e8', S: '#c0bcc4', h: '#1c1418', E: '#e0533f', a: '#2a1420', A: '#1c0c14', b: '#a8322c', l: '#1c1418', f: '#0f0a0c', W: '#4a1424' }, { scale: 1.05, look: { head: 'none', long: true }, wings: true }),
+  mummy: human({ s: '#d8cfa8', S: '#b0a682', h: '#d8cfa8', E: '#5ad0e0', a: '#d8cfa8', A: '#b0a682', b: '#9a9276', l: '#d8cfa8', f: '#b0a682' }, { look: { head: 'bald' }, torn: true, bones: true }),
+  ghast: human({ s: '#8a9a8a', S: '#6a7a6a', h: '#4a524a', E: '#f2d04a', ...UNDEAD_CLOTH }, { scale: 1.05, look: { head: 'bald' }, torn: true }),
+  magmin: human({ s: '#e07a2a', S: '#a8401c', h: '#ffd04a', E: '#fff1a8', a: '#a8401c', A: '#7a2a14', b: '#3a1c10', l: '#a8401c', f: '#3a1c10' }, { scale: 0.75, look: { head: 'wild' } }),
+  'hell-hound': beast('#2c1c1c', '#7a2a1c', '#1a1010', '#ff7a2a', { scale: 1.15 }),
+  salamander: { body: 'dragon', scale: 1.25, pal: { g: '#c0502a', G: '#f2a65a', h: '#a8401c', w: '#c0502a', E: '#fff1a8', n: INK, T: '#f4f1e8', t: '#c0502a', f: '#7a2a14', p: '#ffd04a', x: INK } },
+  'young-red-dragon': { body: 'dragon', scale: 1.65, pal: { g: '#9a2a24', G: '#e8a040', h: '#7a1c18', w: '#5a1210', E: '#ffd04a', n: INK, T: '#f4f1e8', t: '#9a2a24', f: '#5a1210', p: '#ffd04a', x: INK } },
   'red-dragon-wyrmling': { body: 'dragon', scale: 1.45, pal: { g: '#a8322c', G: '#e0a040', h: '#8a2a24', w: '#6a1c18', E: '#f2d04a', n: INK, T: '#f4f1e8', t: '#a8322c', f: '#6a1c18', p: '#f2d04a', x: INK } },
 }
 /** A creature we have no picture for: a cloaked figure in its type's colors (never a hero by mistake). */

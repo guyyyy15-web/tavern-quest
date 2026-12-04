@@ -103,6 +103,7 @@ export const TERRAIN = {
   tree: { name: 'Tree', what: 'blocks walking and sight' },
   brambles: { name: 'Brambles', what: 'difficult ground: 10 ft a square' },
   water: { name: 'River', what: 'no walking in; arrows and spells fly over' },
+  lava: { name: 'Lava', what: 'no walking in; arrows and spells fly over' },
   log: { name: 'Log', what: 'half cover: +2 AC against attacks that cross it' },
   bridge: { name: 'Bridge', what: 'the way over the river' },
   stairs: { name: 'Stairs', what: 'climb up or down a level for free' },
@@ -115,6 +116,9 @@ export const TERRAIN = {
 
 /** The color of a square's ground. */
 export function groundFill(kind, c, theme) {
+  if (theme === 'lair' && kind === 'water') return hash(c.x, c.y, 3) > 0.5 ? '#d2521c' : '#c2441a' // lava
+  if (theme === 'crypt') { const r = hash(c.x, c.y, 1); return kind === 'water' ? '#26404a' : kind === 'brambles' ? '#3e4450' : r > 0.66 ? '#4e5560' : r > 0.33 ? '#48505a' : '#535a64' }
+  if (theme === 'lair') { const r = hash(c.x, c.y, 1); return kind === 'brambles' ? '#4a2c26' : r > 0.66 ? '#3e3430' : r > 0.33 ? '#38302c' : '#443a34' }
   if (theme === 'cave') { const r = hash(c.x, c.y, 1); return kind === 'brambles' ? (r > 0.5 ? '#4f4a52' : '#4a454d') : r > 0.66 ? '#5e5a60' : r > 0.33 ? '#57535a' : '#625e64' }
   if (kind === 'water') return hash(c.x, c.y, 3) > 0.5 ? '#2e6c8c' : '#2a6584'
   if (kind === 'brambles') return hash(c.x, c.y, 4) > 0.5 ? '#6e5b37' : '#665433'
