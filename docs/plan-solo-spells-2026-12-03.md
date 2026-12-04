@@ -43,7 +43,7 @@ enemy casters) and summons with their own stat blocks; quests together scaled to
    - Strategy in the ground: chokepoints and more than one way round (flanks), high ground, lines of cover, doors to open and close, levers and secret passages, hazards that matter (lava, deep water, a bridge that can fall, barrels that burn), cover that breaks. Enemies set up with roles: archers on the walls, guards at the door, a caster behind them; help arriving from the map's edges on bigger fights.
    - How: hand-made set pieces for the boss arenas and quests; generators for the rest (rooms and corridors for the warrens and crypt, the fort's layout, clearings and paths in the woods), each map checked by code: every creature can reach the others, fair distances to start, no ambush in the first turn, the hard parts away from the heroes' start. Bots measure fight length and balance before and after.
    - Speed on a phone: draw only what's in view, keep the ground drawn once, and test a full fight on a 390 px phone.
-9. **UX and quality pass** (half a round)
+9. **UX and quality pass** (half a round) — done 2026-12-04 (full regression passed; the camera only where squares would be too small; quest.cjs taps squares outside the window)
    - Walk every new flow on a phone (390 px) and desktop: run map, boss intros, death saves, summons, zones, the big maps and moving around them; accessibility scan; full regression (unit, server, campaign, quests on both devices, live tests); then a PR and Guy's yes to deploy.
 
 ## Principles

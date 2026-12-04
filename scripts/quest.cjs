@@ -52,6 +52,8 @@ async function playQuest(p, label, n, title) {
   await dismissTips(p)
   const seen = { move: 0, attack: 0, cast: 0 }
   let blessed = false, turns = 0, idle = 0
+  // a square or creature may be outside the camera's window on a big board: click it there, else send the click to it
+  const tap = async (loc) => { try { await loc.click({ timeout: 1500 }) } catch { await loc.dispatchEvent('click') } }
   const tryAttack = async () => {
     const names = await p.locator('.action-bar .act:not(.spell):not(.end):not(.more):not(.cls)').evaluateAll((bs) => bs.map((b) => b.querySelector('span')?.textContent).filter((t) => t && !/Dash|Disengage|Second Wind/.test(t)))
     const spells = await p.locator('.action-bar .act.spell').evaluateAll((bs) => bs.map((b) => b.querySelector('span')?.textContent).filter((t) => /Sacred Flame|Guiding Bolt/.test(t)))
@@ -62,7 +64,7 @@ async function playQuest(p, label, n, title) {
       if (!(await b.isVisible())) { console.log(`     (${w}: not on screen)`); await p.screenshot({ path: path.join(ROOT, 'screenshots/quest-hidden-button.png') }); continue }
       await b.click()
       const t = p.locator('.token.target:not(.friend)')
-      if (await t.count()) { await t.first().click({ force: true }); if (spells.includes(w)) seen.cast++; else seen.attack++; await settle(p); return true }
+      if (await t.count()) { await tap(t.first()); if (spells.includes(w)) seen.cast++; else seen.attack++; await settle(p); return true }
       if (await b.isVisible()) await b.click() // a mode toggles off; an action (Tear web) is gone once done
     }
     return false
@@ -78,7 +80,7 @@ async function playQuest(p, label, n, title) {
     if (await enabled(hw)) {
       await hw.click()
       const hurt = await p.locator('.token.target.friend').evaluateAll((gs) => gs.map((g) => g.getAttribute('aria-label')).find((l) => { const m = l.match(/(\d+) of (\d+) HP/); return m && Number(m[1]) <= Number(m[2]) / 3 }))
-      if (hurt) { await p.click(`.token.target.friend[aria-label="${hurt}"]`, { force: true }); seen.cast++; await settle(p) } else await hw.click()
+      if (hurt) { await tap(p.locator(`.token.target.friend[aria-label="${hurt}"]`)); seen.cast++; await settle(p) } else await hw.click()
     }
     const hp = (await p.locator('.hud-hero').innerText()).match(/(\d+)\/(\d+)/)
     const sw = p.locator('.action-bar .act:has(span:text-is("Second Wind"))')
@@ -88,7 +90,7 @@ async function playQuest(p, label, n, title) {
       const step = await bestStep(p)
       if (step) {
         const cell = p.locator(`.cell.lit[aria-label="${step}"]`)
-        await cell.click(); await cell.click(); seen.move++
+        await tap(cell); await tap(cell); seen.move++
         await settle(p)
         if (seen.move === 1) await shot(p, `${label}-q${n}-2-moved`)
         if (!(await p.isVisible('.board-over'))) hit = await tryAttack()

@@ -1070,7 +1070,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
     return out
   }
   // the ground, row by row from the far edge: lower cells first in a row, then the things standing in that row
-  const big = isBig(s.board)
+  const big = isBig(s.board, typeof window === 'undefined' ? 390 : window.innerWidth)
   const miniFill = (c) => isWall(s.board, c) ? '#2a2622' : isWater(s.board, c) ? (s.board.theme === 'lair' ? '#d0552a' : '#3d6f9a') : isCover(s.board, c) ? '#6b5a44' : isDifficult(s.board, c) ? '#7a6a3a' : level(s.board, c) > 0 ? '#8fa05a' : s.board.theme === 'cave' ? '#6b6560' : s.board.theme === 'crypt' ? '#55525a' : s.board.theme === 'lair' ? '#5a3a30' : '#5d7a3e'
   const miniMap = big ? {
     cells: Array.from({ length: s.board.w * s.board.h }, (_, i) => { const c = { x: i % s.board.w, y: Math.floor(i / s.board.w) }; return { c, fill: miniFill(c) } }),
