@@ -1,5 +1,5 @@
 // Every fight spell on a phone (2026-12-02): a cleric 5 in a DM fight opens the Spells sheet (no Light), picks a
-// higher slot, and casts Hold Person as DM decides.
+// higher slot, and casts Calm Emotions on the goblins (played by the board since step 5, 2026-12-04).
 // PW_CHANNEL=msedge node scripts/spells-board.cjs → screenshots/spells-*.png
 const { chromium, devices } = require('playwright')
 const http = require('http'), fs = require('fs'), path = require('path')
@@ -42,20 +42,22 @@ const ok = (c, w) => { console.log(`${c ? 'ok  ' : 'FAIL'} ${w}`); if (!c) faile
   const names = await p.locator('.spell-row b').allInnerTexts()
   ok(names.includes('Hold Person') && names.includes('Calm Emotions') && names.includes('Spiritual Weapon') && names.includes('Bless'), `the sheet lists the fight spells: ${names.join(', ')}`)
   ok(!names.includes('Light') && !names.includes('Guidance') && !names.includes('Prayer of Healing'), 'Light, Guidance and Prayer of Healing stay off the board')
-  ok(await p.isVisible('.spell-row:has(b:text-is("Calm Emotions")) .dm-tag'), 'Calm Emotions: DM decides')
+  ok(!(await p.isVisible('.spell-row:has(b:text-is("Calm Emotions")) .dm-tag')), 'Calm Emotions plays on the board')
+  ok(/On the board/.test(await p.textContent('.spell-row:has(b:text-is("Calm Emotions"))')), 'Calm Emotions says what it does here')
   ok(!(await p.isVisible('.spell-row:has(b:text-is("Hold Person")) .dm-tag')) && !(await p.isVisible('.spell-row:has(b:text-is("Shield of Faith")) .dm-tag')), 'Hold Person and Shield of Faith play on the board')
   ok(await p.locator('.spell-row:has(b:text-is("Bless")) .slot-seg button').count() >= 2, 'Bless can take a higher slot')
   await p.click('.spell-row:has(b:text-is("Bless")) .slot-seg button:text-is("L2")')
   ok(await p.isVisible('.spell-row:has(b:text-is("Bless")) button:has-text("Cast at L2")'), 'the Cast button says the slot')
   await p.click('.spell-row:has(b:text-is("Calm Emotions")) button:has-text("Cast")')
-  await p.waitForSelector('.pick-bar:has-text("Calm Emotions")')
+  await p.waitForTimeout(400)
+  await p.locator('.token.enemy').first().dispatchEvent('click'); await p.waitForTimeout(300)
+  ok(await p.locator('.aim-cell').count() > 0, 'the 20-ft sphere shows on the goblins')
   await p.screenshot({ path: path.join(ROOT, 'screenshots/spells-2-aim.png') })
-  ok(await p.locator('.token.target.enemy').count() > 0, 'goblins in range are ringed')
-  await p.locator('.token.target.enemy').first().dispatchEvent('click')
+  await p.locator('.token.enemy').first().dispatchEvent('click')
   await p.waitForTimeout(1500)
   const log = await p.locator('.board-log, .log-line, .one-log').first().innerText().catch(() => '')
   const all = await p.evaluate(() => document.body.innerText)
-  ok(/Calm Emotions.*DM decides/.test(all) || /Calm Emotions.*DM decides/.test(log), `the log says DM decides`)
+  ok(/Calm Emotions/.test(all) || /Calm Emotions|CHA save|Charmed/.test(log), `the log shows Calm Emotions`)
   await p.screenshot({ path: path.join(ROOT, 'screenshots/spells-3-cast.png') })
   // step 4: Spiritual Weapon (a bonus action and a slot), then next turn again with no slot
   ok(/One spell slot a turn/.test(await (async () => { await p.click('.act:has(span:text-is("Spells"))'); await p.waitForSelector('.sheet:has-text("spells")'); const x = await p.textContent('.spell-row:has(b:text-is("Spiritual Weapon"))'); await p.click('.sheet-head button[aria-label="Close"]'); return x })()), 'after Calm Emotions: one spell slot a turn')

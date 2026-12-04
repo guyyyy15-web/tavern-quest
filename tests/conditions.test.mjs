@@ -166,7 +166,8 @@ test('every spell the board plays is a fight spell, and each can be cast once in
     if (sp.kind === 'revive') { s.units.f.hp = 0; intent.target = 'f' }
     if (sp.kind === 'stabilize') { s.units.f.hp = 0; s.units.f.dying = { ok: 0, fail: 0 }; intent.target = 'f' }
     if (sp.aim === 'any') intent.target = 'b'
-    if (sp.kind === 'area' || sp.kind === 'zone') intent.at = ['cone', 'cube', 'line'].includes(sp.shape) ? { x: 2, y: 1 } : { x: 2, y: 1 }
+    if (sp.only === 'beast') s.units.b.type = 'beast'
+    if (sp.kind === 'area' || sp.kind === 'zone' || sp.kind === 'prism') intent.at = ['cone', 'cube', 'line'].includes(sp.shape) ? { x: 2, y: 1 } : { x: 2, y: 1 }
     else if (sp.kind === 'teleport') intent.at = { x: 3, y: 3 }
     else if (sp.aim === 'foe') intent.target = 'b'
     else if (sp.aim === 'friend') intent.target = 'f'

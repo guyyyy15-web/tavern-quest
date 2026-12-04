@@ -219,11 +219,13 @@ function describe(e, s) {
     const extra = [e.sneak && 'Sneak Attack', e.smite && 'Smite', e.rage && 'Rage', e.resisted && 'halved'].filter(Boolean).join(', ')
     return `${head}: ${sum} · ${e.crit ? `Crit! −${e.damage}` : e.fumble ? 'Nat 1, miss' : e.hit ? `Hit −${e.damage}` : 'Miss'}${(e.crit || e.hit) && extra ? ` (${extra})` : ''}`
   }
+  if (e.t === 'cast' && e.ready) return `${n(e.id)} casts ${e.name}: ready to use`
+  if (e.t === 'cast' && e.none) return `${n(e.id)} casts ${e.name}: ${e.none.toLowerCase()}`
   if (e.t === 'cast') return `${n(e.id)} casts ${e.name}${e.target && e.target !== e.id ? ` → ${n(e.target)}` : ''}${e.slot && e.dm ? ` (L${e.slot})` : ''}${e.free ? ' (free)' : ''}${e.dm ? ' · DM decides' : ''}`
   if (e.t === 'save') return `${n(e.id)} · ${e.ability} save ${e.total} vs DC ${e.dc}: ${e.saved ? (e.damage ? `half −${e.damage}` : 'saved') : `failed −${e.damage} ${e.type}${e.mocked ? ', disadvantage next' : ''}`}`
   if (e.t === 'dm') return e.text
   if (e.t === 'area') return `${n(e.id)} casts ${e.name}!`
-  if (e.t === 'aura') return `${n(e.id)}: Spirit Guardians (foes nearby slowed, hurt each turn)`
+  if (e.t === 'aura') return e.name === 'Spirit Guardians' ? `${n(e.id)}: Spirit Guardians (foes nearby slowed, hurt each turn)` : `${n(e.id)}: ${e.name} (foes nearby hurt each turn)`
   if (e.t === 'pushed') return `${n(e.id)} is pushed back`
   if (e.t === 'breath') return `${n(e.id)}: ${e.name}, a cone of ${e.type}!`
   if (e.t === 'web') return `${n(e.id)} webs ${n(e.target)}: DEX ${e.total} vs DC ${e.dc} · ${e.saved ? 'dodged' : 'restrained'}`
@@ -276,6 +278,18 @@ function describe(e, s) {
   if (e.t === 'zone') return e.quiet ? `${e.name} stays on the ground` : e.drift ? `${e.name} drifts` : `${n(e.id)}: ${e.name}${e.moved ? ' moves' : ''}`
   if (e.t === 'retch') return `${n(e.id)} retches in the ${e.name}: no action this turn`
   if (e.t === 'zone-end') return `${e.name} fades`
+  if (e.t === 'lose-turn') return `${n(e.id)} is ${e.cond === 'commanded' ? 'commanded' : "charmed and won't fight"}: loses the turn`
+  if (e.t === 'confused') return `${n(e.id)} is Confused (d10: ${e.roll})${e.lost ? ': loses the turn' : ': acts'}`
+  if (e.t === 'pw') return `${n(e.id)}: ${e.name} → ${n(e.target)}: ${e.result === 'dies' ? 'it dies!' : e.result === 'hurt' ? `too strong, −${e.damage} psychic` : e.result === 'stunned' ? 'Stunned!' : 'too strong: rooted to the spot'}`
+  if (e.t === 'sanctuary') return `${n(e.id)} can't bring itself to attack ${n(e.target)} (Sanctuary)`
+  if (e.t === 'ward') return `${n(e.id)}: Resistance −${e.roll}`
+  if (e.t === 'bond') return `${n(e.id)} shares ${n(e.target)}'s pain (Warding Bond): −${e.damage}`
+  if (e.t === 'fire-shield') return `${n(e.target)} is burned by ${n(e.id)}'s Fire Shield: −${e.damage}`
+  if (e.t === 'blink') return e.back ? `${n(e.id)} blinks back` : e.gone ? `${n(e.id)} blinks away (d6: ${e.roll})` : `${n(e.id)} stays (Blink d6: ${e.roll})`
+  if (e.t === 'timestop') return e.broke ? `${n(e.id)}: time starts again` : e.start ? `${n(e.id)} stops time: ${e.left} more turns` : `${n(e.id)}: time is still stopped (${e.left} more)`
+  if (e.t === 'cond-hurt') return `${n(e.id)}: ${e.name} −${e.damage}${e.type ? ` ${e.type}` : ''}`
+  if (e.t === 'immune') return `${n(e.id)} can't be ${e.name}`
+  if (e.t === 'graze') return `${n(e.id)} · ${e.name} misses ${n(e.target)} but splashes: −${e.damage}`
   if (e.t === 'returns' && e.unsealed) return `${n(e.id)}'s sphere breaks`
   if (e.t === 'spikes') return `${n(e.id)} walks on spikes: −${e.damage}`
   if (e.t === 'smite-ready') return `${n(e.id)} readies ${e.name}`
@@ -1054,7 +1068,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
     const isTarget = ringed.has(u.id)
     const label = `${u.name}${!isAI(u) ? ' (hero)' : u.ai ? ' (helper)' : ''}, ${u.hp} of ${u.maxHp} HP, AC ${u.ac}${lvl(u.pos) ? `, on level ${lvl(u.pos)}` : ''}${u.prone ? ', prone' : ''}${u.dying ? (u.dying.stable ? ', unconscious and stable' : `, dying: ${u.dying.ok || 0} saves, ${u.dying.fail || 0} failures`) : u.dead ? ', dead' : ''}${u.paralyzed ? ', paralyzed' : ''}${u.blinded ? ', blinded' : ''}${u.poisoned ? ', poisoned' : ''}${u.charmed ? ', charmed' : ''}${u.frightened ? ', frightened' : ''}${u.incap ? ', incapacitated' : ''}${u.unconscious ? ', unconscious' : ''}${u.outlined ? ', outlined' : ''}${u.invisible ? ', invisible' : ''}${u.restrained ? ', caught in a web' : ''}${u.sealed ? ', sealed in a sphere of force' : ''}${V.board.zt && isDark(V.board, u.pos) ? ', in darkness' : ''}${u.blessed ? ', blessed' : ''}${u.marked ? ', lit by Guiding Bolt' : ''}${isTarget ? `, tap to target${(() => { const o = attack ? weaponOdds(s, cur, attack, s.units[u.id]) : spell ? spellOdds(s, cur, spell, s.units[u.id]) : null; return o ? `: ${o.lo} to ${o.hi}${o.word ? `, ${o.word.toLowerCase()} chance` : ''}` : '' })()}` : ''}`
     return (
-      <g key={u.id} className={`token ${u.side}${u.ai && u.side === 'hero' ? ' helper' : ''}${up(u) ? '' : ' down'}${an.walk ? ' walking' : ''}${an.hop ? ' jumping' : ''}${u.stunned ? ' stunned' : ''}${u.hidden || u.invisible ? ' unseen' : ''}${an.lunge ? ' lunging' : ''}${u.prone ? ' prone' : ''}${u.paralyzed ? ' paralyzed' : ''}${u.restrained ? ' webbed' : ''}${u.sealed ? ' sealed' : ''}${V.board.zt && isDark(V.board, u.pos) ? ' in-dark' : ''}${an.hurt ? ' hurt' : ''}${an.fade ? ' fading' : ''}${isTarget ? ((spell && spell.aim !== 'foe') || mode === 'potion' || (cls && /friend/.test(cls.aim)) || (cls?.aim === 'any' && u.side === cur.side) ? ' target friend' : ' target') : ''}${u.id === curV.id && !V.over ? ' active' : ''}`}
+      <g key={u.id} className={`token ${u.side}${u.ai && u.side === 'hero' ? ' helper' : ''}${up(u) ? '' : ' down'}${an.walk ? ' walking' : ''}${an.hop ? ' jumping' : ''}${u.stunned ? ' stunned' : ''}${u.hidden || u.invisible || u.ethereal ? ' unseen' : ''}${u.levitated ? ' floating' : ''}${an.lunge ? ' lunging' : ''}${u.prone ? ' prone' : ''}${u.paralyzed ? ' paralyzed' : ''}${u.restrained ? ' webbed' : ''}${u.sealed ? ' sealed' : ''}${V.board.zt && isDark(V.board, u.pos) ? ' in-dark' : ''}${an.hurt ? ' hurt' : ''}${an.fade ? ' fading' : ''}${isTarget ? ((spell && spell.aim !== 'foe') || mode === 'potion' || (cls && /friend/.test(cls.aim)) || (cls?.aim === 'any' && u.side === cur.side) ? ' target friend' : ' target') : ''}${u.id === curV.id && !V.over ? ' active' : ''}`}
         style={{ transform: `translate(${m.x.toFixed(1)}px, ${m.y.toFixed(1)}px)` }} onClick={() => tapUnit(s.units[u.id])} role="button" tabIndex={0} aria-label={label}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tapUnit(s.units[u.id]) } }} data-unit={u.id} data-x={u.pos.x} data-y={u.pos.y}>
         <g className="token-scale" style={{ transform: `scale(${sc.toFixed(3)})` }}>
@@ -1118,7 +1132,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
         onTap={() => {
           if (!myTurn) return
           if (off) { turnNote(sp.level > 0 && !hasSlot(me, sp.level) ? 'No slots left' : sp.time === 'bonus' ? 'Bonus action used' : 'Action used'); return }
-          if (sp.aim === 'self') { act({ t: 'cast', spell: sp.id }); setMode('move'); return }
+          if (sp.aim === 'self' || (sp.readyOnly && cur.conc !== sp.id)) { act({ t: 'cast', spell: sp.id }); setMode('move'); return }
           setMode(on ? 'move' : `spell:${sp.id}`); setPreview(null)
         }}>
         <GameIcon id={`spell.${sp.id}`} size={22} /><span>{spellName(sp.id)}</span>{spellLine(sp) ? <small className="odds-line">{spellLine(sp)}</small> : sp.kind === 'bless' ? <small className="odds-line">+1d4 · 3 allies</small> : sp.kind === 'mark' ? <small className="odds-line">+{sp.dice} a hit</small> : sp.darts ? <small className="odds-line">{sp.darts}×{sp.dice} · <b className="odds sure">Sure</b></small> : sp.kind === 'area' || sp.kind === 'aura' ? <small className="odds-line">{diceRange(sp.dice).join('–')} · {sp.kind === 'aura' ? 'aura' : sp.shape}</small> : sp.kind === 'heal' ? <OddsLine heal o={(() => { const [lo, hi] = diceRange(`${sp.dice}${sp.addMod && me.spellMod ? `+${me.spellMod}` : ''}`); return { lo, hi } })()} /> : <OddsLine o={bestOdds(s, me, (tg) => spellOdds(s, me, sp, tg), sp.dice)} />}<i className="act-badge">{again ? `again · ${sp.again}` : sp.time === 'bonus' ? 'bonus' : sp.level ? 'slot' : 'free'}</i>
@@ -1283,7 +1297,7 @@ export function Board({ c, ch, start, run, dm, throwOn, onRetry, onExit, onNext,
       {prefsOpen && <ReactionPrefs u={s.units[me.id]} onClose={() => setPrefsOpen(false)} />}
       {spellsOpen && <SpellSheet u={myTurn ? cur : s.units[me.id]} myTurn={myTurn} dm={!!dm} onClose={() => setSpellsOpen(false)} onCast={(sp, level) => {
         setSpellsOpen(false); setCastAt(level && level !== sp.level ? { id: sp.id, level } : null)
-        if (sp.aim === 'self') { act({ t: 'cast', spell: sp.id, slot: level || undefined }); setMode('move'); return }
+        if (sp.aim === 'self' || (sp.readyOnly && (myTurn ? cur : s.units[me.id]).conc !== sp.id)) { act({ t: 'cast', spell: sp.id, slot: level || undefined }); setMode('move'); return }
         setMode(`spell:${sp.id}`); setPreview(null)
       }} />}
       {optFor && <OptionSheet x={optFor} onClose={() => setOptFor(null)} onPick={(o) => { const x = optFor; setOptFor(null); pickCls(x, o.patch) }} />}
